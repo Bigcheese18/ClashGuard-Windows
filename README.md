@@ -72,6 +72,25 @@ ClashGuard 在 TUN 之外再加一层：
 | 10 | 关 TUN：普通 curl exit 7/28 被 Block | PASS |
 | 11 | 退 GUI：服务核心/TUN 仍在，流量仍代理，不是泄露 | PASS（无泄露） |
 
+## 怎么判断有没有漏（国内站 vs 海外站）
+
+规则是「国内直连、其余走海外」，所以**同一个浏览器访问不同站点，看到的出口 IP 本来就不一样**：
+
+| 类型 | 例子 | 预期看到的 IP |
+|---|---|---|
+| 国内站（直连） | 百度、B 站、淘宝、微信、`ippure.com`、`myip.ipip.net` | 你的国内家宽 IP，归属地中国 |
+| 海外站（走住宅） | `ipsuper.com`、`ipinfo.io`、`ipify.org`、`browserleaks.com`、Claude、Google | 美国住宅 IP（住宅池可能轮换） |
+
+注意：**中文站不等于国内站**。`ippure.com` 走直连（显示国内 IP），`ipsuper.com` 走海外（显示美国 IP），两者都正常；判断标准是规则命中，不是语言。
+
+推荐用 **https://ipsuper.com** 做日常检查：它会显示 IP 类型（原生/家宽）、归属地和综合安全分，还有 WebRTC 泄露检测。打开后确认「IP 地址」是美国住宅即可。
+
+检查时注意：
+
+- 用**无痕窗口**或刚硬刷新（`Ctrl+Shift+R`）的页面；开了很久的标签页可能显示缓存的旧 IP。
+- 国内站显示国内 IP 是**预期行为**，不是泄露；只有海外站显示国内 IP 才是问题。
+- 想看 WebRTC，用 `https://browserleaks.com/webrtc`，Public IP 不应是国内 IP。
+
 ## 免责声明
 
 - 仅用于你自己拥有/授权的网络与设备。

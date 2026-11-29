@@ -72,6 +72,25 @@ ClashGuard adds a layer on top of the TUN:
 | 10 | TUN off: ordinary curl exit 7/28 blocked | PASS |
 | 11 | GUI exit: core/TUN still up, traffic still proxied, not a leak | PASS (no leak) |
 
+## Checking for leaks (domestic vs overseas sites)
+
+The rules send domestic traffic direct and everything else through the residential exit, so **the IP you see depends on which site you open**:
+
+| Type | Examples | Expected IP |
+|---|---|---|
+| Domestic (direct) | Baidu, Bilibili, Taobao, WeChat, `ippure.com`, `myip.ipip.net` | your Chinese home IP |
+| Overseas (residential) | `ipsuper.com`, `ipinfo.io`, `ipify.org`, `browserleaks.com`, Claude, Google | a US residential IP (the pool may rotate) |
+
+A Chinese-language site is not necessarily domestic: `ippure.com` is direct (CN IP) while `ipsuper.com` goes overseas (US IP) — both are correct. Routing follows the rule set, not the language.
+
+Recommended: **https://ipsuper.com** — it shows the IP type (native/residential), location, a safety score, and a WebRTC leak test. Open it and confirm the IP is a US residential address.
+
+Tips:
+
+- Use an incognito window or a hard refresh (`Ctrl+Shift+R`); a long-open tab may show a cached IP.
+- A domestic site showing a Chinese IP is expected, not a leak. Only an overseas site showing a Chinese IP is a problem.
+- For WebRTC, use `https://browserleaks.com/webrtc`; the public IP must not be your Chinese IP.
+
 ## Disclaimer
 
 - Use only on networks/devices you own or are authorized to test.
