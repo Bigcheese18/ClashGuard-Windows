@@ -4,6 +4,12 @@ Windows 11 + Clash Verge Rev + Mihomo TUN 的防漏配置：国内直连、海�
 
 > 这不是 Clash Verge 的官方项目，也不提供任何节点/订阅。示例配置里的 `<...>` 全部是占位符，请换成你自己的。
 
+## 一句话部署（给 AI）
+
+> 请克隆 https://github.com/Bigcheese18/ClashGuard-Windows，按 docs/AI_DEPLOY.md 帮我在 Windows 11 上部署 ClashGuard。我的跳板节点是 `<...>`，住宅 SOCKS5 是 `<...>`；装完跑 scripts/acceptance.ps1 并给我 11 项结果。
+
+AI 会按 `docs/AI_DEPLOY.md` 的清单执行；你只需要提供节点/住宅信息，并在 Clash Verge 里点一次“虚拟网卡模式”和打开 TUN。
+
 ## 它解决什么问题
 
 普通 TUN 只负责“把流量路由进代理”：

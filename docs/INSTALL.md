@@ -1,0 +1,72 @@
+# 安装
+
+## 前置
+
+- Windows 11（Windows 10 22H2+ 也可）
+- 管理员权限
+- Clash Verge Rev 2.x（[下载](https://github.com/clash-verge-rev/clash-verge-rev/releases)）
+- 你的跳板节点（Hysteria2 / VLESS+REALITY 等）
+- 住宅 SOCKS5（host / port / username / password）
+
+## 步骤
+
+### 1. 安装 Clash Verge Rev
+
+装好后打开一次，确认能进主界面。
+
+### 2. 装服务模式
+
+Settings → 虚拟网卡模式（那个齿轮/警告三角）→ 安装服务。  
+装完确认：
+
+```powershell
+Get-Service clash_verge_service | Select Status
+```
+
+### 3. 放 profile
+
+把 `config/guard.example.yaml` 复制成 Clash Verge 的本地 profile，替换所有 `<...>`：
+
+- `<JUMP_NODE_1>` / `<JUMP_NODE_2>`：跳板节点名
+- `<JUMP_1_HOST>` / `<JUMP_1_PORT>` / `<JUMP_1_PASSWORD>` / `<JUMP_1_SNI>`
+- `<JUMP_2_HOST>` / `<JUMP_2_PORT>` / `<JUMP_2_UUID>` / `<JUMP_2_SNI>` / `<JUMP_2_REALITY_PUBLIC_KEY>` / `<JUMP_2_REALITY_SHORT_ID>`
+- `<RESIDENTIAL_HOST>` / `<RESIDENTIAL_PORT>` / `<RESIDENTIAL_USERNAME>` / `<RESIDENTIAL_PASSWORD>`
+
+在 Clash Verge 里选中这个 profile。
+
+### 4. 打开 TUN
+
+打开 TUN，等 `Meta` 起来：
+
+```powershell
+Get-NetAdapter -Name Meta | Select Status
+Get-NetTCPConnection -LocalPort 7897 -State Listen
+curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/generate_204
+```
+
+### 5. 一键部署
+
+管理员 PowerShell：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
+```
+
+它会做 preflight → 备份 → 杀开关 → 验收。
+
+### 6. 验收
+
+`scripts/acceptance.ps1` 默认跑 1-8；`-Disruptive` 跑 9-11。  
+9-11 需要你在 Clash Verge 里切死节点/关 TUN/退 GUI，详见 `docs/acceptance.md`。
+
+### 7. 回滚
+
+- 临时关：`C:\Program Files\ClashGuard\off.ps1`
+- 彻底回 v2rayN：`C:\Program Files\ClashGuard\restore.ps1`
+- 断网：`docs/emergency.md`
+
+## 注意
+
+- 杀开关会阻断普通程序的直连；ToDesk/Steam 等 UDP 应用可能暂时不可用，关掉即恢复。
+- 服务模式下退 GUI 不会停核心/TUN；流量仍走代理，不是泄露。
+- 不要把带凭据的 profile 提交到 git。
