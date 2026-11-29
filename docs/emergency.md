@@ -9,6 +9,10 @@ C:\Program Files\ClashGuard\restore.ps1
 备份副本（如果上面的文件不存在，用这个）：
 <BACKUP_DIR>\restore.ps1
 
+如果 `restore.ps1` 提示找不到备份文件，说明默认的 `latest` 目录不存在；给它加上实际备份目录：
+
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\restore.ps1" -BackupRoot "<BACKUP_DIR>"
+
 Clash Verge：
 <CLASH_VERGE_DIR>\clash-verge.exe
 
