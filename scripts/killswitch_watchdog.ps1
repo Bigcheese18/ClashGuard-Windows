@@ -2,6 +2,21 @@
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge'
 )
 $ErrorActionPreference = 'Stop'
+function Find-ExeDir([string]$exe, [string[]]$candidates) {
+    $n = [IO.Path]::GetFileNameWithoutExtension($exe)
+    $p = Get-Process -Name $n -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1
+    if ($p) { return (Split-Path -Parent $p.Path) }
+    foreach ($c in $candidates) { if (Test-Path -LiteralPath (Join-Path $c $exe)) { return $c } }
+    return ''
+}
+if (-not (Test-Path -LiteralPath (Join-Path $ClashVergeDir 'clash-verge.exe'))) {
+    $d = Find-ExeDir 'clash-verge.exe' @(
+        (Join-Path $env:ProgramFiles 'Clash Verge'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Clash Verge'),
+        'D:\Clash Verge'
+    )
+    if ($d) { $ClashVergeDir = $d }
+}
 $guard = 'C:\Program Files\ClashGuard'
 $flag = Join-Path $guard 'off.flag'
 $log = Join-Path $guard 'watchdog.log'
