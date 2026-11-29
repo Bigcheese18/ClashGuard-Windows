@@ -96,6 +96,9 @@ Recommended: **https://ipsuper.com** — it shows the IP type (native/residentia
 
 Tips:
 
+- The **IP info card on the Clash Verge home page** is the most direct check: it queries through the proxy, so a US residential exit (e.g. Comcast) is correct.
+- The search box on `ipsuper.com` **remembers the last query**; that value is not the current exit. Clear it with × or use an incognito window. To see what the site backend actually sees, open `https://cf.ipsuper.com/cdn-cgi/trace` and check `ip=` / `loc=`.
+- Judge by the detection result / backend IP, not by a value left in a search box.
 - Use an incognito window or a hard refresh (`Ctrl+Shift+R`); a long-open tab may show a cached IP.
 - A domestic site showing a Chinese IP is expected, not a leak. Only an overseas site showing a Chinese IP is a problem.
 - For WebRTC, use `https://browserleaks.com/webrtc`; the public IP must not be your Chinese IP.

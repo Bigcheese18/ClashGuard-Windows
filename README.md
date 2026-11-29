@@ -96,6 +96,9 @@ ClashGuard 在 TUN 之外再加一层：
 
 检查时注意：
 
+- **Clash Verge 首页的「IP 信息」卡片**最直接：它通过代理查询，显示美国 / Comcast 这类住宅出口就是对的。
+- `ipsuper.com` 首页的**搜索框会记住上次查询的值**，那不是“当前出口”；点 × 清空，或用无痕窗口打开。想看站点后端实际看到的 IP，访问 `https://cf.ipsuper.com/cdn-cgi/trace`，看 `ip=` 和 `loc=`。
+- 判断以“检测结果 / 后端看到的 IP”为准，不看搜索框里的历史值。
 - 用**无痕窗口**或刚硬刷新（`Ctrl+Shift+R`）的页面；开了很久的标签页可能显示缓存的旧 IP。
 - 国内站显示国内 IP 是**预期行为**，不是泄露；只有海外站显示国内 IP 才是问题。
 - 想看 WebRTC，用 `https://browserleaks.com/webrtc`，Public IP 不应是国内 IP。

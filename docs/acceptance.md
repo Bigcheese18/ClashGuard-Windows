@@ -21,6 +21,7 @@
 - 判断有没有漏：国内站（百度、B 站、`ippure.com`）显示国内 IP 是正常的；海外站才应该显示美国住宅 IP。推荐用 https://ipsuper.com 看 IP 类型（原生/家宽）、归属地和 WebRTC；旧标签页可能缓存 IP，用无痕窗口或硬刷新。
 - 测试 3/4/5/6 会从 Clash Verge 核心的命名管道 `/logs` 抓取 `match 规则 using 出口` 行并写进 `acceptance.log`；管道不可用时显示 `log=n/a`，不判失败。
 - 原清单里的 `https://isp.ac/dns-leak-test` 已失效：`isp.ac` 解析为 NXDOMAIN（域名不存在），无法调用。DNS 侧改用“DoH 查询的连接必须走海外出口”的核心日志证据；这个核心版本即使 debug 级别也不记录逐域名 DNS 查询。
+- 出口检查：Clash Verge 首页「IP 信息」最直接（通过代理查询）；ipsuper 首页的搜索框可能记住上次查询的值，不代表当前出口，用无痕窗口或点 × 清空；`https://cf.ipsuper.com/cdn-cgi/trace` 可看站点后端实际看到的 `ip=` / `loc=`。
 - 测试 9 需要你在 Clash Verge 里把跳板组（`跳板`/`Jump`）切到一个死节点（例如 `127.0.0.1:1` 的 socks5），测完切回。
 - 测试 10 需要你关掉 TUN；关掉后普通程序“没网”就是杀开关生效。
 - 测试 11 在服务模式下退 GUI 不会停核心/TUN；流量仍走代理（204），不是泄露。真正验证“核心/TUN 挂了会不会漏”的是测试 10。
