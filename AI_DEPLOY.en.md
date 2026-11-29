@@ -15,6 +15,10 @@ The AI follows the checklist below; you only provide the node/residential detail
 3. Copy `config/guard.example.yaml` to a local Clash Verge profile and replace every `<...>`.
    - **Never commit, upload, print or log the profile with credentials.**
 4. Have the user: Settings → Service Mode (install service) → enable TUN.
+
+   ![TUN mode requires the system service: click "Install Service"](docs/images/clash-verge-install-service.png)
+
+   ![Settings → TUN mode (red box)](docs/images/clash-verge-tun-switch.png)
 5. As admin, run `scripts/deploy.ps1`. It does:
    - cutover: stop v2rayN/sing-box, clear the system proxy, disable `singbox_tun`
    - fix `config.yaml`/`dns_config.yaml` (`ipv6:false`, `strict-route:true`, `stack:mixed`, `dns-mode:hijack`) and start Clash Verge

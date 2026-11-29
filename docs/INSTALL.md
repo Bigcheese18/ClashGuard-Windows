@@ -18,7 +18,10 @@
 
 ### 2. 装服务模式
 
-Settings → 虚拟网卡模式（那个齿轮/警告三角）→ 安装服务。  
+Settings → 虚拟网卡模式（那个齿轮/警告三角）→ 安装服务。
+
+![TUN 模式需要系统服务：点“安装服务”](images/clash-verge-install-service.png)
+
 装完确认：
 
 ```powershell
@@ -39,6 +42,10 @@ Get-Service clash_verge_service | Select Status
 ### 4. 打开 TUN
 
 打开 TUN，等 `Meta` 起来：
+
+![设置 → 虚拟网卡模式（红框处）](images/clash-verge-tun-switch.png)
+
+> 截图里的 IPv6 开关只是示意位置，实际部署时 `deploy.ps1` 会强制关闭 IPv6 并校验；不要照抄截图里的其他开关。
 
 ```powershell
 Get-NetAdapter -Name Meta | Select Status

@@ -28,7 +28,13 @@ Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name WebRtcIPHandling 
 
 - 装 Clash Verge Rev。
 - Settings → 虚拟网卡模式（齿轮/警告三角），装服务。
+
+![TUN 模式需要系统服务：点“安装服务”](images/clash-verge-install-service.png)
+
 - 打开 TUN。
+
+![设置 → 虚拟网卡模式（红框处）](images/clash-verge-tun-switch.png)
+
 - 确认 `Get-NetAdapter -Name Meta` 是 Up，`Get-NetTCPConnection -LocalPort 7897 -State Listen` 有监听。
 - **注意**：Clash Verge 的 `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\config.yaml` 和 `dns_config.yaml` 会覆盖 profile。要确认里面有 `ipv6: false`、`tun.strict-route: true`、`tun.stack: mixed`、`tun.dns-mode: hijack`、`dns.ipv6: false`；`deploy.ps1` 会自动改，手动做就自己改。
 

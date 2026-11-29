@@ -17,7 +17,11 @@ Install and open it once.
 
 ### 2. Install Service Mode
 
-Settings → Service Mode (the gear/warning triangle) → install the service. Verify:
+Settings → Service Mode (the gear/warning triangle) → install the service.
+
+![TUN mode requires the system service: click "Install Service"](images/clash-verge-install-service.png)
+
+Verify:
 
 ```powershell
 Get-Service clash_verge_service | Select Status
@@ -37,6 +41,10 @@ Select the profile in Clash Verge.
 ### 4. Enable TUN
 
 Enable TUN and wait for `Meta`:
+
+![Settings → TUN mode (red box)](images/clash-verge-tun-switch.png)
+
+> The IPv6 toggle in the screenshot only shows where things are; `deploy.ps1` forces IPv6 off and verifies it. Do not copy the other switches from the screenshot.
 
 ```powershell
 Get-NetAdapter -Name Meta | Select Status

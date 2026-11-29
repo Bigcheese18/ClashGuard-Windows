@@ -15,6 +15,10 @@ AI 会按下面的清单执行；你只需要提供节点/住宅信息，并在 
 3. 把 `config/guard.example.yaml` 复制成 Clash Verge 的本地 profile，替换所有 `<...>`。
    - **不要把带凭据的 profile 提交、上传、打印或写进日志。**
 4. 让用户在 Clash Verge 里：Settings → 虚拟网卡模式（装服务）→ 打开 TUN。
+
+   ![TUN 模式需要系统服务：点“安装服务”](docs/images/clash-verge-install-service.png)
+
+   ![设置 → 虚拟网卡模式（红框处）](docs/images/clash-verge-tun-switch.png)
 5. 以管理员运行 `scripts/deploy.ps1`。它会做：
    - cutover：停 v2rayN/sing-box、清系统代理、禁用 `singbox_tun`
    - 修 `config.yaml`/`dns_config.yaml`（`ipv6:false`、`strict-route:true`、`stack:mixed`、`dns-mode:hijack`）并启动 Clash Verge
