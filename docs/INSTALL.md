@@ -1,5 +1,7 @@
 # 安装
 
+**English** | 中文
+
 ## 前置
 
 - Windows 11（Windows 10 22H2+ 也可）

@@ -1,5 +1,7 @@
 # 一句话部署（给 AI 用）
 
+**English** | 中文
+
 把下面这句话发给任意能执行 PowerShell 的 AI（Claude Code / Codex / Cursor 等）：
 
 > 请克隆 https://github.com/Bigcheese18/ClashGuard-Windows，按 docs/AI_DEPLOY.md 帮我在 Windows 11 上部署 ClashGuard。我的跳板节点是 `<...>`，住宅 SOCKS5 是 `<...>`；装完跑 scripts/acceptance.ps1 并给我 11 项结果。

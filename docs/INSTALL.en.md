@@ -1,0 +1,72 @@
+# Install
+
+**English** | [中文](INSTALL.md)
+
+## Prerequisites
+
+- Windows 11 (Windows 10 22H2+ also works)
+- Administrator
+- Clash Verge Rev 2.x
+- Your jump node(s) and residential SOCKS5
+
+## Steps
+
+### 1. Install Clash Verge Rev
+
+Install and open it once.
+
+### 2. Install Service Mode
+
+Settings → Service Mode (the gear/warning triangle) → install the service. Verify:
+
+```powershell
+Get-Service clash_verge_service | Select Status
+```
+
+### 3. Add the profile
+
+Copy `config/guard.example.yaml` to a local Clash Verge profile and replace every `<...>`:
+
+- `<JUMP_NODE_1>` / `<JUMP_NODE_2>`: jump node names
+- `<JUMP_1_HOST>` / `<JUMP_1_PORT>` / `<JUMP_1_PASSWORD>` / `<JUMP_1_SNI>`
+- `<JUMP_2_HOST>` / `<JUMP_2_PORT>` / `<JUMP_2_UUID>` / `<JUMP_2_SNI>` / `<JUMP_2_REALITY_PUBLIC_KEY>` / `<JUMP_2_REALITY_SHORT_ID>`
+- `<RESIDENTIAL_HOST>` / `<RESIDENTIAL_PORT>` / `<RESIDENTIAL_USERNAME>` / `<RESIDENTIAL_PASSWORD>`
+
+Select the profile in Clash Verge.
+
+### 4. Enable TUN
+
+Enable TUN and wait for `Meta`:
+
+```powershell
+Get-NetAdapter -Name Meta | Select Status
+Get-NetTCPConnection -LocalPort 7897 -State Listen
+curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/generate_204
+```
+
+### 5. One-shot deploy
+
+As admin:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
+```
+
+It runs preflight → backup → kill switch → acceptance.
+
+### 6. Acceptance
+
+`scripts/acceptance.ps1` runs 1-8 by default; `-Disruptive` runs 9-11.  
+9-11 need you to switch to a dead node / turn TUN off / exit the GUI; see `docs/acceptance.md`.
+
+### 7. Roll back
+
+- Temporary off: `C:\Program Files\ClashGuard\off.ps1`
+- Back to v2rayN: `C:\Program Files\ClashGuard\restore.ps1`
+- No network: `docs/emergency.md`
+
+## Notes
+
+- The kill switch blocks ordinary direct egress; UDP apps such as ToDesk/Steam may temporarily stop working; turn it off to restore.
+- In service mode, exiting the GUI does not stop the core/TUN; traffic is still proxied, not leaked.
+- Never commit the profile with credentials.
