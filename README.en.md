@@ -38,6 +38,14 @@ ClashGuard adds a layer on top of the TUN:
 
 ## Quick start
 
+First install Service Mode and enable TUN in Clash Verge:
+
+![TUN mode requires the system service: click "Install Service"](docs/images/clash-verge-install-service.png)
+
+![Target state after deploy: TUN on, auto-launch on, IPv6 off, system proxy off](docs/images/clash-verge-tun-switch.png)
+
+Then:
+
 1. As admin: `scripts/deploy.ps1` (cutover → backup → kill switch → acceptance 1-8).
 2. It expects Clash Verge Service Mode installed and `config/guard.example.yaml` already copied into a local profile with every `<...>` replaced.
 3. `deploy.ps1` also fixes `config.yaml`/`dns_config.yaml` (IPv6, strict-route, stack, dns-mode) and stops v2rayN.

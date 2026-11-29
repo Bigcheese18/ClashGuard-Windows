@@ -38,6 +38,14 @@ ClashGuard 在 TUN 之外再加一层：
 
 ## 快速开始
 
+先在 Clash Verge 里装服务模式并打开 TUN：
+
+![TUN 模式需要系统服务：点“安装服务”](docs/images/clash-verge-install-service.png)
+
+![部署后的目标状态：TUN 开、开机自启开、IPv6 关、系统代理关](docs/images/clash-verge-tun-switch.png)
+
+然后：
+
 1. 管理员运行 `scripts/deploy.ps1`：cutover → 备份 → 杀开关 → 验收 1-8。
 2. 它要求 Clash Verge 已装服务模式、`config/guard.example.yaml` 已改成当前 profile（替换所有 `<...>` 占位符）。
 3. `scripts/deploy.ps1` 会修好 `config.yaml`/`dns_config.yaml` 的 IPv6、strict-route、stack、dns-mode，并停掉 v2rayN。
