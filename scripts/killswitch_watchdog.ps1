@@ -108,12 +108,23 @@ try {
         $names = @($names | Select-Object -Unique)
     } catch { throw ('cannot parse firewall-allow-original.json: ' + $_) }
     if ($names.Count -eq 0) { throw 'firewall-allow-original.json is empty; cannot verify leak-free state' }
-    foreach ($n in $names) {
+    # Only touch rules that are actually enabled now; blindly writing all saved
+    # names takes minutes and makes concurrent runs fight each other.
+    $enabledNow = @(Get-NetFirewallRule -Direction Outbound -Action Allow -Enabled True -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
+        Where-Object { $_.Group -ne 'ClashGuard' -and $_.Group -ne 'ClashGuardRepair' } |
+        Select-Object -ExpandProperty Name)
+    foreach ($n in $enabledNow) {
         Stop-IfOff
         if ($n) {
             Set-NetFirewallRule -Name $n -Enabled False -ErrorAction SilentlyContinue
             Set-NetFirewallRule -Name $n -Enabled False -PolicyStore ActiveStore -ErrorAction SilentlyContinue
         }
+    }
+    # New rules created after install are disabled too; record them so off/restore
+    # can re-enable the machine's original set plus these.
+    if ($enabledNow.Count -gt 0) {
+        $merged = @(@($names) + @($enabledNow) | Where-Object { $_ } | Select-Object -Unique)
+        $merged | ConvertTo-Json | Set-Content -LiteralPath $allowFile -Encoding utf8
     }
     # Services that own dynamic ActiveStore allow rules must stay stopped; a running
     # service re-registers its rule and would leak regardless of the saved list.
