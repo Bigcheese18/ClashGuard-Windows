@@ -2,112 +2,214 @@
 
 **English** | [中文](README.md)
 
-Leak-proof setup for Windows 11 + Clash Verge Rev + Mihomo TUN: domestic direct, overseas via a residential SOCKS5 (through a jump node with `dialer-proxy`), WebRTC leak prevention, a default-Block outbound kill switch, a self-healing watchdog, one-command off/restore, and 11 acceptance tests.
+**In one sentence:** on Windows 11, use Clash Verge Rev (Mihomo core) so that domestic (CN) traffic goes direct, everything overseas goes out through a residential IP, and if the proxy dies the machine goes offline instead of silently leaking your real IP.
 
-> Not an official Clash Verge project. No nodes/subscriptions included. Every `<...>` in the example config is a placeholder.
+```
+Browser / terminal / any app
+        │  all traffic enters the virtual adapter Meta (TUN)
+        ▼
+   Mihomo rules ──CN──► DIRECT (your home IP)
+        │
+        └──overseas──► residential SOCKS5 ──(via dialer-proxy)──► jump node ──► website
+                                                                 (site sees the residential IP)
 
-## One-sentence deploy (for AI)
+   Windows Firewall: default outbound Block, only TUN / proxy core / LAN allowed
+   → if the proxy or TUN dies, normal apps get "no network" instead of falling back to the real IP
+```
 
-> Clone https://github.com/Bigcheese18/ClashGuard-Windows and follow AI_DEPLOY.en.md to deploy ClashGuard on my Windows 11 machine. Install Clash Verge from https://github.com/clash-verge-rev/clash-verge-rev/releases. My jump node is `<...>` and my residential SOCKS5 is `<...>`. After install, run scripts/acceptance.ps1 (1-8) and scripts/disruptive.ps1 (9-11), and give me the 11 results.
+> Not an official Clash Verge project. No nodes, subscriptions or residential proxies included. Every `<...>` in `config/guard.example.yaml` is a placeholder.
 
-The AI follows `AI_DEPLOY.en.md`; you only provide the node/residential details and click "Service Mode"/enable TUN once in Clash Verge. If Clash Verge is not installed, the AI downloads the installer from the Releases link above (you click through the installer/UAC) and installs the profile with `scripts/install_profile.ps1`.
+---
 
-## What it solves
+## Contents
 
-A normal TUN only routes traffic into the proxy:
+- [One-sentence deploy (send to an AI)](#one-sentence-deploy-send-to-an-ai)
+- [What you need](#what-you-need)
+- [Deploy flow: what the AI does, what you click](#deploy-flow-what-the-ai-does-what-you-click)
+- [How it works (short version)](#how-it-works-short-version)
+- [What each file does](#what-each-file-does)
+- [What ends up on the machine](#what-ends-up-on-the-machine)
+- [Daily use: check, turn off, roll back](#daily-use-check-turn-off-roll-back)
+- [11 acceptance tests](#11-acceptance-tests)
+- [Pitfalls (tested)](#pitfalls-tested)
+- [Disclaimer](#disclaimer)
 
-- If the proxy/TUN dies, Windows falls back to the WLAN default route and leaks the real IP.
-- Windows Firewall explicit Allow rules beat the default Block; apps with existing Allow rules (ToDesk/Claude/svchost DNS/packaged apps) can bypass the TUN even when it is up.
-- Chrome WebRTC enumerates all interfaces and binds UDP to the WLAN IP; sing-box `strict_route` does not block such source-bound packets, so browserleaks sees the real IP.
+---
 
-ClashGuard adds a layer on top of the TUN:
+## One-sentence deploy (send to an AI)
 
-- Default outbound **Block**, allowing only TUN(Meta), the proxy core/service, loopback, LAN, DHCP.
-- Back up and disable the machine's existing outbound Allow rules (144 on our test box), otherwise the default Block does not stop them.
-- Stop the services behind SharedAccess/SSDP/UPnP dynamic Allow rules.
-- Watchdog every minute + at boot: re-add rules, re-disable existing Allow rules, re-apply Block, re-register tasks.
-- `off.ps1` to turn it off; `restore.ps1` to go back to v2rayN; three snapshots + automatic rollback.
+Install any AI coding agent that can run PowerShell (Claude Code / Codex / Cursor ...) on the new machine, **fill in the brackets**, and send:
 
-## Layout
+> Follow AI_DEPLOY.en.md in https://github.com/Bigcheese18/ClashGuard-Windows to deploy ClashGuard on this Windows 11 machine.
+> Jump node: `<share link such as hysteria2://... or vless://..., or host/port/password>`
+> Residential SOCKS5: `<host:port:user:pass>`
+> When done, run acceptance.ps1 (1-8) and disruptive.ps1 (9-11) and give me the 11 results as a table.
 
-- `scripts/`: killswitch_install/off/watchdog, acceptance, restore, cutover, backup, harden, webrtc probe, deploy.
-- `config/guard.example.yaml`: sanitized profile template.
-- `docs/`: manual, install, architecture, acceptance, emergency, requirements, audit findings.
-- `AI_DEPLOY.md` / `AI_DEPLOY.en.md`: one-sentence deploy checklist.
-- `README.md` / `README.en.md`: Chinese / English.
+The AI follows [`AI_DEPLOY.en.md`](AI_DEPLOY.en.md) step by step: check environment → install Clash Verge → build and install the profile → wait for your two clicks → install the kill switch → run acceptance → report. You only need to:
 
-## Quick start
+1. click through the Clash Verge installer and UAC prompts;
+2. in Clash Verge, click "Install Service" once and enable TUN (screenshots below);
+3. click "Yes" on the UAC prompt when the deploy script needs admin.
 
-First install Service Mode and enable TUN in Clash Verge:
+> Credentials: the AI only writes your node/residential details to `%TEMP%\guard.yaml` and the Clash Verge profile folder. Never committed, never logged.
 
-![TUN mode requires the system service: click "Install Service"](docs/images/clash-verge-install-service.png)
+## What you need
+
+| Item | Notes |
+|---|---|
+| Windows 11 (or Windows 10 22H2+) | Built-in Windows PowerShell 5.1 is enough |
+| An administrator account | The kill switch changes the firewall and registers SYSTEM tasks |
+| One jump node | Hysteria2, VLESS+REALITY or anything Mihomo supports; the template has 2 slots, 1 is fine |
+| A residential SOCKS5 | host / port / username / password; TCP only |
+| GitHub access | To download this repo and the Clash Verge installer; use a phone hotspot or a temporary proxy if blocked |
+
+You do not need Clash Verge, git or Python beforehand; the AI handles it.
+
+## Deploy flow: what the AI does, what you click
+
+| Step | Who | What | Files |
+|---|---|---|---|
+| 1 | AI | Check OS, admin rights, other proxy apps / Tailscale | — |
+| 2 | AI + you | Install Clash Verge Rev (you click installer/UAC), open once, quit | — |
+| 3 | AI | Fill `guard.example.yaml` → `%TEMP%\guard.yaml`, install as the current Clash Verge profile | `config/guard.example.yaml`, `scripts/install_profile.ps1` |
+| 4 | **You** | Clash Verge → Settings → Virtual NIC mode → Install Service → enable TUN | screenshots below |
+| 5 | AI (admin) | One-shot deploy: cutover → backup → WebRTC policy → kill switch → tests 1-8 | `scripts/deploy.ps1` |
+| 6 | AI (admin) | Disruptive tests 9-11 (brief outages, auto-restored after each) | `scripts/disruptive.ps1` |
+| 7 | AI | Report 11 results plus off/rollback commands | — |
+
+Step 4:
+
+![TUN mode needs the system service: click "Install Service"](docs/images/clash-verge-install-service.png)
 
 ![Target state after deploy: TUN on, auto-launch on, IPv6 off, system proxy off](docs/images/clash-verge-tun-switch.png)
 
-Then:
+To do it by hand and understand every command, see [`docs/INSTALL.en.md`](docs/INSTALL.en.md) (semi-automatic) or [`docs/manual.md`](docs/manual.md) (fully manual, Chinese).
 
-1. As admin: `scripts/deploy.ps1` (cutover → backup → kill switch → acceptance 1-8).
-2. It expects Clash Verge Service Mode installed and `config/guard.example.yaml` already copied into a local profile with every `<...>` replaced.
-3. `deploy.ps1` also fixes `config.yaml`/`dns_config.yaml` (IPv6, strict-route, stack, dns-mode) and stops v2rayN.
-4. Run `scripts/acceptance.ps1` (1-8; `-Disruptive` for 9-11).
-5. Off: `C:\Program Files\ClashGuard\off.ps1`; restore: `restore.ps1`.
-6. Prefer doing it by hand: see `docs/manual.md`.
+## How it works (short version)
 
-## Pitfalls (tested)
+A plain TUN only **points the default route at the virtual adapter**. It says nothing about what happens when that fails. Three leaks we reproduced:
 
-1. In PowerShell 5.1, `Set-NetFirewallProfile -Enabled` must be a bare `True`/`False`; `[bool]$x` throws a GpoBoolean conversion error, and it throws after the rules were deleted — instant network lockout.
-2. When turning off, restore the profiles **before** deleting rules; the reverse leaves "default Block + zero allow rules" and cuts the network.
-3. `Set-NetFirewallRule -PolicyStore ActiveStore` does not reliably apply to persistent rules; write to the default store + ActiveStore. Assertions include Dynamic rules: those disappear only when the owning service stops, never by excluding them.
-4. Dynamic rules (SharedAccess/SSDP/UPnP) need the owning services stopped, not just the rules disabled.
-5. Do not overwrite `firewall-original.json` on re-install; detect an active Block and go through off/restore.
-6. In PowerShell 5.1 `curl` is an alias for `Invoke-WebRequest`; do not name a function `Curl`.
-7. A UTF-8 no-BOM script is read as ANSI by 5.1; Chinese paths/`中国` become mojibake. Save as UTF-8 BOM or read with `-Encoding UTF8`.
-8. In Clash Verge service mode, exiting the GUI does not stop the core/TUN; verify the core/TUN state when testing "client exit", otherwise "still proxied" is misread as a failure.
-9. If a local app connects to the residential SOCKS5 directly (anti-detect browsers such as AdsPower), route the residential server address itself via the jump; otherwise the final `MATCH` sends that connection back into the residential proxy and the SOCKS5 handshake is closed immediately.
-
-## Acceptance (this machine)
-
-9-11 can run automatically (admin PowerShell): `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\disruptive.ps1` (9/10 briefly cut the network; the script restores after each step; log at `scripts\disruptive.log`).
-
-| # | Item | Result |
+| Leak | What happens | How ClashGuard closes it |
 |---|---|---|
-| 1 | rule mode/TUN/auto-launch/IPv6 off/strict-route/mixed/hijack | PASS |
-| 2 | last rule `MATCH` targets the single overseas group; only the residential SOCKS5 (via jump) | PASS |
-| 3 | domestic direct, myip shows China | PASS |
-| 4 | ipify/ipinfo/httpbin same IP, country=US | PASS |
-| 5 | fake-ip/no AAAA/DoH `#Overseas` | PASS |
-| 6 | 1.1.1.1 trace egress=residential, loc=US | PASS |
-| 7 | install segment has no FAIL, no off.flag | PASS |
-| 8 | profiles Enabled+Block, rules Enabled, watchdog running, existing Allow=0 | PASS |
-| 9 | dead node: claude/ipify fail, baidu 200, no DIRECT fallback | PASS |
-| 10 | TUN off: ordinary curl exit 7/28 blocked | PASS |
-| 11 | GUI exit: core/TUN still up, traffic still proxied, not a leak | PASS (no leak) |
+| Proxy / TUN dies | Windows falls back to the WLAN default route; apps use the real IP | Firewall **default outbound Block**; only TUN adapter, proxy core, loopback, LAN, DHCP allowed |
+| Existing Allow rules | An explicit Allow beats the default Block; ToDesk, svchost, Store apps etc. bypass it | Back up and **disable every existing outbound Allow** (144 on our test box); stop services that create dynamic Allow rules (SharedAccess/SSDP/UPnP/fdPHost) |
+| Chrome WebRTC | WebRTC binds UDP to the WLAN IP, bypassing the TUN | Chrome policy `WebRtcIPHandling=disable_non_proxied_udp`; the kill switch blocks those packets as well |
 
-## Checking for leaks (domestic vs overseas sites)
+Plus:
 
-The rules send domestic traffic direct and everything else through the residential exit, so **the IP you see depends on which site you open**:
+- **Self-healing**: two SYSTEM scheduled tasks (every 1 min, every 5 min, and at boot) re-add rules, re-apply Block and re-disable Allow rules that came back.
+- **Reversible**: full backup before any change; `off.ps1` turns the kill switch off; `restore.ps1` returns to the pre-deploy state; any failure rolls back automatically so the network ends up working.
+
+Full design (traffic path, DNS, why firewall ordering matters, watchdog, what each test proves): [`docs/architecture.md`](docs/architecture.md) (Chinese).
+
+## What each file does
+
+```
+ClashGuard-Windows/
+├─ AI_DEPLOY.md / .en.md        Runbook for the AI (steps, success criteria, don'ts)
+├─ config/
+│  └─ guard.example.yaml        Sanitized profile template: nodes, rules, DNS, TUN
+├─ scripts/
+│  ├─ install_profile.ps1       Install the filled YAML as the current profile; turn on TUN/auto-launch, off DNS override
+│  ├─ deploy.ps1          [admin] One-shot entry point; calls the scripts below in order
+│  ├─ cutover.ps1         [admin] Stop v2rayN/sing-box, clear system proxy, fix Clash Verge config, restart and verify
+│  ├─ create_clash_guard_backup.ps1  Back up client configs/firewall/services/system proxy; generate a matching restore.ps1
+│  ├─ killswitch_install.ps1 [admin] Kill switch: add allows → disable old Allow rules → stop services → default Block → watchdog
+│  ├─ killswitch_watchdog.ps1  The watchdog (installed as C:\Program Files\ClashGuard\watchdog.ps1)
+│  ├─ killswitch_off.ps1     [admin] Turn off the kill switch (installed as ...\ClashGuard\off.ps1)
+│  ├─ restore.ps1            [admin] Return to the pre-deploy state (installed as ...\ClashGuard\restore.ps1)
+│  ├─ acceptance.ps1         Tests 1-8 (normal user is fine)
+│  ├─ disruptive.ps1         [admin] Tests 9-11: dead node / stop service / quit GUI, auto-restore
+│  ├─ harden_paths.ps1       [optional] Tighten Clash Verge folder ACLs so normal processes cannot swap allowed exes
+│  └─ webrtc_leak_probe.py   [optional] STUN probe: can UDP bypass the TUN?
+└─ docs/
+   ├─ architecture.md        Design deep-dive (start here if you are a developer)
+   ├─ INSTALL.en.md          Semi-automatic install
+   ├─ manual.md              Fully manual steps + adding jump nodes / residential IPs
+   ├─ acceptance.md          What each test means and how it is judged
+   ├─ emergency.md           Offline first aid (print it / photograph it)
+   ├─ audit-findings.md      Issues found during audit and their fixes
+   └─ requirements.md        Original requirements
+```
+
+## What ends up on the machine
+
+| Location | Content |
+|---|---|
+| `C:\Program Files\ClashGuard\` | `watchdog.ps1`, `off.ps1`, `restore.ps1`, `acceptance.ps1`; original snapshots `firewall-*.json`; `backup-path.txt` (first backup); logs |
+| `%USERPROFILE%\clash-guard-backup\deploy-<time>\` | Pre-deploy backup + its own `restore.ps1` + `deploy.log` |
+| Firewall group `ClashGuard` | `ClashGuard Core ...` (core/service exes), `TUN Meta`, `Loopback`, `LAN`, `DHCP` |
+| Firewall profiles | Domain/Private/Public all Enabled, default inbound/outbound Block |
+| Scheduled tasks `ClashGuard` / `ClashGuardRepair` | Watchdog running as SYSTEM |
+| Clash Verge | Profile `guard` current; TUN and auto-launch on; DNS override and IPv6 off |
+| Registry | Chrome policy `WebRtcIPHandling`; Clash Verge auto-launch under `HKCU\...\Run` |
+
+## Daily use: check, turn off, roll back
+
+**Checking for leaks.** Rules are "CN direct, everything else overseas", so different sites seeing different IPs is expected:
 
 | Type | Examples | Expected IP |
 |---|---|---|
-| Domestic (direct) | Baidu, Bilibili, Taobao, WeChat, `ippure.com`, `myip.ipip.net` | your Chinese home IP |
-| Overseas (residential) | `ipsuper.com`, `ipinfo.io`, `ipify.org`, `browserleaks.com`, Claude, Google | a US residential IP (the pool may rotate) |
+| CN sites (direct) | Baidu, Bilibili, `myip.ipip.net`, `ippure.com` | Your home IP in China |
+| Overseas sites (residential) | `ipsuper.com`, `ipinfo.io`, `browserleaks.com`, Claude, Google | Residential IP (e.g. US) |
 
-A Chinese-language site is not necessarily domestic: `ippure.com` is direct (CN IP) while `ipsuper.com` goes overseas (US IP) — both are correct. Routing follows the rule set, not the language.
+- Quickest: the "IP info" card on the Clash Verge home page (queried through the proxy).
+- Daily: https://ipsuper.com (IP type, location, WebRTC). Its search box remembers your last query, which is not the current egress; use a private window or `https://cf.ipsuper.com/cdn-cgi/trace` (`ip=` / `loc=`).
+- WebRTC: `https://browserleaks.com/webrtc`; Public IP must not be a CN IP.
+- A Chinese-language site is not necessarily a CN site; only "overseas site shows CN IP" is a leak.
 
-Recommended: **https://ipsuper.com** — it shows the IP type (native/residential), location, a safety score, and a WebRTC leak test. Open it and confirm the IP is a US residential address.
+**Turn off / roll back** (admin PowerShell):
 
-Tips:
+```powershell
+# Turn the kill switch off (restore original firewall, keep using Clash Verge)
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\off.ps1"
 
-- The **IP info card on the Clash Verge home page** is the most direct check: it queries through the proxy, so a US residential exit (e.g. Comcast) is correct.
-- The search box on `ipsuper.com` **remembers the last query**; that value is not the current exit. Clear it with × or use an incognito window. To see what the site backend actually sees, open `https://cf.ipsuper.com/cdn-cgi/trace` and check `ip=` / `loc=`.
-- Judge by the detection result / backend IP, not by a value left in a search box.
-- Use an incognito window or a hard refresh (`Ctrl+Shift+R`); a long-open tab may show a cached IP.
-- A domestic site showing a Chinese IP is expected, not a leak. Only an overseas site showing a Chinese IP is a problem.
-- For WebRTC, use `https://browserleaks.com/webrtc`; the public IP must not be your Chinese IP.
+# Back to the pre-deploy state (v2rayN if it existed, otherwise keep Clash Verge)
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\restore.ps1"
+
+# Turn the kill switch back on: run deploy again from the repo root
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
+```
+
+Offline and scripts won't run: [`docs/emergency.md`](docs/emergency.md). Photograph it right after deploying.
+
+Adding jump nodes or another residential IP: [`docs/manual.md`](docs/manual.md) section 8.
+
+## 11 acceptance tests
+
+`acceptance.ps1` runs 1-8 (non-disruptive); `disruptive.ps1` runs 9-11 (brief outages, auto-restored). Results on the author's machine:
+
+| # | What is verified | Result |
+|---|---|---|
+| 1 | Rule mode, TUN on, auto-launch, IPv6 off, strict-route, stack=mixed, dns-mode=hijack | PASS |
+| 2 | Last rule `MATCH` → overseas group; that group holds only the residential SOCKS5 (via jump), no DIRECT | PASS |
+| 3 | CN sites direct; myip shows China | PASS |
+| 4 | ipify / ipinfo / httpbin see the same overseas IP | PASS |
+| 5 | DNS: fake-ip, no AAAA, DoH via the overseas exit | PASS |
+| 6 | A bare `curl 1.1.1.1` also leaves via the residential exit | PASS |
+| 7 | Kill switch install log has no FAIL; `off.flag` absent | PASS |
+| 8 | All 3 firewall profiles Enabled+Block, rules enabled, watchdog running, pre-existing Allow = 0 | PASS |
+| 9 | Jump switched to a dead node: overseas fails, CN works, no DIRECT fallback | PASS |
+| 10 | Proxy service stopped (TUN gone): normal-user curl is blocked (exit 7/28) | PASS |
+| 11 | Clash Verge GUI quit: in service mode core/TUN stay up, traffic still proxied — not a leak | PASS (no leak) |
+
+Details: [`docs/acceptance.md`](docs/acceptance.md).
+
+## Pitfalls (tested)
+
+1. In PowerShell 5.1, `Set-NetFirewallProfile -Enabled` needs a bare `True`/`False`; `[bool]$x` throws a GpoBoolean conversion error — after the rules are already deleted, so you end up offline.
+2. When turning off: **restore the profile defaults first, then delete rules**. Reversed, you hit "default Block + zero allows" and lose the network.
+3. `Set-NetFirewallRule -PolicyStore ActiveStore` does not always stick for persistent rules; write both the default store and ActiveStore. Dynamic rules only go away by stopping their service.
+4. Never overwrite `firewall-original.json` on re-install (it would record "already blocked" as original); if already blocked, off/restore first.
+5. In PowerShell 5.1 `curl` is an alias of `Invoke-WebRequest`; always call `curl.exe`, and don't name a function `Curl`.
+6. Scripts containing Chinese must be saved as **UTF-8 with BOM** for 5.1, otherwise they are read as ANSI and `中国`/`跳板` get garbled.
+7. Clash Verge's `config.yaml`/`dns_config.yaml` override the profile's IPv6/TUN settings; `deploy.ps1` fixes them.
+8. In service mode, quitting the GUI does not stop the core/TUN; check core/TUN state before calling "still proxied" a failure.
+9. If a local app connects to the residential SOCKS5 directly (AdsPower-style anti-detect browsers), the residential server address itself must go via the jump; otherwise `MATCH` sends it back into the residential proxy, and the SOCKS5 handshake is closed right after TCP connects.
 
 ## Disclaimer
 
-- Use only on networks/devices you own or are authorized to test.
-- No nodes, subscriptions or residential proxies are provided; the example config contains no real credentials.
-- The kill switch blocks ordinary direct egress; UDP apps such as ToDesk/Steam may temporarily stop working; turn it off to restore.
-- Test on a lab machine / after a backup; the author is not responsible for network, data or account issues.
+- Only for networks and devices you own or are authorized to use.
+- No nodes, subscriptions or residential proxies provided; the example config contains no real credentials.
+- The kill switch blocks direct connections of normal apps; UDP-direct apps such as ToDesk or Steam may stop working until you turn it off.
+- Try it on a test machine or after a backup; the author is not responsible for outages, data or account issues.

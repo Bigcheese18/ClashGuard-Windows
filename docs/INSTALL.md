@@ -76,7 +76,7 @@ curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/gene
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
 ```
 
-它会做 preflight → 备份 → 杀开关 → 验收。它也会先停 v2rayN/sing-box、清系统代理、禁用 `singbox_tun`，确保 Clash Verge 是唯一活动客户端。
+它会做 preflight → 备份 → Chrome WebRTC 策略 → 杀开关 → 验收。它也会先停 v2rayN/sing-box、清系统代理、禁用 `singbox_tun`，确保 Clash Verge 是唯一活动客户端。
 
 ### 6. 验收
 

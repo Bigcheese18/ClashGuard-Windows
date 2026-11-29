@@ -1,57 +1,245 @@
-# One-sentence deploy (for AI)
+# AI Deploy Runbook
 
 **English** | [中文](AI_DEPLOY.md)
 
-Send this to any AI that can run PowerShell (Claude Code / Codex / Cursor, etc.):
+> For AI coding agents (Claude Code / Codex / Cursor ...). The user sends one message; the agent executes this file top to bottom.
+> Humans who want to understand the design: [`docs/architecture.md`](docs/architecture.md).
 
-> Clone https://github.com/Bigcheese18/ClashGuard-Windows and follow AI_DEPLOY.en.md to deploy ClashGuard on my Windows 11 machine. Install Clash Verge from https://github.com/clash-verge-rev/clash-verge-rev/releases. My jump node is `<...>` and my residential SOCKS5 is `<...>`. After install, run scripts/acceptance.ps1 (1-8) and scripts/disruptive.ps1 (9-11), and give me the 11 results.
+Message template for the user:
 
-The AI follows the checklist below; you only provide the node/residential details and click "Service Mode"/enable TUN once in Clash Verge. If Clash Verge is not installed, the AI downloads the installer from Releases (you click through the installer/UAC).
+> Follow AI_DEPLOY.en.md in https://github.com/Bigcheese18/ClashGuard-Windows to deploy ClashGuard on this Windows 11 machine.
+> Jump node: `<share link or host/port/password>`
+> Residential SOCKS5: `<host:port:user:pass>`
+> When done, run acceptance.ps1 (1-8) and disruptive.ps1 (9-11) and give me the 11 results as a table.
 
-## The AI must do this in order
+---
 
-1. Read `README.en.md`, `docs/INSTALL.en.md`, `AI_DEPLOY.en.md`, `docs/architecture.md`.
-2. Check the environment and confirm details: Windows 11, admin; jump node (host/port/password or UUID/REALITY), residential SOCKS5 (host/port/user/pass).
-3. If Clash Verge Rev is not installed, install it:
-   - Releases: https://github.com/clash-verge-rev/clash-verge-rev/releases
-   - Use the GitHub API to get the latest x64 installer and run it: https://api.github.com/repos/clash-verge-rev/clash-verge-rev/releases/latest
-   - The installer/UAC needs the user to click; open it once so it creates its config directory, then exit completely (tray → Exit).
-   - With winget: `winget install --id ClashVergeRev.ClashVergeRev -e --accept-package-agreements --accept-source-agreements`
-4. Generate and install the profile: copy `config/guard.example.yaml` to `%TEMP%\guard.yaml` and replace every `<...>` (nodes, residential, `<RESIDENTIAL_IP>`).
-   - If the residential server is a hostname, replace the `IP-CIDR,<RESIDENTIAL_IP>/32` rule with `DOMAIN-SUFFIX,<residential-host>`.
-   - **Never commit, upload, print or log the profile with credentials.**
-   - With Clash Verge closed, run:
+## Rules (read first)
 
-     ```powershell
-     powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_profile.ps1 -ProfilePath "$env:TEMP\guard.yaml"
-     ```
+- **Follow the steps in order.** After each step check its "Success" criteria; if not met, follow "On failure". Do not skip steps or invent workarounds.
+- **[STOP: ask user]** means wait for the user's reply or action before continuing.
+- All commands are **Windows PowerShell 5.1**. Always call `curl.exe`, never the `curl` alias.
+- `$repo` is the local repo path, default `$env:USERPROFILE\ClashGuard-Windows`.
+- **Credentials** (node passwords, UUIDs, REALITY keys, residential user/pass) may only exist in `%TEMP%\guard.yaml` and the Clash Verge profile folder. Never print them, log them, or commit them. Mask with `***` when confirming with the user.
+- Steps 6 and 7 cause **brief network outages** (seconds to tens of seconds), including your own connection to the model service. This is expected: the commands block locally; wait for them to finish, then read the logs. Do not retry or interrupt.
 
-     It backs up `profiles.yaml`, installs the profile as `guard` and makes it current; it also turns TUN and auto-launch on and DNS override off in `verge.yaml`. It refuses if placeholders remain or Clash Verge is still running.
-5. Have the user: Settings → Service Mode (install service) → enable TUN.
+---
 
-   ![TUN mode requires the system service: click "Install Service"](docs/images/clash-verge-install-service.png)
+## Step 0: Get the repo
 
-   ![Settings → TUN mode (enabled)](docs/images/clash-verge-tun-switch.png)
-6. As admin, run `scripts/deploy.ps1`. It does:
-   - cutover: stop v2rayN/sing-box, clear the system proxy, disable `singbox_tun`
-   - fix `config.yaml`/`dns_config.yaml` (`ipv6:false`, `strict-route:true`, `stack:mixed`, `dns-mode:hijack`) and start Clash Verge
-   - preflight: TUN `Meta` Up, `clash_verge_service` Running, 7897 listening, `curl --noproxy '*'` 204
-   - backup: v2rayN/Clash config + firewall profiles + existing outbound Allow names + services
-   - kill switch: add allow rules → back up/disable existing Allow → stop SharedAccess/SSDP/UPnP → default Block → dual-channel 204
-   - acceptance: `scripts/acceptance.ps1` (1-8; 9-11 need the user)
-7. Give the user the 11 results; 9-11 can run automatically (admin): `powershell -File .\scripts\disruptive.ps1` (9/10 briefly cut the network; the script restores). Manual cooperation is in `docs/acceptance.md`. In service mode, exiting the GUI while the core/TUN stays up and traffic is still proxied (204) is a PASS for test 11, not a leak.
-8. On failure: run `C:\Program Files\ClashGuard\off.ps1` first, then roll back per `docs/emergency.md`.
+```powershell
+$repo = Join-Path $env:USERPROFILE 'ClashGuard-Windows'
+if (-not (Test-Path $repo)) {
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        git clone https://github.com/Bigcheese18/ClashGuard-Windows.git $repo
+    } else {
+        $zip = Join-Path $env:TEMP 'clashguard.zip'
+        curl.exe -L -o $zip https://github.com/Bigcheese18/ClashGuard-Windows/archive/refs/heads/main.zip
+        Expand-Archive $zip -DestinationPath $env:TEMP -Force
+        Move-Item (Join-Path $env:TEMP 'ClashGuard-Windows-main') $repo
+    }
+}
+Set-Location $repo
+```
 
-## Do not
+- **Success**: `$repo\scripts\deploy.ps1` exists.
+- **On failure**: GitHub unreachable (common on a fresh machine in China) → **[STOP: ask user]** to use a phone hotspot / existing proxy, or download the zip manually into `$repo`.
 
-- Do not commit `profiles/`, `clash-verge.yaml`, `acceptance.log`, `cutover.log`, `watchdog.log`, or the backup directory.
-- Do not print node passwords, UUIDs, REALITY public keys, residential credentials, or real IPs in logs/chat.
-- Do not set the default Block without the preflight.
-- Do not write the profile before the user confirms the node/residential details.
-- Do not run the kill switch before the user has installed Service Mode.
+Then read: `README.en.md`, this file, `docs/architecture.md`, `config/guard.example.yaml`.
 
-## Troubleshooting
+## Step 1: Health check (read-only)
 
-- Install failure: `C:\Program Files\ClashGuard\killswitch-install.log`
-- Watchdog: `C:\Program Files\ClashGuard\watchdog.log`
-- No network: `docs/emergency.md`; run `off.ps1` first, then `restore.ps1`
+```powershell
+[Environment]::OSVersion.Version                       # 10.0.19045+ (Win10 22H2) or 10.0.22000+ (Win11)
+$PSVersionTable.PSVersion                              # 5.1 is fine
+([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+Get-Process v2rayN, sing-box, clash*, verge*, tailscale* -ErrorAction SilentlyContinue | Select Name, Path
+Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object ServerAddresses | Select InterfaceAlias, ServerAddresses
+Get-NetAdapter | Select Name, InterfaceDescription, Status
+Get-NetFirewallProfile | Select Name, Enabled, DefaultOutboundAction
+Get-ScheduledTask -TaskName 'ClashGuard*' -ErrorAction SilentlyContinue
+```
+
+Report to the user and **[STOP: ask user]** to confirm:
+
+- Admin or not (fine either way; steps 6/7 raise UAC).
+- Other proxy apps (v2rayN, sing-box, other Clash): they will be stopped; `restore.ps1` can bring v2rayN back.
+- Tailscale or DNS `100.100.100.100`: competes with the TUN for DNS; suggest quitting Tailscale.
+- Existing `ClashGuard*` tasks: already installed; see "Re-deploy" below.
+
+## Step 2: Confirm node details
+
+| Item | Required fields |
+|---|---|
+| Jump node (1-2) | Hysteria2: host, port, password, sni. VLESS+REALITY: host, port, uuid, sni, public-key, short-id. Share links (`hysteria2://`, `vless://`) are fine; parse them |
+| Residential SOCKS5 | host, port, username, password |
+
+- Missing fields → **[STOP: ask user]**, all in one question.
+- Only 1 jump: delete the `<JUMP_NODE_2>` proxy entry and its reference in the `Jump` group.
+- Other protocols (trojan, vmess, ss...): write a Mihomo proxy entry and add it to `Jump`, before `Dead`.
+
+## Step 3: Install Clash Verge Rev (skip if present)
+
+```powershell
+$cv = @("$env:ProgramFiles\Clash Verge\clash-verge.exe", "$env:LOCALAPPDATA\Programs\Clash Verge\clash-verge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+$cv
+```
+
+If missing, either:
+
+```powershell
+# A. winget
+winget install --id ClashVergeRev.ClashVergeRev -e --accept-package-agreements --accept-source-agreements
+
+# B. no winget: latest x64 installer from GitHub Releases
+$rel = Invoke-RestMethod https://api.github.com/repos/clash-verge-rev/clash-verge-rev/releases/latest
+$asset = $rel.assets | Where-Object { $_.name -match 'x64-setup\.exe$' } | Select-Object -First 1
+$setup = Join-Path $env:TEMP $asset.name
+curl.exe -L -o $setup $asset.browser_download_url
+Start-Process $setup -Wait
+```
+
+**[STOP: ask user]** to click through the installer and UAC. Then start it once so it creates its data folder, and quit completely:
+
+```powershell
+Start-Process (Get-Item "$env:ProgramFiles\Clash Verge\clash-verge.exe", "$env:LOCALAPPDATA\Programs\Clash Verge\clash-verge.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+Start-Sleep 15
+Get-Process clash-verge, verge-mihomo -ErrorAction SilentlyContinue | Stop-Process -Force
+Test-Path "$env:APPDATA\io.github.clash-verge-rev.clash-verge-rev"
+```
+
+- **Success**: last line is `True`.
+- Releases page (manual download): https://github.com/clash-verge-rev/clash-verge-rev/releases
+
+## Step 4: Build and install the profile
+
+1. Copy `config\guard.example.yaml` to `$env:TEMP\guard.yaml` and replace **every** `<...>`:
+   - `<JUMP_NODE_1>`/`<JUMP_NODE_2>`: display names you choose (e.g. `HY2-Tokyo`), identical in `proxies` and the `Jump` group.
+   - `<RESIDENTIAL_IP>`: the residential server IP. If the residential host is a domain, replace the whole `IP-CIDR,<RESIDENTIAL_IP>/32,Jump,no-resolve` line with `DOMAIN,<residential domain>,Jump`.
+   - Keep the `Dead` node (test 9), keep the group names `Jump`/`Overseas`, keep the rule order.
+2. Self-check (prints a count only):
+
+   ```powershell
+   (Select-String -Path "$env:TEMP\guard.yaml" -Pattern '<[A-Z0-9_]+>|<\.\.\.>').Count   # must be 0
+   ```
+
+3. Make sure Clash Verge is fully closed, then install:
+
+   ```powershell
+   Get-Process clash-verge -ErrorAction SilentlyContinue | Stop-Process -Force
+   powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\scripts\install_profile.ps1" -ProfilePath "$env:TEMP\guard.yaml"
+   ```
+
+   It backs up `profiles.yaml` → installs the profile as `guard` and makes it current → in `verge.yaml` turns on TUN and auto-launch, turns off DNS override → sets the auto-launch Run key.
+
+- **Success**: output contains `profiles.yaml updated; current=guard`.
+- **On failure**: placeholders left → back to 1; Clash Verge running → quit and rerun.
+
+## Step 5: User enables service mode and TUN
+
+```powershell
+Start-Process (Get-Item "$env:ProgramFiles\Clash Verge\clash-verge.exe", "$env:LOCALAPPDATA\Programs\Clash Verge\clash-verge.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+```
+
+**[STOP: ask user]** In Clash Verge: **Settings → Virtual NIC mode → Install Service (UAC) → turn on Virtual NIC mode**. You can show these:
+
+![TUN mode needs the system service: click "Install Service"](docs/images/clash-verge-install-service.png)
+
+![Settings → Virtual NIC mode (on)](docs/images/clash-verge-tun-switch.png)
+
+When the user confirms, verify (first rule-set download can take tens of seconds; retry up to 6 times, 10 s apart):
+
+```powershell
+(Get-Service clash_verge_service).Status                                    # Running
+(Get-NetAdapter -Name Meta -ErrorAction SilentlyContinue).Status            # Up
+[bool](Get-NetTCPConnection -LocalPort 7897 -State Listen -ErrorAction SilentlyContinue)   # True
+Get-ChildItem "$env:APPDATA\io.github.clash-verge-rev.clash-verge-rev\ruleset" -ErrorAction SilentlyContinue | Select Name, Length   # two loyalsoldier-*.yaml, >100 bytes each
+curl.exe --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.google.com/generate_204   # 204
+```
+
+- **Success**: all five hold.
+- **On failure**:
+  - Service not Running / no Meta → user has not installed the service or enabled TUN; ask again.
+  - Not 204 → node details are wrong. Check node latency in the `Jump` group on the Clash Verge Proxies page; fix `%TEMP%\guard.yaml` and redo step 4.
+  - No ruleset files → rule-set download failed (`cdn.jsdelivr.net` unreachable); update the rule providers on the Clash Verge Rules page.
+
+## Step 6: One-shot deploy (admin)
+
+What it does (see `scripts/deploy.ps1`): cutover (stop v2rayN/sing-box, clear system proxy, fix Clash Verge `config.yaml`, restart) → preflight → backup → Chrome WebRTC policy → kill switch → tests 1-8.
+
+Run directly if already admin; otherwise elevate via UAC and **wait**:
+
+```powershell
+$p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$repo\scripts\deploy.ps1`"")
+$p.ExitCode
+$log = Get-ChildItem "$env:USERPROFILE\clash-guard-backup\deploy-*\deploy.log" | Sort-Object LastWriteTime | Select-Object -Last 1
+Get-Content $log.FullName
+Get-Content "$repo\scripts\acceptance.log" -Tail 15
+```
+
+Tell the user: "A UAC prompt will appear, click Yes; the window closes by itself."
+
+- **Success**: `ExitCode` 0; `deploy.log` ends with `ClashGuard deploy done`; TEST 1-8 PASS in `acceptance.log` (9-11 SKIP is normal).
+- **On failure**:
+  - The `FAIL:` line in `deploy.log` is the reason. A kill-switch failure mid-install **rolls back automatically**; the network stays up.
+  - Details: `C:\Program Files\ClashGuard\killswitch-install.log`, `cutover.log`.
+  - `ExitCode` 1 with only some tests failing: send those lines to the user and check `docs/acceptance.md`. Do **not** turn off the kill switch on your own.
+
+## Step 7: Disruptive tests 9-11 (admin, ~2-5 min)
+
+Runs 11 (quit GUI), 9 (switch `Jump` to `Dead`), 10 (stop `clash_verge_service` so the TUN disappears). 9/10 cut the network briefly; each restores itself.
+
+```powershell
+$p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList @(
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$repo\scripts\disruptive.ps1`"")
+$p.ExitCode
+Get-Content "$repo\scripts\disruptive.log" | Select-String 'TEST(9|10|11) (PASS|FAIL|SKIP)|restored=|RESULT'
+```
+
+- **Success**: `ExitCode` 0; `RESULT 9/10/11` PASS; every `restored=True`.
+- Test 11 PASS means "in service mode the core/TUN survive quitting the GUI and traffic is still proxied". **That is not a leak.**
+- **On failure**: `restored=False` → run "Emergency recovery" now; other FAILs → send the log lines to the user.
+
+## Step 8: Report to the user
+
+Use this format (no credentials, no full real IPs; country/ISP is enough):
+
+```
+ClashGuard deployed
+
+| # | Test | Result | Notes |
+|---|---|---|---|
+| 1 | Rule mode/TUN/auto-launch/IPv6 off/strict-route | PASS | |
+| ... 11 rows ... |
+
+- Overseas exit: <country/ISP>   CN direct: China
+- Kill switch off: admin  C:\Program Files\ClashGuard\off.ps1
+- Back to pre-deploy: admin  C:\Program Files\ClashGuard\restore.ps1
+- Backup: %USERPROFILE%\clash-guard-backup\deploy-<time>
+- Please photograph docs/emergency.md for offline first aid
+- Restart Chrome once so the WebRTC policy takes effect
+```
+
+---
+
+## Emergency recovery (if any step breaks the network)
+
+```powershell
+Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','"C:\Program Files\ClashGuard\off.ps1"'
+```
+
+Still offline → run `restore.ps1` from the same folder; scripts won't run → have the user follow `docs/emergency.md`.
+
+## Re-deploy / already installed
+
+- Running `deploy.ps1` while the kill switch is active is safe: it skips cutover, keeps the original firewall snapshot (`firewall-original.json`) and first-backup pointer (`backup-path.txt`), and refreshes the rules.
+- Clean start: `off.ps1`, then `restore.ps1`, then start again from step 4.
+
+## Never
+
+- Commit or upload `guard.yaml`, `profiles/`, `clash-verge.yaml`, any `.log`, or backup folders.
+- Print node passwords, UUIDs, REALITY keys, residential credentials or full real IPs anywhere.
+- Write the profile before the user confirms node details; run `deploy.ps1` or `killswitch_install.ps1` before the TUN is up.
+- Skip preflight, set default Block yourself with `Set-NetFirewallProfile`, or delete `ClashGuard` firewall rules by hand (wrong order = offline; use `off.ps1`).
+- Edit scripts under `scripts/` to "work around" a failure; report the failure to the user instead.

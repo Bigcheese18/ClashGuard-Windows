@@ -2,112 +2,214 @@
 
 [English](README.en.md) | 中文
 
-Windows 11 + Clash Verge Rev + Mihomo TUN 的防漏配置：国内直连、海外走住宅 SOCKS5（经跳板 `dialer-proxy`）、WebRTC 防漏、出站默认 Block 的杀开关、watchdog 自愈、一键 off/restore、11 项验收。
+**一句话：** 在 Windows 11 上用 Clash Verge Rev（Mihomo 内核）实现“国内直连、海外全部走住宅 IP、代理一挂就断网、绝不偷偷漏出真实 IP”。
 
-> 这不是 Clash Verge 的官方项目，也不提供任何节点/订阅。示例配置里的 `<...>` 全部是占位符，请换成你自己的。
+```
+浏览器 / 终端 / 任意程序
+        │  所有流量先进虚拟网卡 Meta（TUN）
+        ▼
+   Mihomo 规则分流 ──国内──► 直连（你的家宽 IP）
+        │
+        └──海外──► 住宅 SOCKS5 ──(经 dialer-proxy)──► 跳板节点 ──► 目标网站
+                                                         （网站看到的是住宅 IP）
 
-## 一句话部署（给 AI）
+   Windows 防火墙：出站默认 Block，只放行 TUN / 代理内核 / 局域网
+   → 代理挂了、TUN 掉了，普通程序直接“没网”，而不是回落到真实 IP
+```
 
-> 请克隆 https://github.com/Bigcheese18/ClashGuard-Windows，按 AI_DEPLOY.md 帮我在 Windows 11 上部署 ClashGuard。Clash Verge 从这里装：https://github.com/clash-verge-rev/clash-verge-rev/releases 。我的跳板节点是 `<...>`，住宅 SOCKS5 是 `<...>`；装完跑 scripts/acceptance.ps1（1-8）和 scripts/disruptive.ps1（9-11），把 11 项结果给我。
+> 这不是 Clash Verge 官方项目，也不提供任何节点、订阅或住宅代理。`config/guard.example.yaml` 里所有 `<...>` 都是占位符。
 
-AI 会按 `AI_DEPLOY.md` 的清单执行；你只需要提供节点/住宅信息，并在 Clash Verge 里点一次“虚拟网卡模式”和打开 TUN。没装 Clash Verge 也没关系，AI 会从上面的 Releases 地址下载安装包（安装向导/UAC 需要你点一下），profile 也会用 `scripts/install_profile.ps1` 自动装进去。
-
-## 它解决什么问题
-
-普通 TUN 只负责“把流量路由进代理”：
-
-- 代理/TUN 一挂，Windows 回落到 WLAN 默认路由，真实 IP 直接漏。
-- Windows 防火墙的“显式 Allow”优先于默认 Block；ToDesk/Claude/svchost 等已有 Allow 规则的程序，即使 TUN 在也能绕过代理直连。
-- Chrome 的 WebRTC 会枚举所有网卡，把 UDP 绑到 WLAN IP；sing-box 的 `strict_route` 不拦这种 source-bound 包，browserleaks 能看到真实 IP。
-
-ClashGuard 在 TUN 之外再加一层：
-
-- 出站默认 **Block**，只放行 TUN(Meta)、代理核心/服务、loopback、LAN、DHCP。
-- 备份并禁用机器上已有的出站 Allow 规则（本机实测 144 条），否则默认 Block 挡不住它们。
-- 停掉 SharedAccess/SSDP/UPnP 这些动态 Allow 规则对应的服务。
-- watchdog 每分钟 + 开机自愈：补规则、重新禁用已有 Allow、重新封 Block、重建任务。
-- `off.ps1` 一键关；`restore.ps1` 回 v2rayN；三个快照 + 失败自动还原。
+---
 
 ## 目录
 
-- `scripts/`：killswitch_install/off/watchdog、acceptance、restore、cutover、backup、harden、webrtc probe。
-- `config/guard.example.yaml`：脱敏的 profile 模板（节点/住宅/规则/DNS/TUN 占位）。
-- `docs/`：安装、手工步骤、急救、审计发现、验收记录。
-- `AI_DEPLOY.md` / `AI_DEPLOY.en.md`：一句话部署清单。
-- `README.md`：本文件。
+- [一句话部署（发给 AI）](#一句话部署发给-ai)
+- [你需要准备什么](#你需要准备什么)
+- [部署流程：AI 做什么、你点什么](#部署流程ai-做什么你点什么)
+- [原理速览：为什么普通 TUN 不够](#原理速览为什么普通-tun-不够)
+- [仓库里每个文件是干嘛的](#仓库里每个文件是干嘛的)
+- [装完之后机器上多了什么](#装完之后机器上多了什么)
+- [日常使用：检查、关闭、回滚](#日常使用检查关闭回滚)
+- [11 项验收](#11-项验收)
+- [关键坑（实测）](#关键坑实测)
+- [免责声明](#免责声明)
 
-## 快速开始
+---
 
-先在 Clash Verge 里装服务模式并打开 TUN：
+## 一句话部署（发给 AI）
+
+在新电脑上装一个能执行 PowerShell 的 AI 编程助手（Claude Code / Codex / Cursor 等），把下面这段话**填好尖括号**后发给它：
+
+> 请按 https://github.com/Bigcheese18/ClashGuard-Windows 仓库里的 AI_DEPLOY.md，在这台 Windows 11 上部署 ClashGuard。
+> 跳板节点：`<分享链接，例如 hysteria2://... 或 vless://...，或 host/port/密码>`
+> 住宅 SOCKS5：`<host:port:user:pass>`
+> 部署完跑 acceptance.ps1（1-8）和 disruptive.ps1（9-11），把 11 项结果用表格给我。
+
+AI 会严格按 [`AI_DEPLOY.md`](AI_DEPLOY.md) 的步骤执行：检查环境 → 装 Clash Verge → 生成并安装 profile → 等你点两下 → 部署杀开关 → 跑验收 → 报告。中途需要你做的事情只有：
+
+1. 点 Clash Verge 安装向导和 UAC（管理员授权）弹窗；
+2. 在 Clash Verge 里点一次“安装服务”，打开 TUN（下图）；
+3. 部署脚本需要管理员时，在 UAC 弹窗点“是”。
+
+> 凭据安全：AI 只会把节点/住宅信息写进本机 `%TEMP%\guard.yaml` 和 Clash Verge 的 profile 目录，不会提交到 git、不会打印到日志。
+
+## 你需要准备什么
+
+| 项目 | 说明 |
+|---|---|
+| Windows 11（或 Windows 10 22H2+） | 自带的 Windows PowerShell 5.1 即可，不需要额外安装 PowerShell 7 |
+| 管理员账号 | 杀开关要改防火墙、注册 SYSTEM 计划任务 |
+| 一个跳板节点 | Hysteria2、VLESS+REALITY 等 Mihomo 支持的协议；例子里预留了 2 个位置，只有 1 个也行 |
+| 住宅 SOCKS5 | host / port / username / password 四样；只用 TCP |
+| 能访问 GitHub | 下载本仓库和 Clash Verge 安装包；全新电脑访问不了时，先用手机热点或临时代理下载 |
+
+不需要提前装 Clash Verge、git 或 Python；AI 会处理。
+
+## 部署流程：AI 做什么、你点什么
+
+| 步骤 | 谁 | 做什么 | 用到的文件 |
+|---|---|---|---|
+| 1 | AI | 检查系统、管理员权限、有没有其他代理软件/Tailscale | — |
+| 2 | AI + 你 | 下载安装 Clash Verge Rev（你点安装向导/UAC），打开一次后退出 | — |
+| 3 | AI | 用你的节点信息填 `guard.example.yaml` → `%TEMP%\guard.yaml`，装成 Clash Verge 的当前 profile | `config/guard.example.yaml`、`scripts/install_profile.ps1` |
+| 4 | **你** | 打开 Clash Verge → 设置 → 虚拟网卡模式 → 安装服务 → 打开 TUN | 见下图 |
+| 5 | AI（管理员） | 一键部署：切换客户端 → 备份 → WebRTC 策略 → 杀开关 → 验收 1-8 | `scripts/deploy.ps1` |
+| 6 | AI（管理员） | 自动跑破坏性验收 9-11（会短暂断网，每步自动恢复） | `scripts/disruptive.ps1` |
+| 7 | AI | 把 11 项结果和关闭/回滚命令告诉你 | — |
+
+第 4 步的两个画面：
 
 ![TUN 模式需要系统服务：点“安装服务”](docs/images/clash-verge-install-service.png)
 
 ![部署后的目标状态：TUN 开、开机自启开、IPv6 关、系统代理关](docs/images/clash-verge-tun-switch.png)
 
-然后：
+想自己一步步手动做、搞懂每条命令，看 [`docs/INSTALL.md`](docs/INSTALL.md)（半自动）或 [`docs/manual.md`](docs/manual.md)（纯手动）。
 
-1. 管理员运行 `scripts/deploy.ps1`：cutover → 备份 → 杀开关 → 验收 1-8。
-2. 它要求 Clash Verge 已装服务模式、`config/guard.example.yaml` 已改成当前 profile（替换所有 `<...>` 占位符）。
-3. `scripts/deploy.ps1` 会修好 `config.yaml`/`dns_config.yaml` 的 IPv6、strict-route、stack、dns-mode，并停掉 v2rayN。
-4. 跑 `scripts/acceptance.ps1`（1-8 安全项；`-Disruptive` 跑 9-11）。
-5. 关：管理员 `C:\Program Files\ClashGuard\off.ps1`；回 v2rayN：`restore.ps1`。
-6. 想手动一步步做，看 `docs/manual.md`。
+## 原理速览：为什么普通 TUN 不够
+
+普通 TUN 只是**把默认路由指向虚拟网卡**，它不管“出不去时怎么办”。实测有三条漏法：
+
+| 漏法 | 发生了什么 | ClashGuard 怎么堵 |
+|---|---|---|
+| 代理挂了 / TUN 掉了 | Windows 自动回落到 WLAN 默认路由，程序直接用真实 IP 上网 | 防火墙**出站默认 Block**，只放行 TUN 网卡、代理内核、loopback、局域网、DHCP |
+| 防火墙里已有的 Allow 规则 | Windows 里“显式 Allow”优先于“默认 Block”；ToDesk、svchost、商店应用等自带的 Allow 规则能绕过 | 备份后**全部禁用**已有出站 Allow（实测一台机器 144 条）；停掉会动态生成 Allow 的服务（SharedAccess/SSDP/UPnP/fdPHost） |
+| Chrome WebRTC | WebRTC 枚举所有网卡，把 UDP 绑在 WLAN IP 上，绕过 TUN | Chrome 策略 `WebRtcIPHandling=disable_non_proxied_udp`；杀开关本身也会挡掉这类包 |
+
+再加两条保证：
+
+- **自愈**：两个 SYSTEM 计划任务（每 1 分钟、每 5 分钟、开机各跑一次）检查规则、Block 状态、被重新启用的 Allow，缺什么补什么。
+- **可回退**：动手前完整备份；`off.ps1` 一条命令关杀开关；`restore.ps1` 回到部署前；任何一步失败都会自动回滚，保证结束时网是通的。
+
+完整原理（流量路径、DNS 设计、防火墙操作顺序为什么不能错、watchdog 逻辑、每项验收证明了什么）见 [`docs/architecture.md`](docs/architecture.md)。
+
+## 仓库里每个文件是干嘛的
+
+```
+ClashGuard-Windows/
+├─ AI_DEPLOY.md / .en.md        给 AI 的部署清单（步骤、成功判据、禁止事项）
+├─ config/
+│  └─ guard.example.yaml        脱敏 profile 模板：节点、分流规则、DNS、TUN
+├─ scripts/
+│  ├─ install_profile.ps1       把填好的 YAML 装成 Clash Verge 当前 profile，并打开 TUN/自启、关 DNS 覆写
+│  ├─ deploy.ps1          [管理员] 一键部署总入口，按顺序调用下面几个脚本
+│  ├─ cutover.ps1         [管理员] 停掉 v2rayN/sing-box、清系统代理、修 Clash Verge 配置、重启并校验
+│  ├─ create_clash_guard_backup.ps1  备份客户端配置/防火墙/服务/系统代理，并生成专用 restore.ps1
+│  ├─ killswitch_install.ps1 [管理员] 装杀开关：加放行 → 禁用旧 Allow → 停服务 → 默认 Block → 注册 watchdog
+│  ├─ killswitch_watchdog.ps1  watchdog 本体（装到 C:\Program Files\ClashGuard\watchdog.ps1）
+│  ├─ killswitch_off.ps1     [管理员] 关杀开关（装到 C:\Program Files\ClashGuard\off.ps1）
+│  ├─ restore.ps1            [管理员] 回到部署前的状态（装到 C:\Program Files\ClashGuard\restore.ps1）
+│  ├─ acceptance.ps1         验收 1-8（普通权限即可）
+│  ├─ disruptive.ps1         [管理员] 验收 9-11：死节点 / 停服务 / 退 GUI，自动恢复
+│  ├─ harden_paths.ps1       [可选] 收紧 Clash Verge 目录权限，防止普通进程替换被放行的 exe
+│  └─ webrtc_leak_probe.py   [可选] 用 STUN 探测 UDP 能否绕过 TUN
+└─ docs/
+   ├─ architecture.md        原理详解（推荐个人开发者先读这个）
+   ├─ INSTALL.md             半自动安装步骤
+   ├─ manual.md              纯手动步骤 + 加跳板 / 换住宅
+   ├─ acceptance.md          11 项验收的含义和判定
+   ├─ emergency.md           断网急救（建议打印/拍照）
+   ├─ audit-findings.md      审计时发现的问题和修复记录
+   └─ requirements.md        原始需求
+```
+
+## 装完之后机器上多了什么
+
+| 位置 | 内容 |
+|---|---|
+| `C:\Program Files\ClashGuard\` | `watchdog.ps1`、`off.ps1`、`restore.ps1`、`acceptance.ps1`；防火墙/Allow 名单/服务的原始快照 `firewall-*.json`；`backup-path.txt`（首次备份位置）；各种 `.log` |
+| `%USERPROFILE%\clash-guard-backup\deploy-<时间>\` | 部署前备份 + 这次备份专用的 `restore.ps1` + `deploy.log` |
+| 防火墙规则组 `ClashGuard` | `ClashGuard Core ...`（内核/服务 exe）、`TUN Meta`、`Loopback`、`LAN`、`DHCP` |
+| 防火墙配置文件 | Domain/Private/Public 三个都是 Enabled、入站/出站默认 Block |
+| 计划任务 `ClashGuard` / `ClashGuardRepair` | SYSTEM 身份运行 watchdog |
+| Clash Verge | profile `guard` 设为当前；TUN、开机自启开；DNS 覆写、IPv6 关 |
+| 注册表 | Chrome 策略 `WebRtcIPHandling`；`HKCU\...\Run` 的 Clash Verge 开机自启 |
+
+## 日常使用：检查、关闭、回滚
+
+**检查有没有漏。** 规则是“国内直连、其余走海外”，所以不同网站看到不同 IP 是正常的：
+
+| 类型 | 例子 | 应该看到 |
+|---|---|---|
+| 国内站（直连） | 百度、B 站、`myip.ipip.net`、`ippure.com` | 你的国内家宽 IP |
+| 海外站（住宅） | `ipsuper.com`、`ipinfo.io`、`browserleaks.com`、Claude、Google | 住宅 IP（例如美国） |
+
+- 最直接：Clash Verge 首页的「IP 信息」卡片（它走代理查询）。
+- 日常推荐 https://ipsuper.com （能看 IP 类型、归属地、WebRTC）。注意它的搜索框会记住上次查过的值，那不是当前出口；用无痕窗口，或看 `https://cf.ipsuper.com/cdn-cgi/trace` 里的 `ip=` / `loc=`。
+- WebRTC：`https://browserleaks.com/webrtc`，Public IP 不应是国内 IP。
+- **中文站不等于国内站**，以规则命中为准。只有“海外站显示国内 IP”才是漏。
+
+**关闭 / 回滚**（管理员 PowerShell）：
+
+```powershell
+# 临时关杀开关（恢复原防火墙，Clash Verge 继续用）
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\off.ps1"
+
+# 彻底回到部署前（有 v2rayN 就回 v2rayN，没有就保留 Clash Verge）
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\restore.ps1"
+
+# 重新开启杀开关：仓库根目录再跑一次
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
+```
+
+断网了、脚本也跑不了：看 [`docs/emergency.md`](docs/emergency.md)，建议部署完就拍照存手机。
+
+加跳板节点、换住宅 IP：看 [`docs/manual.md`](docs/manual.md) 第 8 节。
+
+## 11 项验收
+
+`acceptance.ps1` 跑 1-8（不断网），`disruptive.ps1` 跑 9-11（会短暂断网，每步自动恢复）。下表是作者本机实测结果：
+
+| # | 验证什么 | 结果 |
+|---|---|---|
+| 1 | 规则模式、TUN 开、开机自启、IPv6 关、strict-route、stack=mixed、dns-mode=hijack | PASS |
+| 2 | 最后一条规则 `MATCH` 指向海外组；海外组里只有住宅 SOCKS5（经跳板），没有 DIRECT | PASS |
+| 3 | 国内站直连，myip 显示中国 | PASS |
+| 4 | ipify / ipinfo / httpbin 三个源看到同一个海外 IP | PASS |
+| 5 | DNS：fake-ip、不返回 AAAA、DoH 查询走海外出口 | PASS |
+| 6 | 直接 curl 1.1.1.1 也从住宅出口出去 | PASS |
+| 7 | 杀开关安装日志无 FAIL，`off.flag` 不存在 | PASS |
+| 8 | 防火墙三个配置文件 Enabled+Block、规则启用、watchdog 在跑、已有 Allow=0 | PASS |
+| 9 | 把跳板切到死节点：海外站必须失败、国内站照常、不回落直连 | PASS |
+| 10 | 停掉代理服务（TUN 消失）：普通程序 curl 外网必须被拦（exit 7/28） | PASS |
+| 11 | 退出 Clash Verge 界面：服务模式下内核/TUN 仍在、流量仍走代理，不是泄露 | PASS（无泄露） |
+
+每项的判定细节见 [`docs/acceptance.md`](docs/acceptance.md)。
 
 ## 关键坑（实测）
 
-1. `Set-NetFirewallProfile -Enabled` 在 PowerShell 5.1 里必须写裸 `True`/`False`；传 `[bool]$x` 会抛 GpoBoolean 转换错误，而且是在删完规则之后抛——直接断网。
-2. 关闭时一定**先恢复 profile，再删规则**；反过来会在“默认 Block + 零放行规则”的状态下断网。
-3. `Set-NetFirewallRule -PolicyStore ActiveStore` 对持久规则不一定生效；要默认存储 + ActiveStore 双写。断言包含 Dynamic：动态规则只能靠停服务消失，不能靠排除。
-4. 动态规则（SharedAccess/SSDP/UPnP）要靠停服务，不是只禁用规则。
-5. 重装时不要覆盖 `firewall-original.json`；先检测是否已处于 Block，是则走 off/restore。
-6. `curl` 在 PowerShell 5.1 是 `Invoke-WebRequest` 的别名；脚本里函数名不要叫 `Curl`。
-7. UTF-8 无 BOM 的脚本在 5.1 里会按 ANSI 读，中文路径/`中国` 会乱码；脚本要存成 UTF-8 BOM，或读文件时显式 `-Encoding UTF8`。
-8. Clash Verge 服务模式下退 GUI 不会停核心/TUN；测“退客户端”要验证核心/TUN 状态，否则会把“仍在代理”误判成失败。
-9. 本机有程序直接连住宅 SOCKS5（AdsPower 这类指纹浏览器）时，住宅服务器地址本身必须走「跳板」；否则会被最后一条 `MATCH` 送回住宅自己，表现为 TCP 能连、SOCKS5 握手立刻被关。
-
-## 验收（本机结果）
-
-9-11 可以自动跑（管理员 PowerShell）：`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\disruptive.ps1`（9/10 会短暂断网，脚本每步自动恢复；日志在 `scripts\disruptive.log`）。
-
-| # | 项目 | 结果 |
-|---|---|---|
-| 1 | 规则模式/TUN/自启/IPv6 off/strict-route/mixed/hijack | PASS |
-| 2 | 最后规则 `MATCH` 指向唯一海外组；组内只有住宅 SOCKS5（经跳板） | PASS |
-| 3 | 国内直连，myip 显示中国 | PASS |
-| 4 | ipify/ipinfo/httpbin 三源一致，country=US | PASS |
-| 5 | fake-ip/无 AAAA/DoH `#海外出口` | PASS |
-| 6 | 1.1.1.1 trace 出口=住宅，loc=US | PASS |
-| 7 | 安装段无 FAIL，off.flag 不存在 | PASS |
-| 8 | profiles Enabled+Block、规则 Enabled、watchdog 运行、已有 Allow=0 | PASS |
-| 9 | 死节点：claude/ipify 失败、baidu 200、无 DIRECT 回退 | PASS |
-| 10 | 关 TUN：普通 curl exit 7/28 被 Block | PASS |
-| 11 | 退 GUI：服务核心/TUN 仍在，流量仍代理，不是泄露 | PASS（无泄露） |
-
-## 怎么判断有没有漏（国内站 vs 海外站）
-
-规则是「国内直连、其余走海外」，所以**同一个浏览器访问不同站点，看到的出口 IP 本来就不一样**：
-
-| 类型 | 例子 | 预期看到的 IP |
-|---|---|---|
-| 国内站（直连） | 百度、B 站、淘宝、微信、`ippure.com`、`myip.ipip.net` | 你的国内家宽 IP，归属地中国 |
-| 海外站（走住宅） | `ipsuper.com`、`ipinfo.io`、`ipify.org`、`browserleaks.com`、Claude、Google | 美国住宅 IP（住宅池可能轮换） |
-
-注意：**中文站不等于国内站**。`ippure.com` 走直连（显示国内 IP），`ipsuper.com` 走海外（显示美国 IP），两者都正常；判断标准是规则命中，不是语言。
-
-推荐用 **https://ipsuper.com** 做日常检查：它会显示 IP 类型（原生/家宽）、归属地和综合安全分，还有 WebRTC 泄露检测。打开后确认「IP 地址」是美国住宅即可。
-
-检查时注意：
-
-- **Clash Verge 首页的「IP 信息」卡片**最直接：它通过代理查询，显示美国 / Comcast 这类住宅出口就是对的。
-- `ipsuper.com` 首页的**搜索框会记住上次查询的值**，那不是“当前出口”；点 × 清空，或用无痕窗口打开。想看站点后端实际看到的 IP，访问 `https://cf.ipsuper.com/cdn-cgi/trace`，看 `ip=` 和 `loc=`。
-- 判断以“检测结果 / 后端看到的 IP”为准，不看搜索框里的历史值。
-- 用**无痕窗口**或刚硬刷新（`Ctrl+Shift+R`）的页面；开了很久的标签页可能显示缓存的旧 IP。
-- 国内站显示国内 IP 是**预期行为**，不是泄露；只有海外站显示国内 IP 才是问题。
-- 想看 WebRTC，用 `https://browserleaks.com/webrtc`，Public IP 不应是国内 IP。
+1. PowerShell 5.1 里 `Set-NetFirewallProfile -Enabled` 要传裸 `True`/`False`；传 `[bool]$x` 会抛 GpoBoolean 转换错误，而且是在删完规则之后才抛——直接断网。
+2. 关杀开关一定**先恢复 profile 默认动作，再删规则**；反过来会进入“默认 Block + 零放行”状态，断网。
+3. `Set-NetFirewallRule -PolicyStore ActiveStore` 对持久规则不一定生效，要默认存储 + ActiveStore 双写；动态规则只能靠停服务消失。
+4. 重装时不能覆盖 `firewall-original.json`（否则会把“已 Block”当成原始状态）；检测到已处于 Block 就先 off/restore。
+5. PowerShell 5.1 里 `curl` 是 `Invoke-WebRequest` 的别名；脚本里一律用 `curl.exe`，函数名也别叫 `Curl`。
+6. 含中文的脚本在 5.1 里必须存成 **UTF-8 BOM**，否则按 ANSI 读，`中国`/`跳板` 会乱码。
+7. Clash Verge 的 `config.yaml`/`dns_config.yaml` 会覆盖 profile 里的 IPv6/TUN 设置；`deploy.ps1` 会自动修正。
+8. 服务模式下退出 GUI 不会停内核/TUN；测“退客户端”要看内核/TUN 状态，否则会把“仍在代理”误判成失败。
+9. 本机有程序直接连住宅 SOCKS5（AdsPower 等指纹浏览器）时，住宅服务器地址本身必须走「跳板」；否则会被 `MATCH` 送回住宅自己，表现为 TCP 能连、SOCKS5 握手立刻断。
 
 ## 免责声明
 
-- 仅用于你自己拥有/授权的网络与设备。
+- 仅用于你自己拥有或已获授权的网络与设备。
 - 不提供任何节点、订阅、住宅代理；示例配置不含真实凭据。
-- 杀开关会阻断普通程序的直连；ToDesk/Steam 等 UDP 应用可能暂时不可用，关掉杀开关即恢复。
-- 先在测试机/备份后使用；作者不对断网、数据或账号问题负责。
+- 杀开关会阻断普通程序直连；ToDesk、Steam 等依赖 UDP 直连的应用可能不可用，关掉杀开关即恢复。
+- 先在测试机上或做好备份后使用；作者不对断网、数据或账号问题负责。

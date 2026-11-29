@@ -24,7 +24,7 @@
 - 9：通过核心 API 把 `跳板` 切到 `死节点` → claude/ipify 失败、baidu 200 → 自动切回。
 - 10：停止 `clash_verge_service` → `Meta` 消失、普通 curl exit 7/28 → 自动启动服务并等 204。
 
-9/10 会短暂断网，脚本每步都会自动恢复；加 `-Only 9|10|11` 单独跑，日志在 `scripts/disruptive.log`。英文组名用 `-JumpGroup Jump -DeadNode Dead`。10 需要管理员权限（要 Stop-Service），9/11 普通权限即可。
+9/10 会短暂断网，脚本每步都会自动恢复；加 `-Only 9|10|11` 单独跑，日志在 `scripts/disruptive.log`。组名会自动识别 `跳板`/`Jump` 和 `死节点`/`Dead`，其他名字用 `-JumpGroup <组> -DeadNode <节点>`；`config/guard.example.yaml` 已自带 `Dead`（`127.0.0.1:1`）。10 需要管理员权限（要 Stop-Service），9/11 普通权限即可。
 
 ## 说明
 
@@ -32,7 +32,7 @@
 - 测试 3/4/5/6 会从 Clash Verge 核心的命名管道 `/logs` 抓取 `match 规则 using 出口` 行并写进 `acceptance.log`；管道不可用时显示 `log=n/a`，不判失败。
 - 原清单里的 `https://isp.ac/dns-leak-test` 已失效：`isp.ac` 解析为 NXDOMAIN（域名不存在），无法调用。DNS 侧改用“DoH 查询的连接必须走海外出口”的核心日志证据；这个核心版本即使 debug 级别也不记录逐域名 DNS 查询。
 - 出口检查：Clash Verge 首页「IP 信息」最直接（通过代理查询）；ipsuper 首页的搜索框可能记住上次查询的值，不代表当前出口，用无痕窗口或点 × 清空；`https://cf.ipsuper.com/cdn-cgi/trace` 可看站点后端实际看到的 `ip=` / `loc=`。
-- 测试 9 需要你在 Clash Verge 里把跳板组（`跳板`/`Jump`）切到一个死节点（例如 `127.0.0.1:1` 的 socks5），测完切回。
+- 测试 9 手动做（`acceptance.ps1 -Disruptive`）时，需要你在 Clash Verge 里把跳板组（`跳板`/`Jump`）切到死节点（示例 profile 里的 `Dead`），测完切回。
 - 测试 10 需要你关掉 TUN；关掉后普通程序“没网”就是杀开关生效。
 - 测试 11 在服务模式下退 GUI 不会停核心/TUN；流量仍走代理（204），不是泄露。真正验证“核心/TUN 挂了会不会漏”的是测试 10。
 - 测试 8 的 task 检查在普通用户下可能读不到 SYSTEM 任务（`C:\Windows\System32\Tasks\ClashGuard` Access denied）；脚本用 5 分钟内的 `watchdog.log` 作为证据。
