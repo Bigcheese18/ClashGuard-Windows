@@ -15,9 +15,14 @@ $v2Dest = Join-Path $dest 'v2rayN'
 $vergeDest = Join-Path $dest 'clash-verge\io.github.clash-verge-rev.clash-verge-rev'
 New-Item -ItemType Directory -Path $v2Dest, $vergeDest -Force | Out-Null
 
-# v2rayN config (not the huge core binaries)
-Copy-Item (Join-Path $v2rayDir 'guiConfigs') $v2Dest -Recurse -Force
-Copy-Item (Join-Path $v2rayDir 'binConfigs') $v2Dest -Recurse -Force
+# v2rayN config (not the huge core binaries); v2rayN may not exist on a fresh machine.
+$hasV2 = Test-Path -LiteralPath (Join-Path $v2rayDir 'v2rayN.exe')
+if ($hasV2) {
+    Copy-Item (Join-Path $v2rayDir 'guiConfigs') $v2Dest -Recurse -Force
+    Copy-Item (Join-Path $v2rayDir 'binConfigs') $v2Dest -Recurse -Force
+} else {
+    Write-Output 'v2rayN not present; skipping v2rayN backup'
+}
 
 # Clash Verge config dir (includes profiles, verge.yaml, generated configs, geo data)
 Get-ChildItem $vergeCfg -Force | Copy-Item -Destination $vergeDest -Recurse -Force
@@ -26,6 +31,7 @@ Get-ChildItem $vergeCfg -Force | Copy-Item -Destination $vergeDest -Recurse -For
 $state = [ordered]@{
     timestamp     = $stamp
     v2rayDir      = $v2rayDir
+    v2rayPresent  = $hasV2
     vergeCfg      = $vergeCfg
     systemProxy   = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' |
         Select-Object ProxyEnable, ProxyServer, AutoConfigURL
@@ -58,6 +64,8 @@ $v2rayDir = $state.v2rayDir
 $vergeCfg = $state.vergeCfg
 $guardDir = 'C:\Program Files\ClashGuard'
 $clashVergeDir = '__CLASH_VERGE_DIR__'
+$hasV2 = [bool]$state.v2rayPresent
+if ($null -eq $state.v2rayPresent) { $hasV2 = Test-Path -LiteralPath (Join-Path $v2rayDir 'v2rayN.exe') }
 
 # 0. Stand down the watchdog first: flag, process, and every ClashGuard task.
 if (Test-Path -LiteralPath $guardDir) {
@@ -86,9 +94,11 @@ foreach ($p in $state.firewall) {
         Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -DefaultInboundAction $p.DefaultInboundAction -ErrorAction SilentlyContinue
     }
 }
-$early = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.google.com/generate_204
+$probe = if ($hasV2) { 'https://www.google.com/generate_204' } else { 'https://www.baidu.com' }
+$early = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 $probe
 Log "early_egress=$early"
-if ($early -notmatch '^(204|200)$') {
+$earlyOk = if ($hasV2) { $early -match '^(204|200)$' } else { $early -match '^(200|204|301|302)$' }
+if (-not $earlyOk) {
     Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -ErrorAction SilentlyContinue
     Log 'FAIL: egress failed after profile restore; guard rules kept'
     exit 1
@@ -124,6 +134,7 @@ Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue | Remove-N
 Get-NetFirewallRule -Group 'ClashGuardRepair' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
 Log 'guard rules removed'
 
+if ($hasV2) {
 # 3. Remove Clash Verge service mode if it was installed
 Get-Service -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -match 'clash_verge_service' } |
@@ -139,14 +150,21 @@ Get-NetAdapter -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -match '^(singbox_tun|Mihomo|Meta)' -or $_.InterfaceDescription -match 'wintun|sing-tun|Mihomo' } |
     ForEach-Object { Disable-NetAdapter -Name $_.Name -Confirm:$false -ErrorAction SilentlyContinue }
 Start-Sleep -Seconds 2
+} else {
+    Log 'v2rayN not present; keeping Clash Verge service mode'
+}
 
 # 4. Restore config directories by copying over (no destructive delete).
-New-Item -ItemType Directory -Path (Join-Path $v2rayDir 'guiConfigs'), (Join-Path $v2rayDir 'binConfigs'), $vergeCfg -Force | Out-Null
-Copy-Item (Join-Path $PSScriptRoot 'v2rayN\guiConfigs\*') -Destination (Join-Path $v2rayDir 'guiConfigs') -Recurse -Force
-Copy-Item (Join-Path $PSScriptRoot 'v2rayN\binConfigs\*') -Destination (Join-Path $v2rayDir 'binConfigs') -Recurse -Force
+New-Item -ItemType Directory -Path $vergeCfg -Force | Out-Null
+if ($hasV2) {
+    New-Item -ItemType Directory -Path (Join-Path $v2rayDir 'guiConfigs'), (Join-Path $v2rayDir 'binConfigs') -Force | Out-Null
+    Copy-Item (Join-Path $PSScriptRoot 'v2rayN\guiConfigs\*') -Destination (Join-Path $v2rayDir 'guiConfigs') -Recurse -Force
+    Copy-Item (Join-Path $PSScriptRoot 'v2rayN\binConfigs\*') -Destination (Join-Path $v2rayDir 'binConfigs') -Recurse -Force
+}
 Get-ChildItem (Join-Path $PSScriptRoot 'clash-verge\io.github.clash-verge-rev.clash-verge-rev') -Force |
     Copy-Item -Destination $vergeCfg -Recurse -Force
 
+if ($hasV2) {
 # 4b. Force v2rayN loopback-only before it starts.
 $guiCfg = Join-Path $v2rayDir 'guiConfigs\guiNConfig.json'
 try {
@@ -169,6 +187,7 @@ if (Test-Path -LiteralPath $binCfg) {
         }
     } catch { Log ('WARN: binConfigs: ' + $_) }
 }
+}
 
 # 5. Restore system proxy
 if ($null -ne $state.systemProxy.ProxyEnable) {
@@ -183,6 +202,22 @@ netsh winhttp reset proxy | Out-Null
 if ($state.chromePolicy -and $state.chromePolicy.WebRtcIPHandling) {
     New-Item -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Force | Out-Null
     Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name WebRtcIPHandling -Value $state.chromePolicy.WebRtcIPHandling
+}
+
+if (-not $hasV2) {
+    Log 'v2rayN not present; starting Clash Verge'
+    Start-Process explorer.exe -ArgumentList (Join-Path $clashVergeDir 'clash-verge.exe')
+    $ok = $false
+    for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep -Seconds 2
+        $meta = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
+        if (-not $meta -or $meta.Status -ne 'Up') { continue }
+        $code = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.google.com/generate_204
+        if ($code -match '^(204|200)$') { $ok = $true; break }
+    }
+    if (-not $ok) { Log 'FAIL: Clash Verge did not come up with 204'; exit 1 }
+    Log 'restore end'
+    exit 0
 }
 
 # 7. Start v2rayN and verify 10808 is loopback-only (TCP and UDP), then egress.

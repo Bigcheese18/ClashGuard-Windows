@@ -24,3 +24,6 @@ clash-guard-backup/
 # python
 __pycache__/
 *.pyc
+
+# generated profile with credentials
+guard.yaml

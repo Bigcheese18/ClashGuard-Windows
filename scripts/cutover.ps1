@@ -49,6 +49,21 @@ function Test-Port($port) {
     } catch { return $false }
 }
 function RestoreV2rayN {
+    $v2exe = Join-Path $v2rayDir 'v2rayN.exe'
+    if (-not (Test-Path -LiteralPath $v2exe)) {
+        Log 'RESTORE: v2rayN not present; starting Clash Verge'
+        Start-Process explorer.exe -ArgumentList (Join-Path $ClashVergeDir 'clash-verge.exe')
+        $ok = $false
+        for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 2
+            $meta = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
+            if (-not $meta -or $meta.Status -ne 'Up') { continue }
+            $code = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.google.com/generate_204
+            if ($code -match '^(204|200)$') { $ok = $true; break }
+        }
+        if (-not $ok) { Log 'RESTORE: Clash Verge did not come up with 204' }
+        return
+    }
     Log 'RESTORE v2rayN'
     Get-Service clash_verge_service -ErrorAction SilentlyContinue | Stop-Service -Force -ErrorAction SilentlyContinue
     Get-Process clash-verge, verge-mihomo -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -69,7 +84,7 @@ function RestoreV2rayN {
     Set-ItemProperty $is -Name ProxyServer -Value ''
     Set-ItemProperty $is -Name AutoConfigURL -Value ''
     netsh winhttp reset proxy | Out-Null
-    Start-Process -FilePath (Join-Path $v2rayDir 'v2rayN.exe') -WorkingDirectory $v2rayDir
+    Start-Process -FilePath $v2exe -WorkingDirectory $v2rayDir
     $portOk = $false
     for ($i = 0; $i -lt 45; $i++) {
         Start-Sleep -Seconds 2
@@ -118,7 +133,7 @@ $rp1 = Join-Path $verge 'ruleset\loyalsoldier-direct.yaml'
 $rp2 = Join-Path $verge 'ruleset\loyalsoldier-cncidr.yaml'
 if (-not (Test-Path $rp1) -or (Get-Item $rp1).Length -lt 100) { Fail 'rule provider direct missing/empty' }
 if (-not (Test-Path $rp2) -or (Get-Item $rp2).Length -lt 100) { Fail 'rule provider cncidr missing/empty' }
-if (-not (Test-Path (Join-Path $v2rayDir 'v2rayN.exe'))) { Fail 'v2rayN.exe missing' }
+if (-not (Test-Path (Join-Path $v2rayDir 'v2rayN.exe'))) { Log 'v2rayN not present; cutover will use Clash Verge only' }
 
 # Record original proxy and clear it BEFORE stopping v2rayN.
 $is = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'

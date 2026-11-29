@@ -13,6 +13,12 @@
 
 ### 1. Install Clash Verge Rev
 
+Download from https://github.com/clash-verge-rev/clash-verge-rev/releases, or:
+
+```powershell
+winget install --id ClashVergeRev.ClashVergeRev -e --accept-package-agreements --accept-source-agreements
+```
+
 Install and open it once.
 
 ### 2. Install Service Mode
@@ -37,7 +43,13 @@ Copy `config/guard.example.yaml` to a local Clash Verge profile and replace ever
 - `<RESIDENTIAL_HOST>` / `<RESIDENTIAL_PORT>` / `<RESIDENTIAL_USERNAME>` / `<RESIDENTIAL_PASSWORD>`
 - `<RESIDENTIAL_IP>`: the residential server address. If a local app connects to it directly (AdsPower, etc.), this rule routes it via `Jump`; otherwise `MATCH` sends it back into the residential proxy itself.
 
-Select the profile in Clash Verge.
+With Clash Verge closed, install the filled YAML:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_profile.ps1 -ProfilePath "$env:TEMP\guard.yaml"
+```
+
+It backs up `profiles.yaml` and makes `guard` current; you can also copy the file into `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\profiles\` and select it in the UI.
 
 ### 4. Enable TUN
 

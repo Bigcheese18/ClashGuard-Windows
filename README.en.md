@@ -8,9 +8,9 @@ Leak-proof setup for Windows 11 + Clash Verge Rev + Mihomo TUN: domestic direct,
 
 ## One-sentence deploy (for AI)
 
-> Clone https://github.com/Bigcheese18/ClashGuard-Windows and follow AI_DEPLOY.en.md to deploy ClashGuard on my Windows 11 machine. My jump node is `<...>` and my residential SOCKS5 is `<...>`. After install, run scripts/acceptance.ps1 and give me the 11 results.
+> Clone https://github.com/Bigcheese18/ClashGuard-Windows and follow AI_DEPLOY.en.md to deploy ClashGuard on my Windows 11 machine. Install Clash Verge from https://github.com/clash-verge-rev/clash-verge-rev/releases. My jump node is `<...>` and my residential SOCKS5 is `<...>`. After install, run scripts/acceptance.ps1 and give me the 11 results.
 
-The AI follows `AI_DEPLOY.en.md`; you only provide the node/residential details and click "Service Mode"/enable TUN once in Clash Verge.
+The AI follows `AI_DEPLOY.en.md`; you only provide the node/residential details and click "Service Mode"/enable TUN once in Clash Verge. If Clash Verge is not installed, the AI downloads the installer from the Releases link above (you click through the installer/UAC) and installs the profile with `scripts/install_profile.ps1`.
 
 ## What it solves
 

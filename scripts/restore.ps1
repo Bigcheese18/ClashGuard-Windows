@@ -54,18 +54,22 @@ $backupVerge = Join-Path $backupRoot 'clash-verge\io.github.clash-verge-rev.clas
 $guardDir = 'C:\Program Files\ClashGuard'
 $origFile = Join-Path $guardDir 'firewall-original.json'
 $allowFile = Join-Path $guardDir 'firewall-allow-original.json'
+$hasV2 = Test-Path -LiteralPath (Join-Path $v2rayDir 'v2rayN.exe')
 
 # Preflight: never change state before checking the backup and the binaries.
 $required = @(
-    (Join-Path $backupV2Gui 'guiNConfig.json'),
-    (Join-Path $backupV2Gui 'guiNDB.db'),
-    (Join-Path $backupV2Bin 'config.json'),
     (Join-Path $backupVerge 'verge.yaml')
 )
+if ($hasV2) {
+    $required += @(
+        (Join-Path $backupV2Gui 'guiNConfig.json'),
+        (Join-Path $backupV2Gui 'guiNDB.db'),
+        (Join-Path $backupV2Bin 'config.json')
+    )
+}
 foreach ($f in $required) {
     if (-not (Test-Path -LiteralPath $f)) { Fail "missing backup file: $f" }
 }
-if (-not (Test-Path -LiteralPath (Join-Path $v2rayDir 'v2rayN.exe'))) { Fail 'v2rayN.exe missing' }
 Log 'preflight OK'
 
 # 1. Stand down the watchdog (flag + process + tasks), but keep the allow rules
@@ -134,9 +138,11 @@ foreach ($p in Get-NetFirewallProfile) {
 Log 'firewall restored'
 
 # 3b. Verify egress while the guard rules are still present (they are inert once Allow).
-$early = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.google.com/generate_204
+$probe = if ($hasV2) { 'https://www.google.com/generate_204' } else { 'https://www.baidu.com' }
+$early = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 $probe
 Log "early_egress=$early"
-if ($early -notmatch '^(204|200)$') {
+$earlyOk = if ($hasV2) { $early -match '^(204|200)$' } else { $early -match '^(200|204|301|302)$' }
+if (-not $earlyOk) {
     Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -ErrorAction SilentlyContinue
     Log 'FAIL: egress failed; opening baseline and keeping guard rules'
     exit 1
@@ -150,6 +156,7 @@ foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1') {
 }
 Log 'guard rules/helpers removed'
 
+if ($hasV2) {
 # 4. Stop/uninstall the Clash Verge service mode.
 $svc = Get-Service -Name 'clash_verge_service' -ErrorAction SilentlyContinue
 if ($svc) {
@@ -177,14 +184,21 @@ Get-NetAdapter -ErrorAction SilentlyContinue |
         Disable-NetAdapter -Name $_.Name -Confirm:$false -ErrorAction SilentlyContinue
     }
 Start-Sleep -Seconds 2
+} else {
+    Log 'v2rayN not present; keeping Clash Verge service mode'
+}
 
 # 6. Restore configs by copying over the live dirs (no destructive delete).
-New-Item -ItemType Directory -Path $v2rayGui, $v2rayBin, $vergeCfg -Force | Out-Null
-Copy-Item -Path (Join-Path $backupV2Gui '*') -Destination $v2rayGui -Recurse -Force -ErrorAction Stop
-Copy-Item -Path (Join-Path $backupV2Bin '*') -Destination $v2rayBin -Recurse -Force -ErrorAction Stop
+New-Item -ItemType Directory -Path $vergeCfg -Force | Out-Null
+if ($hasV2) {
+    New-Item -ItemType Directory -Path $v2rayGui, $v2rayBin -Force | Out-Null
+    Copy-Item -Path (Join-Path $backupV2Gui '*') -Destination $v2rayGui -Recurse -Force -ErrorAction Stop
+    Copy-Item -Path (Join-Path $backupV2Bin '*') -Destination $v2rayBin -Recurse -Force -ErrorAction Stop
+}
 Get-ChildItem -Path $backupVerge -Force | Copy-Item -Destination $vergeCfg -Recurse -Force -ErrorAction Stop
 Log 'configs restored'
 
+if ($hasV2) {
 # 7. Force v2rayN loopback-only before it starts.
 $guiCfg = Join-Path $v2rayGui 'guiNConfig.json'
 try {
@@ -217,6 +231,7 @@ if (Test-Path -LiteralPath $binCfg) {
         Fail "could not edit binConfigs config.json: $($_.Exception.Message)"
     }
 }
+}
 
 # 8. Restore the Chrome WebRTC policy.
 New-Item -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Force | Out-Null
@@ -228,6 +243,22 @@ Set-ItemProperty -Path $is -Name ProxyEnable -Value 0
 Set-ItemProperty -Path $is -Name ProxyServer -Value ''
 Set-ItemProperty -Path $is -Name AutoConfigURL -Value ''
 netsh winhttp reset proxy | Out-Null
+
+if (-not $hasV2) {
+    Log 'v2rayN not present; starting Clash Verge'
+    Start-Process explorer.exe -ArgumentList (Join-Path $ClashVergeDir 'clash-verge.exe')
+    $ok = $false
+    for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep -Seconds 2
+        $meta = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
+        if (-not $meta -or $meta.Status -ne 'Up') { continue }
+        $code = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.google.com/generate_204
+        if ($code -match '^(204|200)$') { $ok = $true; break }
+    }
+    if (-not $ok) { Fail 'Clash Verge did not come up with 204' }
+    Log 'restore OK'
+    exit 0
+}
 
 # 10. Start v2rayN and wait for 10808.
 $portOk = $false

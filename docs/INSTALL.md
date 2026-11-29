@@ -14,6 +14,12 @@
 
 ### 1. 安装 Clash Verge Rev
 
+从 https://github.com/clash-verge-rev/clash-verge-rev/releases 下载安装，或：
+
+```powershell
+winget install --id ClashVergeRev.ClashVergeRev -e --accept-package-agreements --accept-source-agreements
+```
+
 装好后打开一次，确认能进主界面。
 
 ### 2. 装服务模式
@@ -38,7 +44,13 @@ Get-Service clash_verge_service | Select Status
 - `<RESIDENTIAL_HOST>` / `<RESIDENTIAL_PORT>` / `<RESIDENTIAL_USERNAME>` / `<RESIDENTIAL_PASSWORD>`
 - `<RESIDENTIAL_IP>`：住宅服务器地址。如果本机有程序直接连它（AdsPower 等），这条规则让它走 `Jump`，否则会被 `MATCH` 送回住宅自己。
 
-在 Clash Verge 里选中这个 profile。
+关闭 Clash Verge，把填好的 YAML 装进去：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_profile.ps1 -ProfilePath "$env:TEMP\guard.yaml"
+```
+
+脚本会备份 `profiles.yaml` 并把 `guard` 设为当前；也可以手动把文件放进 `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\profiles\` 再在界面里选中。
 
 ### 4. 打开 TUN
 
