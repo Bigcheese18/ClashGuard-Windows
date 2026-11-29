@@ -1,4 +1,7 @@
-﻿param([switch]$Disruptive)
+﻿param(
+    [switch]$Disruptive,
+    [string]$ClashVergeDir = 'C:\Program Files\Clash Verge'
+)
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $ErrorActionPreference = 'Continue'
 $project = $PSScriptRoot
@@ -189,7 +192,7 @@ if (-not $Disruptive) {
     $e11 = HttpGet 'https://www.google.com/generate_204'
     $t11 = $coreGone -and ($e11.Exit -in 7, 28) -and ($e11.Code -notmatch '^(204|200)$')
     Add-Result 11 $t11 ("coreGone=$coreGone exit=" + $e11.Exit + " code=" + $e11.Code)
-    Start-Process explorer.exe -ArgumentList '<CLASH_VERGE_DIR>\clash-verge.exe'
+    Start-Process explorer.exe -ArgumentList '$ClashVergeDir\clash-verge.exe'
     $e11b = $null
     for ($i = 0; $i -lt 60; $i++) {
         Start-Sleep -Seconds 2

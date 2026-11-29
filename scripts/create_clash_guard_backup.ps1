@@ -1,11 +1,15 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param(
+    [string]$V2rayNDir = 'C:\Program Files\v2rayN',
+    [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
+    [string]$BackupRoot = (Join-Path $env:USERPROFILE ('clash-guard-backup\' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
+)
+$ErrorActionPreference = 'Stop'
 
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $root = Join-Path $env:USERPROFILE 'clash-guard-backup'
-$dest = Join-Path $root $stamp
+$dest = $BackupRoot
+$v2rayDir = $V2rayNDir
 New-Item -ItemType Directory -Path $dest -Force | Out-Null
-
-$v2rayDir = '<V2RAYN_DIR>'
 $vergeCfg = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
 $v2Dest = Join-Path $dest 'v2rayN'
 $vergeDest = Join-Path $dest 'clash-verge\io.github.clash-verge-rev.clash-verge-rev'
@@ -69,7 +73,7 @@ foreach ($p in $state.firewall) {
 Get-Service -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -match 'clash|verge' } |
     ForEach-Object { Stop-Service $_.Name -Force -ErrorAction SilentlyContinue }
-$uninstaller = '<CLASH_VERGE_DIR>\resources\clash-verge-service-uninstall.exe'
+$uninstaller = '$ClashVergeDir\resources\clash-verge-service-uninstall.exe'
 if (Test-Path $uninstaller) {
     $p = Start-Process $uninstaller -ArgumentList '/S' -PassThru -ErrorAction SilentlyContinue
     if ($p) { $null = $p.WaitForExit(30000) }

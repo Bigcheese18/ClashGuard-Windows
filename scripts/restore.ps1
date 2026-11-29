@@ -1,4 +1,9 @@
 ﻿#Requires -RunAsAdministrator
+param(
+    [string]$V2rayNDir = 'C:\Program Files\v2rayN',
+    [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
+    [string]$BackupRoot = (Join-Path $env:USERPROFILE 'clash-guard-backup\latest')
+)
 $ErrorActionPreference = 'Stop'
 $log = 'C:\Program Files\ClashGuard\restore.log'
 function Log($m) {
@@ -13,11 +18,11 @@ function Fail($m) {
 
 New-Item -ItemType Directory -Path (Split-Path $log) -Force | Out-Null
 Log 'restore start'
-$v2rayDir = '<V2RAYN_DIR>'
+$v2rayDir = $V2rayNDir
 $v2rayGui = Join-Path $v2rayDir 'guiConfigs'
 $v2rayBin = Join-Path $v2rayDir 'binConfigs'
 $vergeCfg = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
-$backupRoot = '<BACKUP_DIR>'
+$backupRoot = $BackupRoot
 $backupV2Gui = Join-Path $backupRoot 'v2rayN\guiConfigs'
 $backupV2Bin = Join-Path $backupRoot 'v2rayN\binConfigs'
 $backupVerge = Join-Path $backupRoot 'clash-verge\io.github.clash-verge-rev.clash-verge-rev'
@@ -99,7 +104,7 @@ if ($svc) {
     Start-Sleep -Seconds 2
     Log "stopped service $($svc.Name)"
 }
-$uninstaller = '<CLASH_VERGE_DIR>\resources\clash-verge-service-uninstall.exe'
+$uninstaller = '$ClashVergeDir\resources\clash-verge-service-uninstall.exe'
 if (Test-Path -LiteralPath $uninstaller) {
     $p = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru -ErrorAction SilentlyContinue
     if ($p) { $null = $p.WaitForExit(30000) }

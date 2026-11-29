@@ -11,6 +11,8 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
 #>
 param(
+    [string]$V2rayNDir = 'C:\Program Files\v2rayN',
+    [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
     [string]$BackupDir = (Join-Path $env:USERPROFILE ('clash-guard-backup\deploy-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 )
 
@@ -48,7 +50,7 @@ Log 'preflight OK'
 $backup = Join-Path $root 'create_clash_guard_backup.ps1'
 if (Test-Path -LiteralPath $backup) {
     Log 'running backup'
-    & $backup
+    & $backup -V2rayNDir $V2rayNDir -ClashVergeDir $ClashVergeDir -BackupRoot $BackupDir
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { Fail 'backup failed' }
     Log 'backup done'
 } else {
@@ -59,7 +61,7 @@ if (Test-Path -LiteralPath $backup) {
 $install = Join-Path $root 'killswitch_install.ps1'
 if (-not (Test-Path -LiteralPath $install)) { Fail 'killswitch_install.ps1 missing' }
 Log 'running kill switch install'
-& $install
+& $install -ClashVergeDir $ClashVergeDir
 if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
     Fail 'kill switch install failed; see C:\Program Files\ClashGuard\killswitch-install.log'
 }
@@ -67,9 +69,10 @@ Log 'kill switch installed'
 
 # 4. acceptance
 $acceptance = Join-Path $root 'acceptance.ps1'
+$acc = 0
 if (Test-Path -LiteralPath $acceptance) {
     Log 'running acceptance 1-8'
-    & $acceptance
+    & $acceptance -ClashVergeDir $ClashVergeDir
     $acc = $LASTEXITCODE
     Log ('acceptance exit=' + $acc + ' (0=all pass; 1=some fail/skip; see acceptance.log)')
 } else {
@@ -79,4 +82,5 @@ if (Test-Path -LiteralPath $acceptance) {
 Log 'ClashGuard deploy done'
 Log 'off:    C:\Program Files\ClashGuard\off.ps1'
 Log 'restore:C:\Program Files\ClashGuard\restore.ps1'
+if ($acc -ne 0) { exit $acc }
 exit 0

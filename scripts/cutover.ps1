@@ -1,4 +1,8 @@
 ﻿#Requires -RunAsAdministrator
+param(
+    [string]$V2rayNDir = 'C:\Program Files\v2rayN',
+    [string]$ClashVergeDir = 'C:\Program Files\Clash Verge'
+)
 $ErrorActionPreference = 'Stop'
 $log = 'C:\Program Files\ClashGuard\cutover.log'
 New-Item -ItemType Directory -Path (Split-Path $log) -Force | Out-Null
@@ -40,7 +44,7 @@ function RestoreV2rayN {
     Set-ItemProperty $is -Name ProxyServer -Value ''
     Set-ItemProperty $is -Name AutoConfigURL -Value ''
     netsh winhttp reset proxy | Out-Null
-    Start-Process -FilePath '<V2RAYN_DIR>\v2rayN.exe' -WorkingDirectory '<V2RAYN_DIR>'
+    Start-Process -FilePath '$V2rayNDir\v2rayN.exe' -WorkingDirectory '$V2rayNDir'
     $portOk = $false
     for ($i = 0; $i -lt 45; $i++) {
         Start-Sleep -Seconds 2
@@ -73,7 +77,7 @@ function RestoreV2rayN {
 Log 'cutover start'
 $verge = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
 $profile = Join-Path $verge 'profiles\guard.yaml'
-$v2rayDir = '<V2RAYN_DIR>'
+$v2rayDir = $V2rayNDir
 
 # Preflight: service and profile must already be ready; do not stop v2rayN otherwise.
 $svc = Get-Service clash_verge_service -ErrorAction SilentlyContinue
@@ -122,7 +126,7 @@ $vp = Join-Path $verge 'verge.yaml'
 $vtext = [System.IO.File]::ReadAllText($vp, [System.Text.Encoding]::UTF8)
 $vtext = $vtext -replace 'enable_tun_mode: false', 'enable_tun_mode: true'
 [System.IO.File]::WriteAllText($vp, $vtext, (New-Object System.Text.UTF8Encoding($false)))
-Start-Process explorer.exe -ArgumentList '<CLASH_VERGE_DIR>\clash-verge.exe'
+Start-Process explorer.exe -ArgumentList '$ClashVergeDir\clash-verge.exe'
 
 $tunOk = $false
 for ($i = 0; $i -lt 60; $i++) {

@@ -1,4 +1,9 @@
 ﻿#Requires -RunAsAdministrator
+param(
+    [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
+    [string]$V2rayNDir = 'C:\Program Files\v2rayN',
+    [string]$BackupRoot = (Join-Path $env:USERPROFILE 'clash-guard-backup\latest')
+)
 $ErrorActionPreference = 'Continue'
 $log = Join-Path $PSScriptRoot 'harden_paths.log'
 function Log($m) {
@@ -9,7 +14,7 @@ function Log($m) {
 
 Log 'harden_paths start (non-interactive)'
 $user = "$env:USERDOMAIN\$env:USERNAME"
-$targets = @('<CLASH_VERGE_DIR>', 'D:\Software\v2rayN')
+$targets = @($ClashVergeDir, $V2rayNDir)
 
 foreach ($t in $targets) {
     if (-not (Test-Path -LiteralPath $t)) { Log "MISSING: $t"; continue }
@@ -58,17 +63,17 @@ $out = & cmd.exe /c "icacls `"$guard`" /inheritance:r /grant `"BUILTIN\Administr
 $out | ForEach-Object { Log "  $_" }
 Log "  guard_acl_exit=$LASTEXITCODE"
 
-$src = '<BACKUP_DIR>\restore.ps1'
+$src = '$BackupRoot\restore.ps1'
 $dst = Join-Path $guard 'restore.ps1'
 if (-not (Test-Path -LiteralPath $src)) { Log 'FAIL: restore source missing'; exit 1 }
 Copy-Item -LiteralPath $src -Destination $dst -Force
 Log "copied restore to $dst"
 
 foreach ($f in @(
-    '<CLASH_VERGE_DIR>\clash-verge.exe',
-    '<CLASH_VERGE_DIR>\verge-mihomo.exe',
-    '<CLASH_VERGE_DIR>\resources\clash-verge-service-install.exe',
-    '<V2RAYN_DIR>\v2rayN.exe',
+    '$ClashVergeDir\clash-verge.exe',
+    '$ClashVergeDir\verge-mihomo.exe',
+    '$ClashVergeDir\resources\clash-verge-service-install.exe',
+    '$V2rayNDir\v2rayN.exe',
     $dst
 )) {
     if (-not (Test-Path -LiteralPath $f)) { Log "FAIL: missing $f"; exit 1 }

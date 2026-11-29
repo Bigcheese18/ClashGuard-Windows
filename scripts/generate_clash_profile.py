@@ -14,7 +14,9 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 DB = "file:D:/Software/v2rayN/v2rayN-windows-64/guiConfigs/guiNDB.db?mode=ro"
 OUT = r"$PSScriptRoot\drafts"
-VERGE_DIR = r"<USER_HOME>\AppData\Roaming\io.github.clash-verge-rev.clash-verge-rev"
+import os
+
+VERGE_DIR = os.path.join(os.environ['APPDATA'], 'io.github.clash-verge-rev.clash-verge-rev')
 
 os.makedirs(OUT, exist_ok=True)
 

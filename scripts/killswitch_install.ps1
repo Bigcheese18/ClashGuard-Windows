@@ -1,4 +1,7 @@
 ﻿#Requires -RunAsAdministrator
+param(
+    [string]$ClashVergeDir = 'C:\Program Files\Clash Verge'
+)
 $ErrorActionPreference = 'Stop'
 $log = 'C:\Program Files\ClashGuard\killswitch-install.log'
 New-Item -ItemType Directory -Path (Split-Path $log) -Force | Out-Null
@@ -91,10 +94,10 @@ try {
         $core,
         'C:\ProgramData\clash-verge-service\cores\verge-mihomo-alpha.exe',
         'C:\ProgramData\clash-verge-service\bin\clash-verge-service.exe',
-        '<CLASH_VERGE_DIR>\verge-mihomo.exe',
-        '<CLASH_VERGE_DIR>\verge-mihomo-alpha.exe',
-        '<CLASH_VERGE_DIR>\resources\clash-verge-service.exe',
-        '<CLASH_VERGE_DIR>\clash-verge.exe'
+        '$ClashVergeDir\verge-mihomo.exe',
+        '$ClashVergeDir\verge-mihomo-alpha.exe',
+        '$ClashVergeDir\resources\clash-verge-service.exe',
+        '$ClashVergeDir\clash-verge.exe'
     )
     foreach ($p in $paths) {
         if (Test-Path -LiteralPath $p) {
