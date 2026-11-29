@@ -46,6 +46,8 @@ Get-NetTCPConnection -LocalPort 7897 -State Listen
 curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/generate_204
 ```
 
+注意：Clash Verge 的 `config.yaml`/`dns_config.yaml` 会覆盖 profile。如果 TUN 起来后 IPv6 没关、`strict-route` 没开，改这两个文件里的 `ipv6: false`、`tun.strict-route: true`、`tun.stack: mixed`、`tun.dns-mode: hijack`、`dns.ipv6: false`。`scripts/deploy.ps1` 会自动改并校验。
+
 ### 5. 一键部署
 
 管理员 PowerShell：

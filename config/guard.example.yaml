@@ -51,12 +51,21 @@ rules:
   - DOMAIN-SUFFIX,claude.ai,Overseas
   - DOMAIN-SUFFIX,claude.com,Overseas
   - DOMAIN-SUFFIX,anthropic.com,Overseas
+  - DOMAIN-SUFFIX,claudeusercontent.com,Overseas
+  - DOMAIN-SUFFIX,claudemcpclient.com,Overseas
   - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
   - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
   - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
   - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
   - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
   - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  - DOMAIN-SUFFIX,bilibili.com,DIRECT
+  - DOMAIN-SUFFIX,bilivideo.com,DIRECT
+  - DOMAIN-SUFFIX,hdslb.com,DIRECT
+  - DOMAIN-SUFFIX,weixin.qq.com,DIRECT
+  - DOMAIN-SUFFIX,wechat.com,DIRECT
+  - DOMAIN-SUFFIX,weixin.com,DIRECT
+  - DOMAIN-SUFFIX,wx.qq.com,DIRECT
   - GEOSITE,geolocation-!cn,Overseas
   - GEOSITE,cn,DIRECT
   - GEOIP,CN,DIRECT,no-resolve

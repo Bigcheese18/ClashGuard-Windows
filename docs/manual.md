@@ -30,6 +30,7 @@ Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name WebRtcIPHandling 
 - Settings → 虚拟网卡模式（齿轮/警告三角），装服务。
 - 打开 TUN。
 - 确认 `Get-NetAdapter -Name Meta` 是 Up，`Get-NetTCPConnection -LocalPort 7897 -State Listen` 有监听。
+- **注意**：Clash Verge 的 `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\config.yaml` 和 `dns_config.yaml` 会覆盖 profile。要确认里面有 `ipv6: false`、`tun.strict-route: true`、`tun.stack: mixed`、`tun.dns-mode: hijack`、`dns.ipv6: false`；`deploy.ps1` 会自动改，手动做就自己改。
 
 ## 3. 放 profile
 
@@ -78,7 +79,10 @@ $names = Get-NetFirewallRule -Direction Outbound -Action Allow -Enabled True -Po
   Where-Object { $_.Group -notin @('ClashGuard','ClashGuardRepair') } |
   Select-Object -ExpandProperty Name
 $names | Set-Content '<BACKUP_DIR>\outbound-allow-names.txt'
-$names | ForEach-Object { Set-NetFirewallRule -Name $_ -Enabled False }
+$names | ForEach-Object {
+  Set-NetFirewallRule -Name $_ -Enabled False
+  Set-NetFirewallRule -Name $_ -Enabled False -PolicyStore ActiveStore
+}
 ```
 
 ### 5.3 停掉动态规则的服务
@@ -103,23 +107,57 @@ curl.exe -x http://127.0.0.1:7897 -s -o NUL -w "%{http_code}\n" https://www.goog
 
 两个都应该是 204。
 
-### 5.6 关闭杀开关（顺序：先恢复 profile，再删规则）
+### 5.6 关闭杀开关（顺序：先恢复 profile，再验网，最后删规则）
 
 ```powershell
+# 1) 先写 off.flag 并停 watchdog（如果有）
+New-Item -ItemType File -Path 'C:\Program Files\ClashGuard\off.flag' -Force | Out-Null
+Get-ScheduledTask | Where-Object TaskName -match '^ClashGuard' | ForEach-Object {
+  Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue
+  Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue
+}
+
+# 2) 恢复 profile；NotConfigured(0) 只适用于 GPO，本地 profile 要跳过这个字段
 $orig = Import-Csv '<BACKUP_DIR>\firewall-profiles.csv'
 foreach ($p in $orig) {
-  Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -DefaultInboundAction $p.DefaultInboundAction
+  if ([int]$p.DefaultInboundAction -eq 0) {
+    Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction
+  } else {
+    Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -DefaultInboundAction $p.DefaultInboundAction
+  }
 }
-Get-Content '<BACKUP_DIR>\outbound-allow-names.txt' | ForEach-Object { Set-NetFirewallRule -Name $_ -Enabled True }
+
+# 3) 恢复已有 Allow，并确认能上网
+Get-Content '<BACKUP_DIR>\outbound-allow-names.txt' | ForEach-Object {
+  Set-NetFirewallRule -Name $_ -Enabled True
+  Set-NetFirewallRule -Name $_ -Enabled True -PolicyStore ActiveStore
+}
+curl.exe --noproxy '*' -s -o NUL -w "%{http_code}`n" https://www.google.com/generate_204
+
+# 4) 只有上一步是 204，才删 ClashGuard 规则
 Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-Get-ScheduledTask -TaskName 'ClashGuard' -ErrorAction SilentlyContinue | Unregister-ScheduledTask -Confirm:$false
 ```
+
+### 5.7 watchdog（两个任务，SYSTEM）
+
+```powershell
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
+$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\watchdog.ps1"'
+$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+$t1 = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)))
+$t2 = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 5)))
+Register-ScheduledTask -TaskName 'ClashGuard' -Action $action -Trigger $t1 -Principal $principal -Settings $settings -Force
+Register-ScheduledTask -TaskName 'ClashGuardRepair' -Action $action -Trigger $t2 -Principal $principal -Settings $settings -Force
+```
+
+关闭时两个任务都要停/删（`-match '^ClashGuard'`）；只删 `ClashGuard` 会留下 `ClashGuardRepair` 继续每分钟把防火墙封回去。
 
 ## 6. 验收
 
 跑 `scripts/acceptance.ps1`；9-11 加 `-Disruptive`。
 
-## 7. 两个最容易踩的坑
+## 7. 三个最容易踩的坑
 
 1. `Set-NetFirewallProfile -Enabled` 在 PowerShell 5.1 里必须写裸 `True`/`False`；传 `[bool]$x` 会抛 GpoBoolean 转换错误，而且是在删完规则之后抛——直接断网。
 2. 关闭时一定**先恢复 profile，再删规则**；反过来会在“默认 Block + 零放行规则”的状态下断网。
+3. `DefaultInboundAction=NotConfigured(0)` 只适用于 GPO；本地 profile 要跳过这个字段，否则整条 `Set-NetFirewallProfile` 可能失败，防火墙仍停在 Block。

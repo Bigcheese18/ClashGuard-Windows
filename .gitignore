@@ -20,3 +20,7 @@ clash-guard-backup/
 # local
 .vscode/
 .idea/
+
+# python
+__pycache__/
+*.pyc

@@ -32,7 +32,7 @@ $orig = $null
 if (Test-Path -LiteralPath $origFile) {
     try { $orig = Get-Content -LiteralPath $origFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $orig = $null }
 }
-if (-not $orig) { Log 'WARN: firewall-original.json missing/corrupt; using baseline disabled/Allow/NotConfigured' }
+if (-not $orig) { Log 'WARN: firewall-original.json missing/corrupt; using baseline disabled/Allow' }
 $allowNames = @()
 if (Test-Path -LiteralPath $allowFile) {
     try {
@@ -49,12 +49,16 @@ if (Test-Path -LiteralPath $allowFile) {
 try {
     if ($orig) {
         foreach ($p in $orig) {
-            Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled `
-                -DefaultOutboundAction $p.DefaultOutboundAction -DefaultInboundAction $p.DefaultInboundAction -ErrorAction Stop
+            # NotConfigured (0) is GPO-only; omit it on local profiles.
+            if ([int]$p.DefaultInboundAction -eq 0) {
+                Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -ErrorAction Stop
+            } else {
+                Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -DefaultInboundAction $p.DefaultInboundAction -ErrorAction Stop
+            }
         }
     } else {
         Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False `
-            -DefaultOutboundAction Allow -DefaultInboundAction NotConfigured -ErrorAction Stop
+            -DefaultOutboundAction Allow -ErrorAction Stop
     }
     foreach ($p in Get-NetFirewallProfile) {
         if ($orig) {
@@ -75,7 +79,7 @@ try {
     Log ("FAIL: profile restore: " + $_)
     # Fail-safe: open outbound and keep the ClashGuard rules in place.
     Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False `
-        -DefaultOutboundAction Allow -DefaultInboundAction NotConfigured -ErrorAction SilentlyContinue
+        -DefaultOutboundAction Allow -ErrorAction SilentlyContinue
     exit 1
 }
 
@@ -92,7 +96,8 @@ if (Test-Path -LiteralPath $svcFile) {
     try {
         $svcs = @(Get-Content -LiteralPath $svcFile -Raw -Encoding UTF8 | ConvertFrom-Json)
         foreach ($s in $svcs) {
-            if ($s.Status -eq 'Running' -and (Get-Service -Name $s.Name -ErrorAction SilentlyContinue)) {
+            # Status serializes as an int (Running=4) in JSON; accept both forms.
+            if (([int]$s.Status -eq 4 -or [string]$s.Status -eq 'Running') -and (Get-Service -Name $s.Name -ErrorAction SilentlyContinue)) {
                 Start-Service -Name $s.Name -ErrorAction SilentlyContinue
             }
         }
@@ -105,7 +110,7 @@ $code = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http
 Log "noproxy_http=$code"
 if ($code -notmatch '^(204|200)$') {
     Log 'FAIL: egress test failed; opening baseline and keeping guard rules'
-    Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -DefaultInboundAction NotConfigured -ErrorAction SilentlyContinue
+    Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -ErrorAction SilentlyContinue
     exit 1
 }
 

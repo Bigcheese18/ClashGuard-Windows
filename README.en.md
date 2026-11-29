@@ -8,9 +8,9 @@ Leak-proof setup for Windows 11 + Clash Verge Rev + Mihomo TUN: domestic direct,
 
 ## One-sentence deploy (for AI)
 
-> Clone https://github.com/Bigcheese18/ClashGuard-Windows and follow docs/AI_DEPLOY.en.md to deploy ClashGuard on my Windows 11 machine. My jump node is `<...>` and my residential SOCKS5 is `<...>`. After install, run scripts/acceptance.ps1 and give me the 11 results.
+> Clone https://github.com/Bigcheese18/ClashGuard-Windows and follow AI_DEPLOY.en.md to deploy ClashGuard on my Windows 11 machine. My jump node is `<...>` and my residential SOCKS5 is `<...>`. After install, run scripts/acceptance.ps1 and give me the 11 results.
 
-The AI follows `docs/AI_DEPLOY.en.md`; you only provide the node/residential details and click "Service Mode"/enable TUN once in Clash Verge.
+The AI follows `AI_DEPLOY.en.md`; you only provide the node/residential details and click "Service Mode"/enable TUN once in Clash Verge.
 
 ## What it solves
 
@@ -33,22 +33,23 @@ ClashGuard adds a layer on top of the TUN:
 - `scripts/`: killswitch_install/off/watchdog, acceptance, restore, cutover, backup, harden, webrtc probe, deploy.
 - `config/guard.example.yaml`: sanitized profile template.
 - `docs/`: manual, install, architecture, acceptance, emergency, requirements, audit findings.
+- `AI_DEPLOY.md` / `AI_DEPLOY.en.md`: one-sentence deploy checklist.
 - `README.md` / `README.en.md`: Chinese / English.
 
 ## Quick start
 
-1. Back up: `scripts/create_clash_guard_backup.ps1`
-2. Install Clash Verge Rev, Settings → Service Mode, enable TUN.
-3. Copy `config/guard.example.yaml` to a local profile and replace every `<...>`.
-4. As admin: `scripts/deploy.ps1` (preflight → backup → kill switch → acceptance).
-5. Run `scripts/acceptance.ps1` (1-8; `-Disruptive` for 9-11).
-6. Off: `C:\Program Files\ClashGuard\off.ps1`; restore: `restore.ps1`.
+1. As admin: `scripts/deploy.ps1` (cutover → backup → kill switch → acceptance 1-8).
+2. It expects Clash Verge Service Mode installed and `config/guard.example.yaml` already copied into a local profile with every `<...>` replaced.
+3. `deploy.ps1` also fixes `config.yaml`/`dns_config.yaml` (IPv6, strict-route, stack, dns-mode) and stops v2rayN.
+4. Run `scripts/acceptance.ps1` (1-8; `-Disruptive` for 9-11).
+5. Off: `C:\Program Files\ClashGuard\off.ps1`; restore: `restore.ps1`.
+6. Prefer doing it by hand: see `docs/manual.md`.
 
 ## Pitfalls (tested)
 
 1. In PowerShell 5.1, `Set-NetFirewallProfile -Enabled` must be a bare `True`/`False`; `[bool]$x` throws a GpoBoolean conversion error, and it throws after the rules were deleted — instant network lockout.
 2. When turning off, restore the profiles **before** deleting rules; the reverse leaves "default Block + zero allow rules" and cuts the network.
-3. `Set-NetFirewallRule -PolicyStore ActiveStore` does not reliably apply to persistent rules; write to the default store + ActiveStore, and exclude `PolicyStoreSourceType=Dynamic` in assertions.
+3. `Set-NetFirewallRule -PolicyStore ActiveStore` does not reliably apply to persistent rules; write to the default store + ActiveStore. Assertions include Dynamic rules: those disappear only when the owning service stops, never by excluding them.
 4. Dynamic rules (SharedAccess/SSDP/UPnP) need the owning services stopped, not just the rules disabled.
 5. Do not overwrite `firewall-original.json` on re-install; detect an active Block and go through off/restore.
 6. In PowerShell 5.1 `curl` is an alias for `Invoke-WebRequest`; do not name a function `Curl`.
@@ -60,7 +61,7 @@ ClashGuard adds a layer on top of the TUN:
 | # | Item | Result |
 |---|---|---|
 | 1 | rule mode/TUN/auto-launch/IPv6 off/strict-route/mixed/hijack | PASS |
-| 2 | last rule `MATCH,Overseas`; group has only the residential | PASS |
+| 2 | last rule `MATCH` targets the single overseas group; only the residential SOCKS5 (via jump) | PASS |
 | 3 | domestic direct, myip shows China | PASS |
 | 4 | ipify/ipinfo/httpbin same IP, country=US | PASS |
 | 5 | fake-ip/no AAAA/DoH `#Overseas` | PASS |

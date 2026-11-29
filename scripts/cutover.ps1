@@ -15,6 +15,31 @@ function Fail($m) {
     Log "FAIL: $m"
     throw $m
 }
+function Find-ExeDir([string]$exe, [string[]]$candidates) {
+    $n = [IO.Path]::GetFileNameWithoutExtension($exe)
+    $p = Get-Process -Name $n -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1
+    if ($p) { return (Split-Path -Parent $p.Path) }
+    foreach ($c in $candidates) { if (Test-Path -LiteralPath (Join-Path $c $exe)) { return $c } }
+    return ''
+}
+if (-not (Test-Path -LiteralPath (Join-Path $V2rayNDir 'v2rayN.exe'))) {
+    $d = Find-ExeDir 'v2rayN.exe' @(
+        (Join-Path $env:ProgramFiles 'v2rayN'),
+        (Join-Path $env:ProgramFiles 'v2rayN\v2rayN-windows-64'),
+        (Join-Path $env:LOCALAPPDATA 'v2rayN'),
+        'D:\Software\v2rayN',
+        'D:\Software\v2rayN\v2rayN-windows-64'
+    )
+    if ($d) { $V2rayNDir = $d }
+}
+if (-not (Test-Path -LiteralPath (Join-Path $ClashVergeDir 'clash-verge.exe'))) {
+    $d = Find-ExeDir 'clash-verge.exe' @(
+        (Join-Path $env:ProgramFiles 'Clash Verge'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Clash Verge'),
+        'D:\Clash Verge'
+    )
+    if ($d) { $ClashVergeDir = $d }
+}
 function Test-Port($port) {
     try {
         $c = New-Object Net.Sockets.TcpClient
@@ -44,7 +69,7 @@ function RestoreV2rayN {
     Set-ItemProperty $is -Name ProxyServer -Value ''
     Set-ItemProperty $is -Name AutoConfigURL -Value ''
     netsh winhttp reset proxy | Out-Null
-    Start-Process -FilePath '$V2rayNDir\v2rayN.exe' -WorkingDirectory '$V2rayNDir'
+    Start-Process -FilePath (Join-Path $v2rayDir 'v2rayN.exe') -WorkingDirectory $v2rayDir
     $portOk = $false
     for ($i = 0; $i -lt 45; $i++) {
         Start-Sleep -Seconds 2
@@ -57,10 +82,11 @@ function RestoreV2rayN {
     }
     $listen = Get-NetTCPConnection -LocalPort 10808 -State Listen -ErrorAction SilentlyContinue
     $bad = @($listen.LocalAddress | Where-Object { $_ -notmatch '^127\.' -and $_ -ne '::1' })
-    if ($bad.Count -gt 0) {
+    $badUdp = @(Get-NetUDPEndpoint -LocalPort 10808 -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -notmatch '^127\.' -and $_.LocalAddress -ne '::1' } | Select-Object -ExpandProperty LocalAddress)
+    if ($bad.Count -gt 0 -or $badUdp.Count -gt 0) {
         Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Set-ItemProperty $is -Name ProxyEnable -Value 0
-        Log ("RESTORE: 10808 not loopback-only (" + ($bad -join ',') + "); v2rayN stopped, proxy left OFF")
+        Log ("RESTORE: 10808 not loopback-only (tcp=" + ($bad -join ',') + " udp=" + ($badUdp -join ',') + "); v2rayN stopped, proxy left OFF")
         return
     }
     $code = & "$env:SystemRoot\System32\curl.exe" -x http://127.0.0.1:10808 -s -o NUL -w '%{http_code}' --max-time 25 https://www.google.com/generate_204
@@ -121,12 +147,32 @@ $nonWlan = $defaults | Where-Object { $_.InterfaceAlias -ne 'WLAN' }
 if ($nonWlan) { RestoreV2rayN; Fail ('default route still via ' + ($nonWlan.InterfaceAlias -join ',')) }
 Log 'v2rayN stopped; default route only WLAN'
 
-# Enable TUN and start Clash Verge non-elevated (explorer) so it does not become an admin task.
+# Enable TUN, fix the Clash Verge control-plane config, and start Clash Verge
+# non-elevated (explorer) so it does not become an admin task.
 $vp = Join-Path $verge 'verge.yaml'
 $vtext = [System.IO.File]::ReadAllText($vp, [System.Text.Encoding]::UTF8)
 $vtext = $vtext -replace 'enable_tun_mode: false', 'enable_tun_mode: true'
 [System.IO.File]::WriteAllText($vp, $vtext, (New-Object System.Text.UTF8Encoding($false)))
-Start-Process explorer.exe -ArgumentList '$ClashVergeDir\clash-verge.exe'
+
+# config.yaml/dns_config.yaml are restored from the user's backup and override the
+# profile; without this the TUN runs with IPv6, mips stack and no strict route.
+foreach ($name in 'config.yaml', 'dns_config.yaml') {
+    $cp = Join-Path $verge $name
+    if (-not (Test-Path -LiteralPath $cp)) { continue }
+    $ct = [System.IO.File]::ReadAllText($cp, [System.Text.Encoding]::UTF8)
+    $ct = $ct -replace '(?m)^ipv6:\s*true', 'ipv6: false'
+    $ct = $ct -replace '(?m)^(\s*)stack:\s*mips\s*$', '${1}stack: mixed'
+    $ct = $ct -replace '(?m)^(\s*)strict-route:\s*false', '${1}strict-route: true'
+    $ct = $ct -replace '(?m)^(\s*)dns-mode:\s*\S+', '${1}dns-mode: hijack'
+    [System.IO.File]::WriteAllText($cp, $ct, (New-Object System.Text.UTF8Encoding($false)))
+}
+$cfgText = Get-Content -LiteralPath (Join-Path $verge 'config.yaml') -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+if ($cfgText -match '(?m)^ipv6:\s*true' -or $cfgText -match '(?m)^\s*stack:\s*mips' -or $cfgText -match '(?m)^\s*strict-route:\s*false') {
+    RestoreV2rayN
+    Fail 'Clash Verge config.yaml still overrides TUN hardening'
+}
+Log 'verge config hardened'
+Start-Process explorer.exe -ArgumentList (Join-Path $ClashVergeDir 'clash-verge.exe')
 
 $tunOk = $false
 for ($i = 0; $i -lt 60; $i++) {

@@ -8,9 +8,9 @@ Windows 11 + Clash Verge Rev + Mihomo TUN 的防漏配置：国内直连、海�
 
 ## 一句话部署（给 AI）
 
-> 请克隆 https://github.com/Bigcheese18/ClashGuard-Windows，按 docs/AI_DEPLOY.md 帮我在 Windows 11 上部署 ClashGuard。我的跳板节点是 `<...>`，住宅 SOCKS5 是 `<...>`；装完跑 scripts/acceptance.ps1 并给我 11 项结果。
+> 请克隆 https://github.com/Bigcheese18/ClashGuard-Windows，按 AI_DEPLOY.md 帮我在 Windows 11 上部署 ClashGuard。我的跳板节点是 `<...>`，住宅 SOCKS5 是 `<...>`；装完跑 scripts/acceptance.ps1 并给我 11 项结果。
 
-AI 会按 `docs/AI_DEPLOY.md` 的清单执行；你只需要提供节点/住宅信息，并在 Clash Verge 里点一次“虚拟网卡模式”和打开 TUN。
+AI 会按 `AI_DEPLOY.md` 的清单执行；你只需要提供节点/住宅信息，并在 Clash Verge 里点一次“虚拟网卡模式”和打开 TUN。
 
 ## 它解决什么问题
 
@@ -32,23 +32,24 @@ ClashGuard 在 TUN 之外再加一层：
 
 - `scripts/`：killswitch_install/off/watchdog、acceptance、restore、cutover、backup、harden、webrtc probe。
 - `config/guard.example.yaml`：脱敏的 profile 模板（节点/住宅/规则/DNS/TUN 占位）。
-- `docs/`：手工步骤、急救、审计发现、验收记录。
+- `docs/`：安装、手工步骤、急救、审计发现、验收记录。
+- `AI_DEPLOY.md` / `AI_DEPLOY.en.md`：一句话部署清单。
 - `README.md`：本文件。
 
 ## 快速开始
 
-1. 备份：`scripts/create_clash_guard_backup.ps1`
-2. 装 Clash Verge Rev，Settings → 虚拟网卡模式，打开 TUN。
-3. 把 `config/guard.example.yaml` 复制成 Clash Verge 的本地 profile，替换所有 `<...>` 占位符（节点、住宅 SOCKS5、端口）。
-4. 管理员运行 `scripts/killswitch_install.ps1`（preflight：TUN Up、默认路由走 Meta、服务 Running、7897 监听、noproxy 204）。
-5. 跑 `scripts/acceptance.ps1`（1-8 安全项；`-Disruptive` 跑 9-11）。
-6. 关：管理员 `C:\Program Files\ClashGuard\off.ps1`；回 v2rayN：`restore.ps1`。
+1. 管理员运行 `scripts/deploy.ps1`：cutover → 备份 → 杀开关 → 验收 1-8。
+2. 它要求 Clash Verge 已装服务模式、`config/guard.example.yaml` 已改成当前 profile（替换所有 `<...>` 占位符）。
+3. `scripts/deploy.ps1` 会修好 `config.yaml`/`dns_config.yaml` 的 IPv6、strict-route、stack、dns-mode，并停掉 v2rayN。
+4. 跑 `scripts/acceptance.ps1`（1-8 安全项；`-Disruptive` 跑 9-11）。
+5. 关：管理员 `C:\Program Files\ClashGuard\off.ps1`；回 v2rayN：`restore.ps1`。
+6. 想手动一步步做，看 `docs/manual.md`。
 
 ## 关键坑（实测）
 
 1. `Set-NetFirewallProfile -Enabled` 在 PowerShell 5.1 里必须写裸 `True`/`False`；传 `[bool]$x` 会抛 GpoBoolean 转换错误，而且是在删完规则之后抛——直接断网。
 2. 关闭时一定**先恢复 profile，再删规则**；反过来会在“默认 Block + 零放行规则”的状态下断网。
-3. `Set-NetFirewallRule -PolicyStore ActiveStore` 对持久规则不一定生效；要默认存储 + ActiveStore 双写，断言时排除 `PolicyStoreSourceType=Dynamic`。
+3. `Set-NetFirewallRule -PolicyStore ActiveStore` 对持久规则不一定生效；要默认存储 + ActiveStore 双写。断言包含 Dynamic：动态规则只能靠停服务消失，不能靠排除。
 4. 动态规则（SharedAccess/SSDP/UPnP）要靠停服务，不是只禁用规则。
 5. 重装时不要覆盖 `firewall-original.json`；先检测是否已处于 Block，是则走 off/restore。
 6. `curl` 在 PowerShell 5.1 是 `Invoke-WebRequest` 的别名；脚本里函数名不要叫 `Curl`。
@@ -60,7 +61,7 @@ ClashGuard 在 TUN 之外再加一层：
 | # | 项目 | 结果 |
 |---|---|---|
 | 1 | 规则模式/TUN/自启/IPv6 off/strict-route/mixed/hijack | PASS |
-| 2 | 最后规则 `MATCH,海外出口`；组内只有住宅 | PASS |
+| 2 | 最后规则 `MATCH` 指向唯一海外组；组内只有住宅 SOCKS5（经跳板） | PASS |
 | 3 | 国内直连，myip 显示中国 | PASS |
 | 4 | ipify/ipinfo/httpbin 三源一致，country=US | PASS |
 | 5 | fake-ip/无 AAAA/DoH `#海外出口` | PASS |

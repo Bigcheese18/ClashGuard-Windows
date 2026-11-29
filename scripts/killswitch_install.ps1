@@ -94,10 +94,10 @@ try {
         $core,
         'C:\ProgramData\clash-verge-service\cores\verge-mihomo-alpha.exe',
         'C:\ProgramData\clash-verge-service\bin\clash-verge-service.exe',
-        '$ClashVergeDir\verge-mihomo.exe',
-        '$ClashVergeDir\verge-mihomo-alpha.exe',
-        '$ClashVergeDir\resources\clash-verge-service.exe',
-        '$ClashVergeDir\clash-verge.exe'
+        (Join-Path $ClashVergeDir 'verge-mihomo.exe'),
+        (Join-Path $ClashVergeDir 'verge-mihomo-alpha.exe'),
+        (Join-Path $ClashVergeDir 'resources\clash-verge-service.exe'),
+        (Join-Path $ClashVergeDir 'clash-verge.exe')
     )
     foreach ($p in $paths) {
         if (Test-Path -LiteralPath $p) {
@@ -119,13 +119,13 @@ try {
         }
     }
     $leaks = @(Get-NetFirewallRule -Direction Outbound -Action Allow -Enabled True -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
-        Where-Object { $_.Group -ne 'ClashGuard' -and $_.Group -ne 'ClashGuardRepair' -and [string]$_.PolicyStoreSourceType -ne 'Dynamic' })
-    if ($leaks.Count -gt 0) { throw ("pre-existing outbound allow rules still enabled: " + $leaks.Count) }
+        Where-Object { $_.Group -ne 'ClashGuard' -and $_.Group -ne 'ClashGuardRepair' })
+    if ($leaks.Count -gt 0) { throw ("pre-existing outbound allow rules still enabled: " + (($leaks | Select-Object -ExpandProperty DisplayName) -join '; ')) }
     Log 'pre-existing outbound allow rules disabled'
 
     # Fail closed only after every allow rule is in place.
-    Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled True -DefaultOutboundAction Block -DefaultInboundAction Block -ErrorAction Stop
     $blockApplied = $true
+    Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled True -DefaultOutboundAction Block -DefaultInboundAction Block -ErrorAction Stop
     Log 'default block applied'
 
     # Post-block egress and state assertions.
@@ -156,11 +156,11 @@ try {
     Log 'killswitch install OK'
 } catch {
     Log ("FAIL: " + $_)
-    if ($blockApplied -or $profilesWereBlocked) {
+    if ($blockApplied) {
         if (Test-Path -LiteralPath (Join-Path $guard 'off.ps1')) {
             & (Join-Path $guard 'off.ps1') *>> $log
         } else {
-            Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -DefaultInboundAction NotConfigured -ErrorAction SilentlyContinue
+            Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -ErrorAction SilentlyContinue
         }
     } else {
         # No block was applied: only undo our partial changes, leave the firewall alone.
@@ -173,7 +173,7 @@ try {
         $svcFile = Join-Path $guard 'firewall-services-original.json'
         if (Test-Path -LiteralPath $svcFile) {
             $svcs = @(Get-Content -LiteralPath $svcFile -Raw -Encoding UTF8 | ConvertFrom-Json)
-            foreach ($s in $svcs) { if ($s.Status -eq 'Running') { Start-Service -Name $s.Name -ErrorAction SilentlyContinue } }
+            foreach ($s in $svcs) { if (([int]$s.Status -eq 4 -or [string]$s.Status -eq 'Running')) { Start-Service -Name $s.Name -ErrorAction SilentlyContinue } }
         }
     }
     exit 1

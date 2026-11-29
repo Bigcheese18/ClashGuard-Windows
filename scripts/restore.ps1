@@ -15,6 +15,31 @@ function Fail($m) {
     Log "FAIL: $m"
     exit 1
 }
+function Find-ExeDir([string]$exe, [string[]]$candidates) {
+    $n = [IO.Path]::GetFileNameWithoutExtension($exe)
+    $p = Get-Process -Name $n -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1
+    if ($p) { return (Split-Path -Parent $p.Path) }
+    foreach ($c in $candidates) { if (Test-Path -LiteralPath (Join-Path $c $exe)) { return $c } }
+    return ''
+}
+if (-not (Test-Path -LiteralPath (Join-Path $V2rayNDir 'v2rayN.exe'))) {
+    $d = Find-ExeDir 'v2rayN.exe' @(
+        (Join-Path $env:ProgramFiles 'v2rayN'),
+        (Join-Path $env:ProgramFiles 'v2rayN\v2rayN-windows-64'),
+        (Join-Path $env:LOCALAPPDATA 'v2rayN'),
+        'D:\Software\v2rayN',
+        'D:\Software\v2rayN\v2rayN-windows-64'
+    )
+    if ($d) { $V2rayNDir = $d }
+}
+if (-not (Test-Path -LiteralPath (Join-Path $ClashVergeDir 'clash-verge.exe'))) {
+    $d = Find-ExeDir 'clash-verge.exe' @(
+        (Join-Path $env:ProgramFiles 'Clash Verge'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Clash Verge'),
+        'D:\Clash Verge'
+    )
+    if ($d) { $ClashVergeDir = $d }
+}
 
 New-Item -ItemType Directory -Path (Split-Path $log) -Force | Out-Null
 Log 'restore start'
@@ -43,7 +68,8 @@ foreach ($f in $required) {
 if (-not (Test-Path -LiteralPath (Join-Path $v2rayDir 'v2rayN.exe'))) { Fail 'v2rayN.exe missing' }
 Log 'preflight OK'
 
-# 1. Stand down the kill switch before anything else.
+# 1. Stand down the watchdog (flag + process + tasks), but keep the allow rules
+#    until the firewall profiles are restored and egress is verified.
 New-Item -ItemType File -Path (Join-Path $guardDir 'off.flag') -Force | Out-Null
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -match 'ClashGuard\\watchdog\.ps1' } |
@@ -52,12 +78,7 @@ Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -ma
     Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue
 }
-Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1') {
-    $p = Join-Path $guardDir $f
-    if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
-}
-Log 'kill switch stood down'
+Log 'watchdog stopped'
 
 # 2. Stop both clients.
 Get-Process clash-verge, verge-mihomo -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -71,16 +92,31 @@ if (Test-Path -LiteralPath $origFile) {
 }
 if ($orig) {
     foreach ($p in $orig) {
-        Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -DefaultInboundAction $p.DefaultInboundAction -ErrorAction Stop
+        if ([int]$p.DefaultInboundAction -eq 0) {
+            Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -ErrorAction Stop
+        } else {
+            Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -DefaultInboundAction $p.DefaultInboundAction -ErrorAction Stop
+        }
     }
 } else {
-    Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -DefaultInboundAction NotConfigured -ErrorAction Stop
+    Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -ErrorAction Stop
 }
 $allowNames = @()
 if (Test-Path -LiteralPath $allowFile) {
     try { $allowNames = @(Get-Content -LiteralPath $allowFile -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $allowNames = @() }
 }
 foreach ($n in $allowNames) { if ($n) { Set-NetFirewallRule -Name $n -Enabled True -ErrorAction SilentlyContinue } }
+$svcFile = Join-Path $guardDir 'firewall-services-original.json'
+if (Test-Path -LiteralPath $svcFile) {
+    try {
+        foreach ($s in @(Get-Content -LiteralPath $svcFile -Raw -Encoding UTF8 | ConvertFrom-Json)) {
+            if (([int]$s.Status -eq 4 -or [string]$s.Status -eq 'Running') -and (Get-Service -Name $s.Name -ErrorAction SilentlyContinue)) {
+                Start-Service -Name $s.Name -ErrorAction SilentlyContinue
+            }
+        }
+        Log 'dynamic-allow services restored'
+    } catch { Log 'WARN: could not restore dynamic-allow services' }
+}
 foreach ($p in Get-NetFirewallProfile) {
     if ($orig) {
         $want = $orig | Where-Object { $_.Name -eq $p.Name }
@@ -96,6 +132,23 @@ foreach ($p in Get-NetFirewallProfile) {
     }
 }
 Log 'firewall restored'
+
+# 3b. Verify egress while the guard rules are still present (they are inert once Allow).
+$early = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.google.com/generate_204
+Log "early_egress=$early"
+if ($early -notmatch '^(204|200)$') {
+    Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -ErrorAction SilentlyContinue
+    Log 'FAIL: egress failed; opening baseline and keeping guard rules'
+    exit 1
+}
+
+# 3c. Only now remove the guard rules and helper scripts.
+Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1') {
+    $p = Join-Path $guardDir $f
+    if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+}
+Log 'guard rules/helpers removed'
 
 # 4. Stop/uninstall the Clash Verge service mode.
 $svc = Get-Service -Name 'clash_verge_service' -ErrorAction SilentlyContinue

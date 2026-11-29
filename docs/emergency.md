@@ -49,11 +49,18 @@ schtasks /end /tn ClashGuardRepair 2>nul
 
 schtasks /delete /tn ClashGuardRepair /f 2>nul
 
-powershell -NoProfile -Command "Remove-NetFirewallRule -Group ClashGuard -ErrorAction SilentlyContinue; Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled False -DefaultOutboundAction Allow -DefaultInboundAction NotConfigured"
+# 3.2 先把出站恢复成 Allow（不要带 DefaultInboundAction=NotConfigured，它只适用于 GPO）
+powershell -NoProfile -Command "Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled False -DefaultOutboundAction Allow"
+
+# 3.3 确认能上网后，再删规则
+powershell -NoProfile -Command "Remove-NetFirewallRule -Group ClashGuard -ErrorAction SilentlyContinue; Remove-NetFirewallRule -Group ClashGuardRepair -ErrorAction SilentlyContinue"
+
+# 如果上面 Set-NetFirewallProfile 仍失败，直接关防火墙（应急，之后记得开回来）
+netsh advfirewall set allprofiles state off
 
 powershell -NoProfile -Command "Get-Process clash-verge,verge-mihomo -ErrorAction SilentlyContinue | Stop-Process -Force; Get-Service clash_verge_service -ErrorAction SilentlyContinue | Stop-Service -Force; Get-NetAdapter | Where-Object { $_.Name -match 'Mihomo|Meta|singbox_tun' -or $_.InterfaceDescription -match 'wintun|sing-tun' } | Disable-NetAdapter -Confirm:$false"
 
-# 3.2 关掉 Clash Verge 的 TUN 自启，避免重启复现
+# 3.4 关掉 Clash Verge 的 TUN 自启，避免重启复现
 powershell -NoProfile -Command "$vp = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\verge.yaml'; if (Test-Path $vp) { $t = [IO.File]::ReadAllText($vp); $t = $t -replace 'enable_tun_mode:\s*true', 'enable_tun_mode: false'; [IO.File]::WriteAllText($vp, $t, (New-Object Text.UTF8Encoding($false))) }"
 
 ipconfig /flushdns

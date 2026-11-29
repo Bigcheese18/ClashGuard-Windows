@@ -46,9 +46,8 @@ foreach ($t in $targets) {
 }
 
 # v2rayN needs user-writable config/log dirs, but not the exe/bin dirs.
-$v2 = 'D:\Software\v2rayN'
 foreach ($sub in 'guiConfigs', 'binConfigs', 'guiLogs', 'guiTemps') {
-    $p = Join-Path $v2 $sub
+    $p = Join-Path $V2rayNDir $sub
     if (Test-Path -LiteralPath $p) {
         $out = & cmd.exe /c "icacls `"$p`" /grant `"${user}:(OI)(CI)M`" /T /C" 2>&1
         $out | ForEach-Object { Log "  $_" }
@@ -63,22 +62,48 @@ $out = & cmd.exe /c "icacls `"$guard`" /inheritance:r /grant `"BUILTIN\Administr
 $out | ForEach-Object { Log "  $_" }
 Log "  guard_acl_exit=$LASTEXITCODE"
 
-$src = '$BackupRoot\restore.ps1'
-$dst = Join-Path $guard 'restore.ps1'
+# The backup lives in a user-writable folder: only copy restore.ps1 after the
+# SHA256 recorded at backup time matches, otherwise a user-level process could
+# plant code that later runs elevated.
+$src = Join-Path $BackupRoot 'restore.ps1'
+$stateFile = Join-Path $BackupRoot 'state.json'
 if (-not (Test-Path -LiteralPath $src)) { Log 'FAIL: restore source missing'; exit 1 }
+if (-not (Test-Path -LiteralPath $stateFile)) { Log 'FAIL: state.json missing'; exit 1 }
+$state = $null
+try { $state = Get-Content -LiteralPath $stateFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $state = $null }
+if (-not $state -or -not $state.restoreSha256) { Log 'FAIL: state.json has no restoreSha256'; exit 1 }
+$actual = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
+if ($actual -ne $state.restoreSha256) {
+    Log ("FAIL: restore.ps1 hash mismatch (expected " + $state.restoreSha256 + ", got " + $actual + ")")
+    exit 1
+}
+$dst = Join-Path $guard 'restore.ps1'
 Copy-Item -LiteralPath $src -Destination $dst -Force
-Log "copied restore to $dst"
+Log "copied restore to $dst (sha256 verified)"
+
+# Guard dir must be owned by Administrators/SYSTEM and grant no user write.
+$gacl = Get-Acl -LiteralPath $guard
+if ($gacl.Owner -notmatch 'BUILTIN\\Administrators|NT AUTHORITY\\SYSTEM') { Log ("FAIL: guard owner is " + $gacl.Owner); exit 1 }
+$userWrite = @($gacl.Access | Where-Object {
+    ([string]$_.FileSystemRights -match 'Write|Modify|FullControl') -and
+    ($_.IdentityReference -match 'BUILTIN\\Users|Authenticated Users|' + [regex]::Escape($user))
+})
+if ($userWrite.Count -gt 0) {
+    Log ("FAIL: guard grants user write to " + (($userWrite | ForEach-Object { $_.IdentityReference }) -join ','))
+    exit 1
+}
+Log 'guard ACL verified (no user write)'
 
 foreach ($f in @(
-    '$ClashVergeDir\clash-verge.exe',
-    '$ClashVergeDir\verge-mihomo.exe',
-    '$ClashVergeDir\resources\clash-verge-service-install.exe',
-    '$V2rayNDir\v2rayN.exe',
+    (Join-Path $ClashVergeDir 'clash-verge.exe'),
+    (Join-Path $ClashVergeDir 'verge-mihomo.exe'),
+    (Join-Path $ClashVergeDir 'resources\clash-verge-service-install.exe'),
+    (Join-Path $V2rayNDir 'v2rayN.exe'),
     $dst
 )) {
     if (-not (Test-Path -LiteralPath $f)) { Log "FAIL: missing $f"; exit 1 }
     Log "exists: $f"
 }
 
-Log 'harden_paths OK (D:\ root itself was NOT changed)'
+Log 'harden_paths OK'
 exit 0

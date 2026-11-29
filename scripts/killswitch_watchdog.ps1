@@ -7,7 +7,20 @@ $flag = Join-Path $guard 'off.flag'
 $log = Join-Path $guard 'watchdog.log'
 function Log($m) {
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
-    "$ts $m" | Out-File $log -Append -Encoding utf8
+    $line = "$ts $m"
+    # Two tasks can overlap; serialize appends with a named mutex.
+    $mtx = $null
+    try {
+        $mtx = New-Object System.Threading.Mutex($false, 'ClashGuardLogMutex')
+        if ($mtx.WaitOne(10000)) {
+            [System.IO.File]::AppendAllText($log, $line + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))
+        }
+    } catch { } finally {
+        if ($mtx) {
+            try { $mtx.ReleaseMutex() } catch { }
+            $mtx.Dispose()
+        }
+    }
 }
 function Stop-IfOff {
     if (Test-Path -LiteralPath $flag) { Log 'off.flag present; exit'; exit 0 }
@@ -22,10 +35,10 @@ try {
         $core,
         'C:\ProgramData\clash-verge-service\cores\verge-mihomo-alpha.exe',
         'C:\ProgramData\clash-verge-service\bin\clash-verge-service.exe',
-        '$ClashVergeDir\verge-mihomo.exe',
-        '$ClashVergeDir\verge-mihomo-alpha.exe',
-        '$ClashVergeDir\resources\clash-verge-service.exe',
-        '$ClashVergeDir\clash-verge.exe'
+        (Join-Path $ClashVergeDir 'verge-mihomo.exe'),
+        (Join-Path $ClashVergeDir 'verge-mihomo-alpha.exe'),
+        (Join-Path $ClashVergeDir 'resources\clash-verge-service.exe'),
+        (Join-Path $ClashVergeDir 'clash-verge.exe')
     )
     foreach ($p in $paths) {
         Stop-IfOff
@@ -67,27 +80,38 @@ try {
     Stop-IfOff
 
     # 2) Keep the pre-existing outbound Allow rules disabled (explicit Allow beats Block).
+    #    A missing/empty snapshot is a FAIL: without it we cannot prove leak-free state.
     $allowFile = Join-Path $guard 'firewall-allow-original.json'
-    if (Test-Path -LiteralPath $allowFile) {
-        $names = @()
-        try {
-            $raw = Get-Content -LiteralPath $allowFile -Raw -Encoding UTF8 | ConvertFrom-Json
-            foreach ($item in @($raw)) {
-                if ($item -is [string]) { $names += $item }
-                elseif ($item.value) { $names += @($item.value | Where-Object { $_ -is [string] }) }
-            }
-            $names = @($names | Select-Object -Unique)
-        } catch { $names = @() }
-        foreach ($n in $names) {
-            Stop-IfOff
-            if ($n) {
-                Set-NetFirewallRule -Name $n -Enabled False -ErrorAction SilentlyContinue
-                Set-NetFirewallRule -Name $n -Enabled False -PolicyStore ActiveStore -ErrorAction SilentlyContinue
-            }
+    if (-not (Test-Path -LiteralPath $allowFile)) { throw 'firewall-allow-original.json missing; cannot verify leak-free state' }
+    $names = @()
+    try {
+        $raw = Get-Content -LiteralPath $allowFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($item in @($raw)) {
+            if ($item -is [string]) { $names += $item }
+            elseif ($item.value) { $names += @($item.value | Where-Object { $_ -is [string] }) }
         }
-        $leaks = @(Get-NetFirewallRule -Direction Outbound -Action Allow -Enabled True -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
-            Where-Object { $_.Group -ne 'ClashGuard' -and $_.Group -ne 'ClashGuardRepair' -and [string]$_.PolicyStoreSourceType -ne 'Dynamic' })
-        if ($leaks.Count -gt 0) { Log ("WARN: " + $leaks.Count + " pre-existing outbound allow rules still enabled") }
+        $names = @($names | Select-Object -Unique)
+    } catch { throw ('cannot parse firewall-allow-original.json: ' + $_) }
+    if ($names.Count -eq 0) { throw 'firewall-allow-original.json is empty; cannot verify leak-free state' }
+    foreach ($n in $names) {
+        Stop-IfOff
+        if ($n) {
+            Set-NetFirewallRule -Name $n -Enabled False -ErrorAction SilentlyContinue
+            Set-NetFirewallRule -Name $n -Enabled False -PolicyStore ActiveStore -ErrorAction SilentlyContinue
+        }
+    }
+    # Services that own dynamic ActiveStore allow rules must stay stopped; a running
+    # service re-registers its rule and would leak regardless of the saved list.
+    foreach ($s in Get-Service SharedAccess, SSDPSRV, upnphost, fdPHost -ErrorAction SilentlyContinue) {
+        if ($s.Status -eq 'Running') {
+            Stop-Service -Name $s.Name -Force -ErrorAction SilentlyContinue
+            Log ('service stopped: ' + $s.Name)
+        }
+    }
+    $leaks = @(Get-NetFirewallRule -Direction Outbound -Action Allow -Enabled True -PolicyStore ActiveStore -ErrorAction SilentlyContinue |
+        Where-Object { $_.Group -ne 'ClashGuard' -and $_.Group -ne 'ClashGuardRepair' })
+    if ($leaks.Count -gt 0) {
+        throw ("pre-existing outbound allow rules still enabled: " + (($leaks | Select-Object -ExpandProperty DisplayName) -join '; '))
     }
     Log 'pre-existing rules disabled'
     Stop-IfOff

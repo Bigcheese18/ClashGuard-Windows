@@ -5,7 +5,7 @@
 | # | 项目 | 期望 |
 |---|---|---|
 | 1 | 规则模式/TUN/自启/IPv6 off/strict-route/mixed/hijack | PASS |
-| 2 | 最后规则 `MATCH,Overseas`；组内只有住宅；无 DIRECT | PASS |
+| 2 | 最后规则 `MATCH` 指向唯一海外组；组内只有住宅 SOCKS5（经跳板）；无 DIRECT | PASS |
 | 3 | 国内直连，myip 显示中国 | PASS |
 | 4 | ipify/ipinfo/httpbin 三源一致，country 不是 CN/HK/MO | PASS |
 | 5 | fake-ip/无 AAAA/DoH `#Overseas` | PASS |
@@ -18,7 +18,7 @@
 
 ## 说明
 
-- 测试 9 需要你在 Clash Verge 里把 `Jump` 组切到一个死节点（例如 `127.0.0.1:1` 的 socks5），测完切回。
+- 测试 9 需要你在 Clash Verge 里把跳板组（`跳板`/`Jump`）切到一个死节点（例如 `127.0.0.1:1` 的 socks5），测完切回。
 - 测试 10 需要你关掉 TUN；关掉后普通程序“没网”就是杀开关生效。
 - 测试 11 在服务模式下退 GUI 不会停核心/TUN；流量仍走代理（204），不是泄露。真正验证“核心/TUN 挂了会不会漏”的是测试 10。
 - 测试 8 的 task 检查在普通用户下可能读不到 SYSTEM 任务（`C:\Windows\System32\Tasks\ClashGuard` Access denied）；脚本用 5 分钟内的 `watchdog.log` 作为证据。

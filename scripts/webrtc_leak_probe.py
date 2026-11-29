@@ -13,9 +13,22 @@ import sys
 
 STUN_MAGIC = 0x2112A442
 
-WLAN_IP = "192.168.31.180"
-WLAN_IFINDEX = 14
-TUN_IP = "172.18.0.1"
+# Override with env vars if auto-detection picks the wrong interface.
+def _default_wlan_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("223.5.5.5", 53))
+            return s.getsockname()[0]
+        finally:
+            s.close()
+    except OSError:
+        return ""
+
+
+WLAN_IP = os.environ.get("WLAN_IP") or _default_wlan_ip()
+WLAN_IFINDEX = int(os.environ.get("WLAN_IFINDEX") or 0) or None
+TUN_IP = os.environ.get("TUN_IP", "172.18.0.1")
 
 SERVERS = [
     ("stun.l.google.com", 19302),

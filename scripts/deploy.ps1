@@ -30,22 +30,67 @@ function Fail($m) {
     Log ('FAIL: ' + $m)
     exit 1
 }
+function Find-ExeDir([string]$exe, [string[]]$candidates) {
+    $n = [IO.Path]::GetFileNameWithoutExtension($exe)
+    $p = Get-Process -Name $n -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1
+    if ($p) { return (Split-Path -Parent $p.Path) }
+    foreach ($c in $candidates) { if (Test-Path -LiteralPath (Join-Path $c $exe)) { return $c } }
+    return ''
+}
+if (-not (Test-Path -LiteralPath (Join-Path $V2rayNDir 'v2rayN.exe'))) {
+    $d = Find-ExeDir 'v2rayN.exe' @(
+        (Join-Path $env:ProgramFiles 'v2rayN'),
+        (Join-Path $env:ProgramFiles 'v2rayN\v2rayN-windows-64'),
+        (Join-Path $env:LOCALAPPDATA 'v2rayN'),
+        'D:\Software\v2rayN',
+        'D:\Software\v2rayN\v2rayN-windows-64'
+    )
+    if ($d) { $V2rayNDir = $d }
+}
+if (-not (Test-Path -LiteralPath (Join-Path $ClashVergeDir 'clash-verge.exe'))) {
+    $d = Find-ExeDir 'clash-verge.exe' @(
+        (Join-Path $env:ProgramFiles 'Clash Verge'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Clash Verge'),
+        'D:\Clash Verge'
+    )
+    if ($d) { $ClashVergeDir = $d }
+}
 
 Log 'ClashGuard deploy start'
 Log ('repo=' + $root)
 Log ('backup=' + $BackupDir)
+Log ('v2rayN=' + $V2rayNDir + ' clashVerge=' + $ClashVergeDir)
 
-# 0. cutover: make Clash Verge the only active client.
-Log 'cutover: stop v2rayN/sing-box, clear system proxy, disable singbox_tun'
-Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-$is = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
-Set-ItemProperty $is -Name ProxyEnable -Value 0
-Set-ItemProperty $is -Name ProxyServer -Value ''
-Set-ItemProperty $is -Name AutoConfigURL -Value ''
-netsh winhttp reset proxy | Out-Null
-Get-NetAdapter -Name 'singbox_tun' -ErrorAction SilentlyContinue | Disable-NetAdapter -Confirm:$false -ErrorAction SilentlyContinue
-Start-Sleep -Seconds 2
-Log 'cutover done'
+# 0. cutover: make Clash Verge the only active client. If TUN is down or the
+#    restored config.yaml would override the profile (IPv6/mips/no strict-route),
+#    run the full cutover so Clash Verge is restarted with hardened settings.
+$cutover = Join-Path $root 'cutover.ps1'
+$cfgPath = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\config.yaml'
+$cfgBad = $true
+if (Test-Path -LiteralPath $cfgPath) {
+    $ct = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8
+    $cfgBad = ($ct -match '(?m)^ipv6:\s*true') -or ($ct -match '(?m)^\s*stack:\s*mips') -or ($ct -match '(?m)^\s*strict-route:\s*false')
+}
+$tunNow = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
+$guardActive = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ClashGuard' }).Count -gt 0
+$needCutover = ((-not $tunNow) -or ($tunNow.Status -ne 'Up') -or $cfgBad) -and (-not $guardActive)
+if ($needCutover -and (Test-Path -LiteralPath $cutover)) {
+    Log 'cutover: start Clash Verge with hardened config'
+    & $cutover -V2rayNDir $V2rayNDir -ClashVergeDir $ClashVergeDir
+    if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { Fail 'cutover failed; see C:\Program Files\ClashGuard\cutover.log' }
+    Log 'cutover done'
+} else {
+    Log 'cutover: stop v2rayN/sing-box, clear system proxy, disable singbox_tun'
+    Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    $is = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+    Set-ItemProperty $is -Name ProxyEnable -Value 0
+    Set-ItemProperty $is -Name ProxyServer -Value ''
+    Set-ItemProperty $is -Name AutoConfigURL -Value ''
+    netsh winhttp reset proxy | Out-Null
+    Get-NetAdapter -Name 'singbox_tun' -ErrorAction SilentlyContinue | Disable-NetAdapter -Confirm:$false -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+    Log 'cutover done'
+}
 
 # 1. preflight
 $tun = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
@@ -86,7 +131,7 @@ if (Test-Path -LiteralPath $acceptance) {
     Log 'running acceptance 1-8'
     & $acceptance -ClashVergeDir $ClashVergeDir
     $acc = $LASTEXITCODE
-    Log ('acceptance exit=' + $acc + ' (0=all pass; 1=some fail/skip; see acceptance.log)')
+    Log ('acceptance exit=' + $acc + ' (0=all pass; 1=some fail; skipped 9-11 are not failures; see acceptance.log)')
 } else {
     Log 'WARN: acceptance.ps1 missing'
 }

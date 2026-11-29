@@ -1,4 +1,6 @@
-﻿# Critical audit findings (from 9 completed audits; unverified)
+﻿# Critical audit findings (from 9 completed audits; historical record)
+
+> **Status: historical.** These findings come from auditing the original machine (2026-11-29) and are kept for traceability. The repo scripts have since been changed: privileged scripts live in `C:\Program Files\ClashGuard` with an explicit ACL, `harden_paths.ps1` verifies the backup `restore.ps1` SHA256 before copying, restores set firewall profiles before removing guard rules, `NotConfigured(0)` is skipped on local profiles, and the generated backup restore stands down both watchdog tasks. Read the Issue/Evidence text as the original state, not as the current code.
 
 ## 1. service/install directory ACL (local privilege escalation)
 

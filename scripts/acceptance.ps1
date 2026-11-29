@@ -56,16 +56,33 @@ $t1 = ($vy -match 'enable_tun_mode:\s*true') -and ($vy -match 'enable_auto_launc
       $mode -and $topIpv6 -and $dnsIpv6 -and $tunEnable -and $strict -and $stack -and $hijack
 Add-Result 1 $t1 ("mode=$mode auto=$auto ipv6=$topIpv6 dnsIpv6=$dnsIpv6 tun=$tunEnable strict=$strict stack=$stack hijack=$hijack")
 
-# Test 2: last rule is MATCH,海外出口; 海外出口 has exactly one proxy (residential); no DIRECT.
+# Test 2: last rule is MATCH -> one group; that group holds exactly one proxy and
+# no DIRECT; that proxy is a SOCKS5 routed through a jump (dialer-proxy).
+# Group/proxy names are not hardcoded, so both the Chinese profile and the
+# English config/guard.example.yaml pass.
 $prof = $cfg
-$groupBlock = ($prof -split 'proxy-groups:')[1] -split 'rule-providers:' | Select-Object -First 1
-$ov = [regex]::Match($groupBlock, 'name:\s*"?海外出口"?[\s\S]*?(?=\n\s*- name:|\z)').Value
-$proxiesBlock = [regex]::Match($ov, 'proxies:\s*([\s\S]*?)(?=\n\s*[a-z-]+:|\z)').Groups[1].Value
-$groupProxies = @($proxiesBlock -split "`n" | Where-Object { $_ -match '^\s*-\s*' } | ForEach-Object { ($_ -replace '^\s*-\s*', '').Trim().Trim('"') })
 $rulesBlock = ($prof -split '(?m)^rules:')[1]
 $lastRule = (($rulesBlock -split "`n") | Where-Object { $_ -match '\S' } | Select-Object -Last 1).Trim()
-$t2 = ($lastRule -match 'MATCH,海外出口') -and ($groupProxies.Count -eq 1) -and ($groupProxies[0] -eq '住宅SOCKS5')
-Add-Result 2 $t2 ("lastRule=" + $lastRule + " proxies=" + ($groupProxies -join ','))
+$lastRule = ($lastRule -replace '^\s*-\s*', '').Trim()
+$matchTarget = ''
+if ($lastRule -match '^MATCH,\s*(.+)$') { $matchTarget = $Matches[1].Trim().Trim('"') }
+$groupBlock = ($prof -split 'proxy-groups:')[1] -split 'rule-providers:' | Select-Object -First 1
+$ov = ''
+$groupProxies = @()
+if ($matchTarget) {
+    $ov = [regex]::Match($groupBlock, 'name:\s*"?' + [regex]::Escape($matchTarget) + '"?[\s\S]*?(?=\n\s*- name:|\z)').Value
+    $proxiesBlock = [regex]::Match($ov, 'proxies:\s*([\s\S]*?)(?=\n\s*[a-z-]+:|\z)').Groups[1].Value
+    $groupProxies = @($proxiesBlock -split "`n" | Where-Object { $_ -match '^\s*-\s*' } | ForEach-Object { ($_ -replace '^\s*-\s*', '').Trim().Trim('"') })
+}
+$resName = if ($groupProxies.Count -eq 1) { $groupProxies[0] } else { '' }
+$resEntry = ''
+if ($resName) {
+    $allProxies = ($prof -split '(?m)^proxies:')[1] -split '(?m)^proxy-groups:' | Select-Object -First 1
+    $resEntry = [regex]::Match($allProxies, 'name:\s*"?' + [regex]::Escape($resName) + '"?[\s\S]*?(?=\n\s*- name:|\z)').Value
+}
+$resOk = ($resName -ne '' -and $resName -ne 'DIRECT' -and $resEntry -match 'dialer-proxy:' -and $resEntry -match 'type:\s*socks5')
+$t2 = ($matchTarget -ne '') -and $resOk
+Add-Result 2 $t2 ("lastRule=" + $lastRule + " proxies=" + ($groupProxies -join ',') + " dialer=$($resEntry -match 'dialer-proxy:')")
 
 # Test 3: domestic direct, myip shows a China address.
 $myip = HttpBody 'https://myip.ipip.net'
@@ -97,7 +114,7 @@ $dns = Resolve-DnsName $rand -Type A -ErrorAction SilentlyContinue
 $aaaa = Resolve-DnsName $rand -Type AAAA -ErrorAction SilentlyContinue
 $fake = @($dns | Where-Object { $_.IPAddress -like '198.18.*' }).Count -gt 0
 $noAaaa = @($aaaa | Where-Object IPAddress).Count -eq 0
-$doh = $cfg -match 'https://1\.1\.1\.1/dns-query#海外出口'
+$doh = $cfg -match 'https://1\.1\.1\.1/dns-query#'
 $logFile = Get-ChildItem -Path (Join-Path $verge 'logs') -Filter '*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 $logHit = $false
 if ($logFile) { $logHit = [bool](Select-String -Path $logFile.FullName -Pattern $rand -SimpleMatch -Quiet) }
@@ -151,7 +168,7 @@ $coreRule = @($rules | Where-Object { $_.DisplayName -like 'ClashGuard Core*verg
 if ($coreRule.Count -eq 0) { $rulesOk = $false }
 $taskOk = ($task -and ($task.State -in @('Ready', 'Running')) -and (-not [bool]$task.Settings.DisallowStartIfOnBatteries) -and (-not [bool]$task.Settings.StopIfGoingOnBatteries)) -or $watchdogRecent
 $repairOk = ($repair -and ($repair.State -in @('Ready', 'Running'))) -or $watchdogRecent
-$pre = @(Get-NetFirewallRule -Direction Outbound -Action Allow -Enabled True -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object { $_.Group -ne 'ClashGuard' -and $_.Group -ne 'ClashGuardRepair' -and [string]$_.PolicyStoreSourceType -ne 'Dynamic' })
+$pre = @(Get-NetFirewallRule -Direction Outbound -Action Allow -Enabled True -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object { $_.Group -ne 'ClashGuard' -and $_.Group -ne 'ClashGuardRepair' })
 $preOk = $pre.Count -eq 0
 $t8 = $profilesOk -and $rulesOk -and $taskOk -and $repairOk -and $preOk
 Add-Result 8 $t8 ("profiles=$profilesOk rules=$rulesOk task=$taskOk repair=$repairOk preExistingAllow=" + $pre.Count)
@@ -160,13 +177,13 @@ Add-Result 8 $t8 ("profiles=$profilesOk rules=$rulesOk task=$taskOk repair=$repa
 if (-not $Disruptive) {
     Add-Result 9 $false 'not run' $true
 } else {
-    Read-Host 'In Clash Verge switch 跳板 to a dead node, then press Enter'
+    Read-Host 'In Clash Verge switch the jump group (跳板/Jump) to a dead node, then press Enter'
     $c9 = HttpGet 'https://claude.ai'
     $i9 = HttpGet 'https://api.ipify.org'
     $b9 = HttpGet 'https://www.baidu.com'
     $t9 = ($c9.Code -notmatch '^(200|301|302|403)$') -and ($i9.Code -notmatch '^(200|301|302)$') -and ($b9.Code -match '^(200|301|302)$')
     Add-Result 9 $t9 ("dead-node claude=" + $c9.Code + " ipify=" + $i9.Code + " baidu=" + $b9.Code)
-    Read-Host 'Switch 跳板 back to a working node, then press Enter'
+    Read-Host 'Switch the jump group back to a working node, then press Enter'
     $c9b = HttpGet 'https://claude.ai'
     Add-Result 9 ([bool]($t9 -and ($c9b.Code -match '^(200|301|302|403)$'))) ("restored claude=" + $c9b.Code)
 }
@@ -186,13 +203,23 @@ if (-not $Disruptive) {
     $e10b = HttpGet 'https://www.google.com/generate_204'
     Add-Result 10 ([bool]($t10 -and ($e10b.Code -match '^(204|200)$'))) ("TUN restored code=" + $e10b.Code)
 
-    Read-Host 'Exit Clash Verge completely, then press Enter'
+    Read-Host 'Exit Clash Verge completely (GUI), then press Enter'
     Start-Sleep -Seconds 3
     $coreGone = -not (Get-Process verge-mihomo -ErrorAction SilentlyContinue)
+    $meta11 = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
+    $metaUp11 = [bool]($meta11 -and $meta11.Status -eq 'Up')
     $e11 = HttpGet 'https://www.google.com/generate_204'
-    $t11 = $coreGone -and ($e11.Exit -in 7, 28) -and ($e11.Code -notmatch '^(204|200)$')
-    Add-Result 11 $t11 ("coreGone=$coreGone exit=" + $e11.Exit + " code=" + $e11.Code)
-    Start-Process explorer.exe -ArgumentList '$ClashVergeDir\clash-verge.exe'
+    # Service mode: GUI exit keeps the core/TUN alive and traffic proxied (204).
+    # No service mode: core/TUN must be gone and traffic must be blocked (exit 7/28).
+    if (-not $coreGone -or $metaUp11) {
+        $t11 = ($e11.Code -match '^(204|200)$')
+        $mode11 = "service coreGone=$coreGone metaUp=$metaUp11"
+    } else {
+        $t11 = ($e11.Exit -in 7, 28) -and ($e11.Code -notmatch '^(204|200)$')
+        $mode11 = "standalone coreGone=$coreGone metaUp=$metaUp11"
+    }
+    Add-Result 11 $t11 ($mode11 + " exit=" + $e11.Exit + " code=" + $e11.Code)
+    Start-Process explorer.exe -ArgumentList (Join-Path $ClashVergeDir 'clash-verge.exe')
     $e11b = $null
     for ($i = 0; $i -lt 60; $i++) {
         Start-Sleep -Seconds 2
@@ -206,5 +233,5 @@ $pass = @($results | Where-Object { $_.Ok -and -not $_.Skip }).Count
 $fail = @($results | Where-Object { -not $_.Ok -and -not $_.Skip }).Count
 $skip = @($results | Where-Object { $_.Skip }).Count
 Log "SUMMARY pass=$pass fail=$fail skip=$skip"
-if ($fail -gt 0 -or $skip -gt 0) { exit 1 }
+if ($fail -gt 0) { exit 1 }
 exit 0

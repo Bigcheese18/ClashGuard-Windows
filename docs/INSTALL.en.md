@@ -44,6 +44,8 @@ Get-NetTCPConnection -LocalPort 7897 -State Listen
 curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/generate_204
 ```
 
+Note: Clash Verge's `config.yaml`/`dns_config.yaml` override the profile. If IPv6 is still on or `strict-route` is off after TUN comes up, set `ipv6: false`, `tun.strict-route: true`, `tun.stack: mixed`, `tun.dns-mode: hijack` and `dns.ipv6: false` in those files. `scripts/deploy.ps1` fixes and verifies them automatically.
+
 ### 5. One-shot deploy
 
 As admin:
