@@ -35,6 +35,7 @@ Copy `config/guard.example.yaml` to a local Clash Verge profile and replace ever
 - `<JUMP_1_HOST>` / `<JUMP_1_PORT>` / `<JUMP_1_PASSWORD>` / `<JUMP_1_SNI>`
 - `<JUMP_2_HOST>` / `<JUMP_2_PORT>` / `<JUMP_2_UUID>` / `<JUMP_2_SNI>` / `<JUMP_2_REALITY_PUBLIC_KEY>` / `<JUMP_2_REALITY_SHORT_ID>`
 - `<RESIDENTIAL_HOST>` / `<RESIDENTIAL_PORT>` / `<RESIDENTIAL_USERNAME>` / `<RESIDENTIAL_PASSWORD>`
+- `<RESIDENTIAL_IP>`: the residential server address. If a local app connects to it directly (AdsPower, etc.), this rule routes it via `Jump`; otherwise `MATCH` sends it back into the residential proxy itself.
 
 Select the profile in Clash Verge.
 

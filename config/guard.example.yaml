@@ -59,6 +59,12 @@ rules:
   - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
   - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
   - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  # Local apps that connect to the residential SOCKS5 directly (anti-detect
+  # browsers such as AdsPower, etc.) must reach the residential server through
+  # the jump. Otherwise the final MATCH sends that connection back into the
+  # residential proxy itself and the SOCKS5 handshake is closed. If your
+  # provider gives you a hostname, use DOMAIN-SUFFIX,<RESIDENTIAL_HOST>,Jump.
+  - IP-CIDR,<RESIDENTIAL_IP>/32,Jump,no-resolve
   - DOMAIN-SUFFIX,bilibili.com,DIRECT
   - DOMAIN-SUFFIX,bilivideo.com,DIRECT
   - DOMAIN-SUFFIX,hdslb.com,DIRECT

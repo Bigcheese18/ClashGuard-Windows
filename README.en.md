@@ -63,6 +63,7 @@ Then:
 6. In PowerShell 5.1 `curl` is an alias for `Invoke-WebRequest`; do not name a function `Curl`.
 7. A UTF-8 no-BOM script is read as ANSI by 5.1; Chinese paths/`中国` become mojibake. Save as UTF-8 BOM or read with `-Encoding UTF8`.
 8. In Clash Verge service mode, exiting the GUI does not stop the core/TUN; verify the core/TUN state when testing "client exit", otherwise "still proxied" is misread as a failure.
+9. If a local app connects to the residential SOCKS5 directly (anti-detect browsers such as AdsPower), route the residential server address itself via the jump; otherwise the final `MATCH` sends that connection back into the residential proxy and the SOCKS5 handshake is closed immediately.
 
 ## Acceptance (this machine)
 

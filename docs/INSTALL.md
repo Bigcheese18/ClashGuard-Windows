@@ -36,6 +36,7 @@ Get-Service clash_verge_service | Select Status
 - `<JUMP_1_HOST>` / `<JUMP_1_PORT>` / `<JUMP_1_PASSWORD>` / `<JUMP_1_SNI>`
 - `<JUMP_2_HOST>` / `<JUMP_2_PORT>` / `<JUMP_2_UUID>` / `<JUMP_2_SNI>` / `<JUMP_2_REALITY_PUBLIC_KEY>` / `<JUMP_2_REALITY_SHORT_ID>`
 - `<RESIDENTIAL_HOST>` / `<RESIDENTIAL_PORT>` / `<RESIDENTIAL_USERNAME>` / `<RESIDENTIAL_PASSWORD>`
+- `<RESIDENTIAL_IP>`：住宅服务器地址。如果本机有程序直接连它（AdsPower 等），这条规则让它走 `Jump`，否则会被 `MATCH` 送回住宅自己。
 
 在 Clash Verge 里选中这个 profile。
 

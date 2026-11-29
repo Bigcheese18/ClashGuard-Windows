@@ -63,6 +63,7 @@ ClashGuard 在 TUN 之外再加一层：
 6. `curl` 在 PowerShell 5.1 是 `Invoke-WebRequest` 的别名；脚本里函数名不要叫 `Curl`。
 7. UTF-8 无 BOM 的脚本在 5.1 里会按 ANSI 读，中文路径/`中国` 会乱码；脚本要存成 UTF-8 BOM，或读文件时显式 `-Encoding UTF8`。
 8. Clash Verge 服务模式下退 GUI 不会停核心/TUN；测“退客户端”要验证核心/TUN 状态，否则会把“仍在代理”误判成失败。
+9. 本机有程序直接连住宅 SOCKS5（AdsPower 这类指纹浏览器）时，住宅服务器地址本身必须走「跳板」；否则会被最后一条 `MATCH` 送回住宅自己，表现为 TCP 能连、SOCKS5 握手立刻被关。
 
 ## 验收（本机结果）
 
