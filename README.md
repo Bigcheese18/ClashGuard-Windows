@@ -1,6 +1,6 @@
 # ClashGuard Windows
 
-**English** | 中文
+[English](README.en.md) | 中文
 
 Windows 11 + Clash Verge Rev + Mihomo TUN 的防漏配置：国内直连、海外走住宅 SOCKS5（经跳板 `dialer-proxy`）、WebRTC 防漏、出站默认 Block 的杀开关、watchdog 自愈、一键 off/restore、11 项验收。
 

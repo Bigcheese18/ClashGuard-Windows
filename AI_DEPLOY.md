@@ -1,6 +1,6 @@
 # 一句话部署（给 AI 用）
 
-**English** | 中文
+[English](AI_DEPLOY.en.md) | 中文
 
 把下面这句话发给任意能执行 PowerShell 的 AI（Claude Code / Codex / Cursor 等）：
 

@@ -1,6 +1,6 @@
 # 安装
 
-**English** | 中文
+[English](INSTALL.en.md) | 中文
 
 ## 前置
 
