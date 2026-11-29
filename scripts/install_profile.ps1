@@ -1,10 +1,24 @@
 param(
     [Parameter(Mandatory = $true)][string]$ProfilePath,
     [string]$Name = 'guard',
+    [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
     [string]$VergeDir = (Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev')
 )
 $ErrorActionPreference = 'Stop'
 function Log($m) { Write-Host $m }
+function Set-YamlBool([string]$text, [string]$key, [string]$value) {
+    if ($text -match ('(?m)^' + [regex]::Escape($key) + ':')) {
+        return ($text -replace ('(?m)^' + [regex]::Escape($key) + ':.*$'), ($key + ': ' + $value))
+    }
+    return ($text.TrimEnd() + "`n" + $key + ': ' + $value + "`n")
+}
+function Find-ExeDir([string]$exe, [string[]]$candidates) {
+    $n = [IO.Path]::GetFileNameWithoutExtension($exe)
+    $p = Get-Process -Name $n -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1
+    if ($p) { return (Split-Path -Parent $p.Path) }
+    foreach ($c in $candidates) { if (Test-Path -LiteralPath (Join-Path $c $exe)) { return $c } }
+    return ''
+}
 
 if (-not (Test-Path -LiteralPath $ProfilePath)) { throw "profile not found: $ProfilePath" }
 $text = Get-Content -LiteralPath $ProfilePath -Raw -Encoding UTF8
@@ -59,4 +73,30 @@ if (Test-Path -LiteralPath $py) {
     [IO.File]::WriteAllText($py, $t, (New-Object Text.UTF8Encoding($false)))
 }
 Log ('profiles.yaml updated; current=' + $Name)
+
+# Make the app start with TUN on and auto-launch, and keep its DNS override off.
+$vy = Join-Path $VergeDir 'verge.yaml'
+if (Test-Path -LiteralPath $vy) {
+    $vt = Get-Content -LiteralPath $vy -Raw -Encoding UTF8
+    $vt = Set-YamlBool $vt 'enable_tun_mode' 'true'
+    $vt = Set-YamlBool $vt 'enable_auto_launch' 'true'
+    $vt = Set-YamlBool $vt 'enable_dns_settings' 'false'
+    [IO.File]::WriteAllText($vy, $vt, (New-Object Text.UTF8Encoding($false)))
+    Log 'verge.yaml: tun on, auto-launch on, DNS override off'
+}
+
+if (-not (Test-Path -LiteralPath (Join-Path $ClashVergeDir 'clash-verge.exe'))) {
+    $d = Find-ExeDir 'clash-verge.exe' @(
+        (Join-Path $env:ProgramFiles 'Clash Verge'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Clash Verge'),
+        'D:\Clash Verge'
+    )
+    if ($d) { $ClashVergeDir = $d }
+}
+$exe = Join-Path $ClashVergeDir 'clash-verge.exe'
+if (Test-Path -LiteralPath $exe) {
+    Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Clash Verge' -Value ('"' + $exe + '"')
+    Log 'auto-launch Run key set'
+}
+
 Log 'start Clash Verge, then Settings -> Service Mode (install) -> enable TUN'

@@ -166,8 +166,18 @@ Log 'v2rayN stopped; default route only WLAN'
 # non-elevated (explorer) so it does not become an admin task.
 $vp = Join-Path $verge 'verge.yaml'
 $vtext = [System.IO.File]::ReadAllText($vp, [System.Text.Encoding]::UTF8)
-$vtext = $vtext -replace 'enable_tun_mode: false', 'enable_tun_mode: true'
+$vtext = $vtext -replace 'enable_tun_mode:\s*false', 'enable_tun_mode: true'
+$vtext = $vtext -replace 'enable_auto_launch:\s*false', 'enable_auto_launch: true'
+$vtext = $vtext -replace 'enable_dns_settings:\s*true', 'enable_dns_settings: false'
+if ($vtext -notmatch '(?m)^enable_tun_mode:') { $vtext = $vtext.TrimEnd() + "`nenable_tun_mode: true`n" }
+if ($vtext -notmatch '(?m)^enable_auto_launch:') { $vtext = $vtext.TrimEnd() + "`nenable_auto_launch: true`n" }
+if ($vtext -notmatch '(?m)^enable_dns_settings:') { $vtext = $vtext.TrimEnd() + "`nenable_dns_settings: false`n" }
 [System.IO.File]::WriteAllText($vp, $vtext, (New-Object System.Text.UTF8Encoding($false)))
+$cvExe = Join-Path $ClashVergeDir 'clash-verge.exe'
+if (Test-Path -LiteralPath $cvExe) {
+    Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Clash Verge' -Value ('"' + $cvExe + '"')
+    Log 'auto-launch Run key set'
+}
 
 # config.yaml/dns_config.yaml are restored from the user's backup and override the
 # profile; without this the TUN runs with IPv6, mips stack and no strict route.

@@ -26,7 +26,7 @@ AI 会按下面的清单执行；你只需要提供节点/住宅信息，并在 
      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_profile.ps1 -ProfilePath "$env:TEMP\guard.yaml"
      ```
 
-     它会备份现有 `profiles.yaml`，把 profile 装成 `guard` 并设为当前；占位符没替换完或 Clash Verge 还开着时会拒绝执行。
+     它会备份现有 `profiles.yaml`，把 profile 装成 `guard` 并设为当前；同时把 `verge.yaml` 的 TUN、开机自启打开，DNS 覆写关闭。占位符没替换完或 Clash Verge 还开着时会拒绝执行。
 5. 让用户在 Clash Verge 里：Settings → 虚拟网卡模式（装服务）→ 打开 TUN。
 
    ![TUN 模式需要系统服务：点“安装服务”](docs/images/clash-verge-install-service.png)

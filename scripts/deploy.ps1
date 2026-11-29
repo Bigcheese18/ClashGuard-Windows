@@ -71,6 +71,11 @@ if (Test-Path -LiteralPath $cfgPath) {
     $ct = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8
     $cfgBad = ($ct -match '(?m)^ipv6:\s*true') -or ($ct -match '(?m)^\s*stack:\s*mips') -or ($ct -match '(?m)^\s*strict-route:\s*false')
 }
+$vyPath = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\verge.yaml'
+if (Test-Path -LiteralPath $vyPath) {
+    $vy = Get-Content -LiteralPath $vyPath -Raw -Encoding UTF8
+    if ($vy -match 'enable_auto_launch:\s*false' -or $vy -match 'enable_dns_settings:\s*true' -or $vy -notmatch 'enable_tun_mode:\s*true') { $cfgBad = $true }
+}
 $tunNow = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
 $guardActive = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ClashGuard' }).Count -gt 0
 $needCutover = ((-not $tunNow) -or ($tunNow.Status -ne 'Up') -or $cfgBad) -and (-not $guardActive)

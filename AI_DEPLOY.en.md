@@ -26,7 +26,7 @@ The AI follows the checklist below; you only provide the node/residential detail
      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_profile.ps1 -ProfilePath "$env:TEMP\guard.yaml"
      ```
 
-     It backs up `profiles.yaml`, installs the profile as `guard` and makes it current; it refuses if placeholders remain or Clash Verge is still running.
+     It backs up `profiles.yaml`, installs the profile as `guard` and makes it current; it also turns TUN and auto-launch on and DNS override off in `verge.yaml`. It refuses if placeholders remain or Clash Verge is still running.
 5. Have the user: Settings → Service Mode (install service) → enable TUN.
 
    ![TUN mode requires the system service: click "Install Service"](docs/images/clash-verge-install-service.png)
