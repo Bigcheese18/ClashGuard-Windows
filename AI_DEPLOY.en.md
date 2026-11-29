@@ -39,7 +39,7 @@ The AI follows the checklist below; you only provide the node/residential detail
    - backup: v2rayN/Clash config + firewall profiles + existing outbound Allow names + services
    - kill switch: add allow rules → back up/disable existing Allow → stop SharedAccess/SSDP/UPnP → default Block → dual-channel 204
    - acceptance: `scripts/acceptance.ps1` (1-8; 9-11 need the user)
-7. Give the user the 11 results; 9-11 cooperation is in `docs/acceptance.md`. In service mode, exiting the GUI while the core/TUN stays up and traffic is still proxied (204) is a PASS for test 11, not a leak.
+7. Give the user the 11 results; 9-11 can run automatically (admin): `powershell -File .\scripts\disruptive.ps1` (9/10 briefly cut the network; the script restores). Manual cooperation is in `docs/acceptance.md`. In service mode, exiting the GUI while the core/TUN stays up and traffic is still proxied (204) is a PASS for test 11, not a leak.
 8. On failure: run `C:\Program Files\ClashGuard\off.ps1` first, then roll back per `docs/emergency.md`.
 
 ## Do not

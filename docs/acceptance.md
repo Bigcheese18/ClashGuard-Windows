@@ -16,6 +16,16 @@
 | 10 | 关 TUN：普通 curl exit 7/28 被 Block | PASS |
 | 11 | 退 GUI：服务核心/TUN 仍在，流量仍代理，不是泄露 | PASS（无泄露） |
 
+## 自动跑 9-11
+
+`scripts/disruptive.ps1` 会自己完成三项，不需要点 Clash Verge：
+
+- 11：退出 GUI（服务模式下核心/TUN 保留）→ 204；自动重开 GUI。
+- 9：通过核心 API 把 `跳板` 切到 `死节点` → claude/ipify 失败、baidu 200 → 自动切回。
+- 10：停止 `clash_verge_service` → `Meta` 消失、普通 curl exit 7/28 → 自动启动服务并等 204。
+
+9/10 会短暂断网，脚本每步都会自动恢复；加 `-Only 9|10|11` 单独跑，日志在 `scripts/disruptive.log`。英文组名用 `-JumpGroup Jump -DeadNode Dead`。10 需要管理员权限（要 Stop-Service），9/11 普通权限即可。
+
 ## 说明
 
 - 判断有没有漏：国内站（百度、B 站、`ippure.com`）显示国内 IP 是正常的；海外站才应该显示美国住宅 IP。推荐用 https://ipsuper.com 看 IP 类型（原生/家宽）、归属地和 WebRTC；旧标签页可能缓存 IP，用无痕窗口或硬刷新。

@@ -39,7 +39,7 @@ AI 会按下面的清单执行；你只需要提供节点/住宅信息，并在 
    - 备份：v2rayN/Clash 配置 + firewall profile + 已有出站 Allow 名单 + 服务状态
    - 杀开关：加 allow → 备份/禁用已有 Allow → 停 SharedAccess/SSDP/UPnP → 默认 Block → 双通道 204
    - 验收：`scripts/acceptance.ps1`（1-8；9-11 需要用户配合）
-7. 把 11 项结果给用户；9-11 的配合方式见 `docs/acceptance.md`。测试 11 在服务模式下退 GUI 时核心/TUN 仍在、流量仍代理（204）就是 PASS；不要把它当泄露。
+7. 把 11 项结果给用户；9-11 可以自动跑（管理员）：`powershell -File .\scripts\disruptive.ps1`（9/10 会短暂断网，脚本自动恢复）。手动配合方式见 `docs/acceptance.md`。测试 11 在服务模式下退 GUI 时核心/TUN 仍在、流量仍代理（204）就是 PASS；不要把它当泄露。
 8. 失败时：先跑 `C:\Program Files\ClashGuard\off.ps1`；再按 `docs/emergency.md` 回滚。
 
 ## 禁止

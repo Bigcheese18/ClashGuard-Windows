@@ -67,6 +67,8 @@ Then:
 
 ## Acceptance (this machine)
 
+9-11 can run automatically (admin PowerShell): `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\disruptive.ps1` (9/10 briefly cut the network; the script restores after each step; log at `scripts\disruptive.log`).
+
 | # | Item | Result |
 |---|---|---|
 | 1 | rule mode/TUN/auto-launch/IPv6 off/strict-route/mixed/hijack | PASS |

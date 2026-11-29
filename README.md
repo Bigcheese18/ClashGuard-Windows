@@ -67,6 +67,8 @@ ClashGuard 在 TUN 之外再加一层：
 
 ## 验收（本机结果）
 
+9-11 可以自动跑（管理员 PowerShell）：`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\disruptive.ps1`（9/10 会短暂断网，脚本每步自动恢复；日志在 `scripts\disruptive.log`）。
+
 | # | 项目 | 结果 |
 |---|---|---|
 | 1 | 规则模式/TUN/自启/IPv6 off/strict-route/mixed/hijack | PASS |
