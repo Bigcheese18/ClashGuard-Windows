@@ -115,9 +115,27 @@ if (Test-Path -LiteralPath $backup) {
     & $backup -V2rayNDir $V2rayNDir -ClashVergeDir $ClashVergeDir -BackupRoot $BackupDir
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { Fail 'backup failed' }
     Log 'backup done'
+    # Remember the FIRST backup (the real pre-change state) for restore.ps1.
+    # Never overwrite it: a re-deploy backs up an already-guarded machine.
+    $guardDir = 'C:\Program Files\ClashGuard'
+    $pointer = Join-Path $guardDir 'backup-path.txt'
+    New-Item -ItemType Directory -Path $guardDir -Force | Out-Null
+    if (-not (Test-Path -LiteralPath $pointer)) {
+        Set-Content -LiteralPath $pointer -Value $BackupDir -Encoding UTF8
+        Log ('restore backup recorded: ' + $pointer)
+    } else {
+        Log ('restore backup kept: ' + (Get-Content -LiteralPath $pointer -Raw).Trim())
+    }
 } else {
     Log 'WARN: create_clash_guard_backup.ps1 missing; skipping backup'
 }
+
+# 2b. Chrome WebRTC: never send UDP outside the proxy (the backup above already
+#     recorded the previous value). Takes effect after Chrome restarts.
+$chromePol = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
+New-Item -Path $chromePol -Force | Out-Null
+Set-ItemProperty -Path $chromePol -Name WebRtcIPHandling -Value 'disable_non_proxied_udp'
+Log 'Chrome policy WebRtcIPHandling=disable_non_proxied_udp (restart Chrome to apply)'
 
 # 3. kill switch
 $install = Join-Path $root 'killswitch_install.ps1'

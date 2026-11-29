@@ -22,6 +22,15 @@ function Find-ExeDir([string]$exe, [string[]]$candidates) {
     foreach ($c in $candidates) { if (Test-Path -LiteralPath (Join-Path $c $exe)) { return $c } }
     return ''
 }
+# Default 'latest' does not exist after deploy.ps1; use the first backup that
+# deploy.ps1 recorded (the real pre-change state).
+if (-not $PSBoundParameters.ContainsKey('BackupRoot') -and -not (Test-Path -LiteralPath $BackupRoot)) {
+    $pointer = 'C:\Program Files\ClashGuard\backup-path.txt'
+    if (Test-Path -LiteralPath $pointer) {
+        $p = (Get-Content -LiteralPath $pointer -Raw -Encoding UTF8).Trim()
+        if ($p -and (Test-Path -LiteralPath $p)) { $BackupRoot = $p }
+    }
+}
 if (-not (Test-Path -LiteralPath (Join-Path $V2rayNDir 'v2rayN.exe'))) {
     $d = Find-ExeDir 'v2rayN.exe' @(
         (Join-Path $env:ProgramFiles 'v2rayN'),

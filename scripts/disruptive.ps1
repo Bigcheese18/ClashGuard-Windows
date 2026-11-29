@@ -115,11 +115,21 @@ function Test-11 {
 function Test-9 {
     Log 'TEST9 start'
     if (-not $script:pipeName) { Log 'TEST9 SKIP no pipe'; return $false }
-    $gpath = '/proxies/' + $JumpGroup
-    $dead = $DeadNode
-    $r = Invoke-Pipe $gpath
-    if ($r.Status -notmatch '200') { Log ('TEST9 SKIP group status=' + $r.Status); return $false }
+    # Accept both the Chinese (跳板/死节点) and the English example profile
+    # (Jump/Dead) names, so a fresh machine needs no extra parameters.
+    $r = $null
+    $gpath = ''
+    foreach ($g in @($JumpGroup, '跳板', 'Jump') | Select-Object -Unique) {
+        $try = Invoke-Pipe ('/proxies/' + $g)
+        if ($try.Status -match '200') { $r = $try; $gpath = '/proxies/' + $g; break }
+    }
+    if (-not $r) { Log ('TEST9 SKIP jump group not found (tried ' + $JumpGroup + '/跳板/Jump)'); return $false }
     $j = $r.Body | ConvertFrom-Json
+    $dead = ''
+    foreach ($d in @($DeadNode, '死节点', 'Dead') | Select-Object -Unique) {
+        if (@($j.all) -contains $d) { $dead = $d; break }
+    }
+    if (-not $dead) { Log 'TEST9 SKIP no dead node in the jump group; add a socks5 127.0.0.1:1 node named Dead (see config/guard.example.yaml)'; return $false }
     $now = [string]$j.now
     $restore = $now
     if ($now -eq $dead) {

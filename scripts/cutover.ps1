@@ -131,8 +131,15 @@ if (Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName
 if (Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue) { Fail 'ClashGuard firewall rules exist; run off.ps1 first' }
 $rp1 = Join-Path $verge 'ruleset\loyalsoldier-direct.yaml'
 $rp2 = Join-Path $verge 'ruleset\loyalsoldier-cncidr.yaml'
-if (-not (Test-Path $rp1) -or (Get-Item $rp1).Length -lt 100) { Fail 'rule provider direct missing/empty' }
-if (-not (Test-Path $rp2) -or (Get-Item $rp2).Length -lt 100) { Fail 'rule provider cncidr missing/empty' }
+# Only required when the profile uses the Loyalsoldier rule providers; Mihomo
+# downloads them the first time Clash Verge starts with this profile.
+$profText = Get-Content $profile -Raw -Encoding UTF8
+if ($profText -match 'loyalsoldier-direct') {
+    if (-not (Test-Path $rp1) -or (Get-Item $rp1).Length -lt 100) { Fail 'rule provider direct missing/empty; start Clash Verge once with the guard profile so it downloads ruleset\loyalsoldier-direct.yaml' }
+}
+if ($profText -match 'loyalsoldier-cncidr') {
+    if (-not (Test-Path $rp2) -or (Get-Item $rp2).Length -lt 100) { Fail 'rule provider cncidr missing/empty; start Clash Verge once with the guard profile so it downloads ruleset\loyalsoldier-cncidr.yaml' }
+}
 if (-not (Test-Path (Join-Path $v2rayDir 'v2rayN.exe'))) { Log 'v2rayN not present; cutover will use Clash Verge only' }
 
 # Record original proxy and clear it BEFORE stopping v2rayN.

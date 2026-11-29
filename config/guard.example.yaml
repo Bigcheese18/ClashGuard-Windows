@@ -1,4 +1,4 @@
-# ClashGuard example profile — replace every <...> placeholder with your own values.
+# ClashGuard example profile — replace every placeholder in angle brackets (e.g. <JUMP_1_HOST>) with your own values.
 # This file contains NO real credentials, servers or subscription URLs.
 mixed-port: 7897
 allow-lan: false
@@ -35,6 +35,14 @@ proxies:
     password: "<RESIDENTIAL_PASSWORD>"
     udp: false
     dialer-proxy: "Jump"
+  # Unreachable on purpose. Only used by acceptance test 9 (scripts/disruptive.ps1
+  # switches Jump to it to prove there is no silent fallback). Keep it LAST in
+  # the Jump group so it is never the default selection.
+  - name: "Dead"
+    type: socks5
+    server: 127.0.0.1
+    port: 1
+    udp: false
 
 proxy-groups:
   - name: "Jump"
@@ -42,10 +50,29 @@ proxy-groups:
     proxies:
       - "<JUMP_NODE_1>"
       - "<JUMP_NODE_2>"
+      - "Dead"
   - name: "Overseas"
     type: select
     proxies:
       - "ResidentialSOCKS5"
+
+# China domain / China IP lists from Loyalsoldier/clash-rules, refreshed daily.
+# Downloaded DIRECT on first start into the ruleset folder of the Clash Verge data dir.
+rule-providers:
+  loyalsoldier-direct:
+    type: http
+    behavior: domain
+    url: "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/direct.txt"
+    path: ./ruleset/loyalsoldier-direct.yaml
+    interval: 86400
+    proxy: DIRECT
+  loyalsoldier-cncidr:
+    type: http
+    behavior: ipcidr
+    url: "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/cncidr.txt"
+    path: ./ruleset/loyalsoldier-cncidr.yaml
+    interval: 86400
+    proxy: DIRECT
 
 rules:
   - DOMAIN-SUFFIX,claude.ai,Overseas
@@ -63,7 +90,7 @@ rules:
   # browsers such as AdsPower, etc.) must reach the residential server through
   # the jump. Otherwise the final MATCH sends that connection back into the
   # residential proxy itself and the SOCKS5 handshake is closed. If your
-  # provider gives you a hostname, use DOMAIN-SUFFIX,<RESIDENTIAL_HOST>,Jump.
+  # provider gives you a hostname, replace the next line with DOMAIN,<RESIDENTIAL_HOST>,Jump.
   - IP-CIDR,<RESIDENTIAL_IP>/32,Jump,no-resolve
   - DOMAIN-SUFFIX,bilibili.com,DIRECT
   - DOMAIN-SUFFIX,bilivideo.com,DIRECT
@@ -72,7 +99,11 @@ rules:
   - DOMAIN-SUFFIX,wechat.com,DIRECT
   - DOMAIN-SUFFIX,weixin.com,DIRECT
   - DOMAIN-SUFFIX,wx.qq.com,DIRECT
+  # Overseas list MUST come before the China lists: the China lists contain some
+  # overseas tracking domains (googletagmanager, doubleclick ...).
   - GEOSITE,geolocation-!cn,Overseas
+  - RULE-SET,loyalsoldier-direct,DIRECT
+  - RULE-SET,loyalsoldier-cncidr,DIRECT,no-resolve
   - GEOSITE,cn,DIRECT
   - GEOIP,CN,DIRECT,no-resolve
   - MATCH,Overseas
