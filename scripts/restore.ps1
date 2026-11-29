@@ -157,11 +157,13 @@ if ($svc) {
     Start-Sleep -Seconds 2
     Log "stopped service $($svc.Name)"
 }
-$uninstaller = '$ClashVergeDir\resources\clash-verge-service-uninstall.exe'
+$uninstaller = Join-Path $ClashVergeDir 'resources\clash-verge-service-uninstall.exe'
 if (Test-Path -LiteralPath $uninstaller) {
     $p = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru -ErrorAction SilentlyContinue
     if ($p) { $null = $p.WaitForExit(30000) }
     Log 'service uninstaller invoked'
+} else {
+    Log 'WARN: service uninstaller not found'
 }
 
 # 5. Disable leftover TUN adapters.
