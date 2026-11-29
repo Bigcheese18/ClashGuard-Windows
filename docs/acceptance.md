@@ -6,10 +6,10 @@
 |---|---|---|
 | 1 | 规则模式/TUN/自启/IPv6 off/strict-route/mixed/hijack | PASS |
 | 2 | 最后规则 `MATCH` 指向唯一海外组；组内只有住宅 SOCKS5（经跳板）；无 DIRECT | PASS |
-| 3 | 国内直连，myip 显示中国 | PASS |
-| 4 | ipify/ipinfo/httpbin 三源一致，country 不是 CN/HK/MO | PASS |
-| 5 | fake-ip/无 AAAA/DoH `#Overseas` | PASS |
-| 6 | 1.1.1.1 trace 出口=住宅，loc 不是 CN | PASS |
+| 3 | 国内直连，myip 显示中国；核心日志 `loyalsoldier-direct -> DIRECT` | PASS |
+| 4 | ipify/ipinfo/httpbin 三源一致，country 不是 CN/HK/MO；核心日志 `DomainSuffix(claude.ai) -> 海外出口` | PASS |
+| 5 | fake-ip/无 AAAA/DoH；DoH 查询的连接日志走海外出口 | PASS |
+| 6 | 1.1.1.1 trace 出口=住宅，loc 不是 CN；核心日志 `Match -> 海外出口` | PASS |
 | 7 | 安装段无 FAIL，off.flag 不存在 | PASS |
 | 8 | profiles Enabled+Block、规则 Enabled、watchdog 运行、已有 Allow=0 | PASS |
 | 9 | 死节点：claude/ipify 失败、baidu 200、无 DIRECT 回退 | PASS |
@@ -19,6 +19,8 @@
 ## 说明
 
 - 判断有没有漏：国内站（百度、B 站、`ippure.com`）显示国内 IP 是正常的；海外站才应该显示美国住宅 IP。推荐用 https://ipsuper.com 看 IP 类型（原生/家宽）、归属地和 WebRTC；旧标签页可能缓存 IP，用无痕窗口或硬刷新。
+- 测试 3/4/5/6 会从 Clash Verge 核心的命名管道 `/logs` 抓取 `match 规则 using 出口` 行并写进 `acceptance.log`；管道不可用时显示 `log=n/a`，不判失败。
+- 原清单里的 `https://isp.ac/dns-leak-test` 已失效：`isp.ac` 解析为 NXDOMAIN（域名不存在），无法调用。DNS 侧改用“DoH 查询的连接必须走海外出口”的核心日志证据；这个核心版本即使 debug 级别也不记录逐域名 DNS 查询。
 - 测试 9 需要你在 Clash Verge 里把跳板组（`跳板`/`Jump`）切到一个死节点（例如 `127.0.0.1:1` 的 socks5），测完切回。
 - 测试 10 需要你关掉 TUN；关掉后普通程序“没网”就是杀开关生效。
 - 测试 11 在服务模式下退 GUI 不会停核心/TUN；流量仍走代理（204），不是泄露。真正验证“核心/TUN 挂了会不会漏”的是测试 10。

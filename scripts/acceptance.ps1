@@ -30,12 +30,60 @@ function HttpBody($url) {
     $text = (@($body) -join ' ')
     return [pscustomobject]@{ Code = ''; Body = [string]$text; Exit = $LASTEXITCODE }
 }
+function Get-ClashPipeName {
+    try {
+        $pipes = @([System.IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_ -match 'verge-mihomo-' })
+        if ($pipes.Count -gt 0) { return ($pipes[0] -replace '^\\\\\.\\pipe\\', '') }
+    } catch { }
+    return ''
+}
+function Start-ClashLogStream([string]$pipeName, [string]$secret) {
+    $c = New-Object System.IO.Pipes.NamedPipeClientStream('.', $pipeName, [System.IO.Pipes.PipeDirection]::InOut)
+    $c.Connect(3000)
+    $req = "GET /logs?level=info HTTP/1.1`r`nHost: localhost`r`nAuthorization: Bearer $secret`r`nConnection: close`r`n`r`n"
+    $b = [Text.Encoding]::ASCII.GetBytes($req)
+    $c.Write($b, 0, $b.Length)
+    $c.Flush()
+    return $c
+}
+function Read-ClashLogStream($c, [int]$seconds) {
+    $buf = New-Object byte[] 65536
+    $sb = New-Object System.Text.StringBuilder
+    $deadline = (Get-Date).AddSeconds($seconds)
+    try { $pending = $c.BeginRead($buf, 0, $buf.Length, $null, $null) } catch { return '' }
+    while ((Get-Date) -lt $deadline) {
+        if ($pending.AsyncWaitHandle.WaitOne(300)) {
+            try { $n = $c.EndRead($pending) } catch { break }
+            if ($n -le 0) { break }
+            [void]$sb.Append([Text.Encoding]::UTF8.GetString($buf, 0, $n))
+            try { $pending = $c.BeginRead($buf, 0, $buf.Length, $null, $null) } catch { break }
+        }
+    }
+    return $sb.ToString()
+}
+function Get-ConnEvidence([string]$text, [string]$hostPattern) {
+    $out = @()
+    foreach ($line in ($text -split "`n")) {
+        if ($line -notmatch '"payload"') { continue }
+        try { $o = $line | ConvertFrom-Json } catch { continue }
+        $p = [string]$o.payload
+        if ($p -notmatch [regex]::Escape($hostPattern)) { continue }
+        $m = [regex]::Match($p, '-->\s*([^:\s]+):\d+\s+match\s+(.+?)\s+using\s+(.+)$')
+        if ($m.Success) {
+            $out += [pscustomobject]@{ Host = $m.Groups[1].Value; Rule = $m.Groups[2].Value; Chain = $m.Groups[3].Value }
+        }
+    }
+    return $out
+}
 
 Log 'acceptance start'
 
 # Test 1: rule mode, TUN on, auto-launch working, IPv6 off, strict-route, mixed, hijack.
 $vy = Get-Content (Join-Path $verge 'verge.yaml') -Raw -Encoding UTF8
 $cfg = Get-Content (Join-Path $verge 'clash-verge.yaml') -Raw -Encoding UTF8
+$clashPipe = Get-ClashPipeName
+$clashSecret = ''
+if ($cfg) { $clashSecret = [regex]::Match($cfg, '(?m)^secret:\s*"?([^"\r\n]+)').Groups[1].Value.Trim() }
 $runKey = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue
 $autoRun = $false
 $autoValue = if ($runKey) { $runKey.'Clash Verge' } else { $null }
@@ -84,14 +132,19 @@ $resOk = ($resName -ne '' -and $resName -ne 'DIRECT' -and $resEntry -match 'dial
 $t2 = ($matchTarget -ne '') -and $resOk
 Add-Result 2 $t2 ("lastRule=" + $lastRule + " proxies=" + ($groupProxies -join ',') + " dialer=$($resEntry -match 'dialer-proxy:')")
 
-# Test 3: domestic direct, myip shows a China address.
+# Test 3: domestic direct, myip shows a China address; core log proves DIRECT.
+$lc3 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
 $myip = HttpBody 'https://myip.ipip.net'
 $baidu = HttpGet 'https://www.baidu.com'
 $bili = HttpGet 'https://www.bilibili.com'
-$t3 = ($myip.Body -match '中国') -and ($baidu.Code -match '^(200|301|302)$') -and ($bili.Code -match '^(200|301|302)$')
-Add-Result 3 $t3 ("myip=" + ($myip.Body -replace '\s+', ' ').Trim() + " baidu=" + $baidu.Code + " bili=" + $bili.Code)
+$ev3 = if ($lc3) { $t = Read-ClashLogStream $lc3 5; $lc3.Dispose(); $t } else { '' }
+$eBaidu = @(Get-ConnEvidence $ev3 'www.baidu.com')
+$log3 = (-not $clashPipe) -or (($eBaidu.Count -gt 0) -and ($eBaidu[0].Chain -match 'DIRECT'))
+$t3 = ($myip.Body -match '中国') -and ($baidu.Code -match '^(200|301|302)$') -and ($bili.Code -match '^(200|301|302)$') -and $log3
+Add-Result 3 $t3 ("myip=" + ($myip.Body -replace '\s+', ' ').Trim() + " baidu=" + $baidu.Code + " bili=" + $bili.Code + " log=" + $(if ($eBaidu.Count) { $eBaidu[0].Rule + '->' + $eBaidu[0].Chain } else { 'n/a' }))
 
 # Test 4: overseas endpoints all share one residential IP, outside CN/HK/MO.
+$lc4 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
 $ipify = HttpBody 'https://api.ipify.org'
 $ipinfoIp = HttpBody 'https://ipinfo.io/ip'
 $ipinfoCountry = HttpBody 'https://ipinfo.io/country'
@@ -99,13 +152,17 @@ $httpbin = HttpBody 'https://httpbin.org/ip'
 $claude = HttpGet 'https://claude.ai'
 $statsig = HttpGet 'https://statsig.com'
 $gtm = HttpGet 'https://www.googletagmanager.com'
+$ev4 = if ($lc4) { $t = Read-ClashLogStream $lc4 5; $lc4.Dispose(); $t } else { '' }
+$eClaude = @(Get-ConnEvidence $ev4 'claude.ai')
+$eIpinfo = @(Get-ConnEvidence $ev4 'ipinfo.io')
+$log4 = (-not $clashPipe) -or (($eClaude.Count -gt 0) -and ($eClaude[0].Chain -match [regex]::Escape($matchTarget)) -and ($eIpinfo.Count -gt 0) -and ($eIpinfo[0].Chain -match [regex]::Escape($matchTarget)))
 $ips = @()
 foreach ($x in @($ipify.Body, $ipinfoIp.Body, $httpbin.Body)) { if ($x -match '(\d+\.\d+\.\d+\.\d+)') { $ips += $Matches[1] } }
 $same = ($ips.Count -eq 3) -and (($ips | Select-Object -Unique).Count -eq 1)
 $country = ($ipinfoCountry.Body -replace '\s+', '').Trim()
 $bad = ($country -eq '') -or ($country -in @('CN', 'HK', 'MO'))
-$t4 = $same -and (-not $bad) -and ($claude.Code -match '^(200|301|302|403)$') -and ($statsig.Code -match '^(200|301|302|403)$') -and ($gtm.Code -match '^(200|301|302|400|403|404)$')
-Add-Result 4 $t4 ("ips=" + ($ips -join ',') + " country=$country claude=" + $claude.Code + " statsig=" + $statsig.Code + " gtm=" + $gtm.Code)
+$t4 = $same -and (-not $bad) -and ($claude.Code -match '^(200|301|302|403)$') -and ($statsig.Code -match '^(200|301|302|403)$') -and ($gtm.Code -match '^(200|301|302|400|403|404)$') -and $log4
+Add-Result 4 $t4 ("ips=" + ($ips -join ',') + " country=$country claude=" + $claude.Code + " statsig=" + $statsig.Code + " gtm=" + $gtm.Code + " log=" + $(if ($eClaude.Count) { $eClaude[0].Rule + '->' + $eClaude[0].Chain } else { 'n/a' }))
 
 # Test 5: DNS is fake-ip, no AAAA, DoH via 海外出口, random name hits the core log.
 Clear-DnsClientCache -ErrorAction SilentlyContinue
@@ -115,20 +172,30 @@ $aaaa = Resolve-DnsName $rand -Type AAAA -ErrorAction SilentlyContinue
 $fake = @($dns | Where-Object { $_.IPAddress -like '198.18.*' }).Count -gt 0
 $noAaaa = @($aaaa | Where-Object IPAddress).Count -eq 0
 $doh = $cfg -match 'https://1\.1\.1\.1/dns-query#'
-$logFile = Get-ChildItem -Path (Join-Path $verge 'logs') -Filter '*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-$logHit = $false
-if ($logFile) { $logHit = [bool](Select-String -Path $logFile.FullName -Pattern $rand -SimpleMatch -Quiet) }
-$t5 = $fake -and $noAaaa -and $doh
-Add-Result 5 $t5 ("rand=$rand A=" + (($dns | Where-Object IPAddress | Select-Object -ExpandProperty IPAddress) -join ',') + " fake=$fake noAaaa=$noAaaa doh=$doh logHit=$logHit(informational)")
+# Core log evidence for the DNS transport: the DoH query to 1.1.1.1 must go
+# through the overseas group, not DIRECT. (This core does not log per-domain
+# DNS queries even at debug level, so the DoH connection is the evidence.)
+$lc5 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
+$dohResp = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s --max-time 20 -H 'accept: application/dns-json' ("https://1.1.1.1/dns-query?name=" + $rand + '&type=A')
+$ev5 = if ($lc5) { $t = Read-ClashLogStream $lc5 5; $lc5.Dispose(); $t } else { '' }
+$eDoh = @(Get-ConnEvidence $ev5 '1.1.1.1')
+$dohOk = ((@($dohResp) -join ' ') -match '"Status"\s*:\s*[03]')
+$log5 = (-not $clashPipe) -or (($eDoh.Count -gt 0) -and ($eDoh[0].Chain -notmatch 'DIRECT'))
+$t5 = $fake -and $noAaaa -and $doh -and $dohOk -and $log5
+Add-Result 5 $t5 ("rand=$rand A=" + (($dns | Where-Object IPAddress | Select-Object -ExpandProperty IPAddress) -join ',') + " fake=$fake noAaaa=$noAaaa doh=$doh dohStatus=$dohOk log=" + $(if ($eDoh.Count) { $eDoh[0].Rule + '->' + $eDoh[0].Chain } else { 'n/a' }))
 
 # Test 6: raw IP through TUN, egress is the residential IP, location not CN.
+$lc6 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
 $trace = HttpBody 'https://1.1.1.1/cdn-cgi/trace'
+$ev6 = if ($lc6) { $t = Read-ClashLogStream $lc6 5; $lc6.Dispose(); $t } else { '' }
+$eTrace = @(Get-ConnEvidence $ev6 '1.1.1.1')
+$log6 = (-not $clashPipe) -or (($eTrace.Count -gt 0) -and ($eTrace[0].Chain -notmatch 'DIRECT'))
 $traceIp = ''
 $traceLoc = ''
 if ($trace.Body -match 'ip=([0-9.]+)') { $traceIp = $Matches[1] }
 if ($trace.Body -match 'loc=([A-Z]+)') { $traceLoc = $Matches[1] }
-$t6 = ($trace.Exit -eq 0) -and ($traceIp -ne '') -and ($traceIp -eq $ipify.Body.Trim()) -and ($traceLoc -ne 'CN')
-Add-Result 6 $t6 ("traceIp=$traceIp loc=$traceLoc residential=" + $ipify.Body.Trim())
+$t6 = ($trace.Exit -eq 0) -and ($traceIp -ne '') -and ($traceIp -eq $ipify.Body.Trim()) -and ($traceLoc -ne 'CN') -and $log6
+Add-Result 6 $t6 ("traceIp=$traceIp loc=$traceLoc residential=" + $ipify.Body.Trim() + " log=" + $(if ($eTrace.Count) { $eTrace[0].Rule + '->' + $eTrace[0].Chain } else { 'n/a' }))
 
 # Test 7: the last install segment is OK and contains no FAIL.
 $klog = Join-Path $guard 'killswitch-install.log'
