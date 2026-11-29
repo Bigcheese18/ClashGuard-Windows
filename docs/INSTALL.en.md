@@ -42,9 +42,9 @@ Select the profile in Clash Verge.
 
 Enable TUN and wait for `Meta`:
 
-![Settings → TUN mode (red box)](images/clash-verge-tun-switch.png)
+![Settings → TUN mode (enabled)](images/clash-verge-tun-switch.png)
 
-> The IPv6 toggle in the screenshot only shows where things are; `deploy.ps1` forces IPv6 off and verifies it. Do not copy the other switches from the screenshot.
+> This is the target state after deploy: TUN on, auto-launch on, IPv6 off, system proxy off. `deploy.ps1` verifies these.
 
 ```powershell
 Get-NetAdapter -Name Meta | Select Status

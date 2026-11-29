@@ -43,9 +43,9 @@ Get-Service clash_verge_service | Select Status
 
 打开 TUN，等 `Meta` 起来：
 
-![设置 → 虚拟网卡模式（红框处）](images/clash-verge-tun-switch.png)
+![设置 → 虚拟网卡模式（已开启）](images/clash-verge-tun-switch.png)
 
-> 截图里的 IPv6 开关只是示意位置，实际部署时 `deploy.ps1` 会强制关闭 IPv6 并校验；不要照抄截图里的其他开关。
+> 这张图是部署完成后的目标状态：TUN 开、开机自启开、IPv6 关、系统代理关；`deploy.ps1` 会校验这些项。
 
 ```powershell
 Get-NetAdapter -Name Meta | Select Status
