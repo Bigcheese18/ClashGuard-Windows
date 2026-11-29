@@ -161,10 +161,96 @@ Register-ScheduledTask -TaskName 'ClashGuardRepair' -Action $action -Trigger $t2
 
 ## 6. 验收
 
-跑 `scripts/acceptance.ps1`；9-11 加 `-Disruptive`。
+跑 `scripts/acceptance.ps1`；9-11 可以用 `scripts/disruptive.ps1` 自动跑（9/10 会短暂断网，脚本每步自动恢复）。
 
 ## 7. 三个最容易踩的坑
 
 1. `Set-NetFirewallProfile -Enabled` 在 PowerShell 5.1 里必须写裸 `True`/`False`；传 `[bool]$x` 会抛 GpoBoolean 转换错误，而且是在删完规则之后抛——直接断网。
 2. 关闭时一定**先恢复 profile，再删规则**；反过来会在“默认 Block + 零放行规则”的状态下断网。
 3. `DefaultInboundAction=NotConfigured(0)` 只适用于 GPO；本地 profile 要跳过这个字段，否则整条 `Set-NetFirewallProfile` 可能失败，防火墙仍停在 Block。
+
+## 8. 加跳板 / 换住宅 IP
+
+`guard` 是本地 profile，没有远程订阅更新，直接改它不会被冲掉。两种改法：
+
+### 8.1 在 Clash Verge 里改（推荐）
+
+1. 「订阅」页 → 鼠标移到 `guard` 卡片 → 点编辑（铅笔/文件图标），或右键 → 编辑。
+2. 按下面改 YAML，保存后点一下 `guard` 卡片应用（或右键 → 使用）。重载会断几秒。
+
+### 8.2 直接改文件
+
+```
+%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\profiles\guard.yaml
+```
+
+改完同样在「订阅」页点一下卡片重新载入。改前先复制一份备份。
+
+### 8.3 加一个跳板节点
+
+```yaml
+proxies:
+  - name: "新跳板-1"
+    type: hysteria2
+    server: "<HOST>"
+    port: <PORT>
+    password: "<PASSWORD>"
+    sni: "<SNI>"
+    skip-cert-verify: false
+```
+
+加进 `跳板` 组：
+
+```yaml
+  - name: "跳板"
+    type: select
+    proxies:
+      - "<JUMP_NODE_1>"
+      - "<JUMP_NODE_2>"
+      - "<DEAD_NODE>"
+      - "新跳板-1"
+```
+
+英文模板里组名是 `Jump` / `Overseas`；按你 profile 里的实际名字替换。
+
+住宅的 `dialer-proxy: 跳板` 指向的是这个组，所以你在「代理」页把 `跳板` 切到新节点，住宅出口会自动跟着走。
+
+### 8.4 加第二个住宅 IP
+
+```yaml
+  - name: "住宅2"
+    type: socks5
+    server: "<RESIDENTIAL2_HOST>"
+    port: <PORT>
+    username: "<USER>"
+    password: "<PASS>"
+    udp: false
+    dialer-proxy: "跳板"
+```
+
+- **当主出口**：把 `海外出口` 组里的 `住宅SOCKS5` 换成 `住宅2`；组里只留一个，否则验收测试 2 会失败。
+- **只给 AdsPower 等直连程序用**：不用放进 `海外出口`，但要在 `rules:` 加一条，放在现有住宅 IP 规则后面：
+
+  ```yaml
+  - IP-CIDR,<RESIDENTIAL2_IP>/32,跳板,no-resolve
+  ```
+
+  如果服务商给的是域名，用 `DOMAIN-SUFFIX,<域名>,跳板`。
+
+### 8.5 验证
+
+```powershell
+curl.exe --noproxy '*' -s https://ipinfo.io/ip
+```
+
+显示的是你选中的住宅出口就对了；AdsPower 重新打开环境，代理检测应该过。
+
+### 8.6 关于「全局扩展覆写配置 Merge」
+
+`guard` 是本地 profile，直接改它是安全的。Merge 主要给远程订阅用（订阅更新会冲掉 profile 里的改动，用 Merge 保住）；加节点不需要用它。
+
+### 8.7 注意
+
+- 改前备份 `guard.yaml`；带凭据的 profile 不要提交到 git。
+- 新住宅服务器地址必须加走 `跳板` 的规则，否则 AdsPower 这类直连会绕回住宅自己。
+- 改完在「订阅」页点卡片重载；会断几秒，等 `Meta` 回来、`curl` 204 即可。

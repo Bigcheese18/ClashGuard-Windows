@@ -50,7 +50,7 @@ Get-Service clash_verge_service | Select Status
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_profile.ps1 -ProfilePath "$env:TEMP\guard.yaml"
 ```
 
-脚本会备份 `profiles.yaml` 并把 `guard` 设为当前；也可以手动把文件放进 `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\profiles\` 再在界面里选中。
+脚本会备份 `profiles.yaml` 并把 `guard` 设为当前；也可以手动把文件放进 `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\profiles\` 再在界面里选中。加跳板/换住宅见 `docs/manual.md` 第 8 节。
 
 ### 4. 打开 TUN
 

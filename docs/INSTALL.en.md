@@ -51,6 +51,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install_profile.ps
 
 It backs up `profiles.yaml` and makes `guard` current; you can also copy the file into `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\profiles\` and select it in the UI.
 
+## Adding nodes / switching residential
+
+The `guard` profile is local, so edit it directly (no subscription update overwrites it):
+
+1. Profiles → hover `guard` → Edit, or open `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\profiles\guard.yaml`.
+2. Add a proxy under `proxies:`; add its name to the `Jump` group (or to `Overseas` for a residential).
+3. For a new residential used directly by local apps (AdsPower, etc.), add `IP-CIDR,<RESIDENTIAL_IP>/32,Jump,no-resolve` so the app reaches the server through the jump.
+4. Save, click the `guard` card to reload (a few seconds offline).
+5. Verify: `curl.exe --noproxy '*' -s https://ipinfo.io/ip`.
+
+`Overseas` must contain exactly one residential; replace it instead of adding a second one, or acceptance test 2 will fail.
+
 ### 4. Enable TUN
 
 Enable TUN and wait for `Meta`:
