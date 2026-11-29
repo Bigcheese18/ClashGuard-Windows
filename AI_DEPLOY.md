@@ -16,6 +16,7 @@ AI 会按下面的清单执行；你只需要提供节点/住宅信息，并在 
    - **不要把带凭据的 profile 提交、上传、打印或写进日志。**
 4. 让用户在 Clash Verge 里：Settings → 虚拟网卡模式（装服务）→ 打开 TUN。
 5. 以管理员运行 `scripts/deploy.ps1`。它会做：
+   - cutover：停 v2rayN/sing-box、清系统代理、禁用 `singbox_tun`
    - preflight：TUN `Meta` Up、`clash_verge_service` Running、7897 监听、`curl --noproxy '*'` 204
    - 备份：v2rayN/Clash 配置 + firewall profile + 已有出站 Allow 名单 + 服务状态
    - 杀开关：加 allow → 备份/禁用已有 Allow → 停 SharedAccess/SSDP/UPnP → 默认 Block → 双通道 204

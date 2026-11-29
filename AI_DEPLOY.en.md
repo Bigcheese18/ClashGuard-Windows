@@ -16,6 +16,7 @@ The AI follows the checklist below; you only provide the node/residential detail
    - **Never commit, upload, print or log the profile with credentials.**
 4. Have the user: Settings → Service Mode (install service) → enable TUN.
 5. As admin, run `scripts/deploy.ps1`. It does:
+   - cutover: stop v2rayN/sing-box, clear the system proxy, disable `singbox_tun`
    - preflight: TUN `Meta` Up, `clash_verge_service` Running, 7897 listening, `curl --noproxy '*'` 204
    - backup: v2rayN/Clash config + firewall profiles + existing outbound Allow names + services
    - kill switch: add allow rules → back up/disable existing Allow → stop SharedAccess/SSDP/UPnP → default Block → dual-channel 204

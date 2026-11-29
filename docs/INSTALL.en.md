@@ -52,7 +52,7 @@ As admin:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
 ```
 
-It runs preflight → backup → kill switch → acceptance.
+It runs preflight → backup → kill switch → acceptance. It also stops v2rayN/sing-box, clears the system proxy and disables `singbox_tun` first, so Clash Verge is the only active client.
 
 ### 6. Acceptance
 

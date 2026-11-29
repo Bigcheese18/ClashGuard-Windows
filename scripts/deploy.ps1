@@ -35,6 +35,18 @@ Log 'ClashGuard deploy start'
 Log ('repo=' + $root)
 Log ('backup=' + $BackupDir)
 
+# 0. cutover: make Clash Verge the only active client.
+Log 'cutover: stop v2rayN/sing-box, clear system proxy, disable singbox_tun'
+Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+$is = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+Set-ItemProperty $is -Name ProxyEnable -Value 0
+Set-ItemProperty $is -Name ProxyServer -Value ''
+Set-ItemProperty $is -Name AutoConfigURL -Value ''
+netsh winhttp reset proxy | Out-Null
+Get-NetAdapter -Name 'singbox_tun' -ErrorAction SilentlyContinue | Disable-NetAdapter -Confirm:$false -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 2
+Log 'cutover done'
+
 # 1. preflight
 $tun = Get-NetAdapter -Name 'Meta' -ErrorAction SilentlyContinue
 if (-not $tun -or $tun.Status -ne 'Up') { Fail 'Meta TUN not Up. Open Clash Verge, enable TUN, then rerun.' }
