@@ -1,0 +1,222 @@
+﻿#Requires -RunAsAdministrator
+$ErrorActionPreference = 'Stop'
+$log = 'C:\Program Files\ClashGuard\restore.log'
+function Log($m) {
+    $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    "$ts $m" | Out-File $log -Append -Encoding utf8
+    Write-Host $m
+}
+function Fail($m) {
+    Log "FAIL: $m"
+    exit 1
+}
+
+New-Item -ItemType Directory -Path (Split-Path $log) -Force | Out-Null
+Log 'restore start'
+$v2rayDir = '<V2RAYN_DIR>'
+$v2rayGui = Join-Path $v2rayDir 'guiConfigs'
+$v2rayBin = Join-Path $v2rayDir 'binConfigs'
+$vergeCfg = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
+$backupRoot = '<BACKUP_DIR>'
+$backupV2Gui = Join-Path $backupRoot 'v2rayN\guiConfigs'
+$backupV2Bin = Join-Path $backupRoot 'v2rayN\binConfigs'
+$backupVerge = Join-Path $backupRoot 'clash-verge\io.github.clash-verge-rev.clash-verge-rev'
+$guardDir = 'C:\Program Files\ClashGuard'
+$origFile = Join-Path $guardDir 'firewall-original.json'
+$allowFile = Join-Path $guardDir 'firewall-allow-original.json'
+
+# Preflight: never change state before checking the backup and the binaries.
+$required = @(
+    (Join-Path $backupV2Gui 'guiNConfig.json'),
+    (Join-Path $backupV2Gui 'guiNDB.db'),
+    (Join-Path $backupV2Bin 'config.json'),
+    (Join-Path $backupVerge 'verge.yaml')
+)
+foreach ($f in $required) {
+    if (-not (Test-Path -LiteralPath $f)) { Fail "missing backup file: $f" }
+}
+if (-not (Test-Path -LiteralPath (Join-Path $v2rayDir 'v2rayN.exe'))) { Fail 'v2rayN.exe missing' }
+Log 'preflight OK'
+
+# 1. Stand down the kill switch before anything else.
+New-Item -ItemType File -Path (Join-Path $guardDir 'off.flag') -Force | Out-Null
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -match 'ClashGuard\\watchdog\.ps1' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match '^ClashGuard' } | ForEach-Object {
+    Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue
+}
+Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1') {
+    $p = Join-Path $guardDir $f
+    if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+}
+Log 'kill switch stood down'
+
+# 2. Stop both clients.
+Get-Process clash-verge, verge-mihomo -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 3
+
+# 3. Restore the firewall from the recorded snapshot (or the known baseline).
+$orig = $null
+if (Test-Path -LiteralPath $origFile) {
+    try { $orig = Get-Content -LiteralPath $origFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $orig = $null }
+}
+if ($orig) {
+    foreach ($p in $orig) {
+        Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -DefaultInboundAction $p.DefaultInboundAction -ErrorAction Stop
+    }
+} else {
+    Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -DefaultInboundAction NotConfigured -ErrorAction Stop
+}
+$allowNames = @()
+if (Test-Path -LiteralPath $allowFile) {
+    try { $allowNames = @(Get-Content -LiteralPath $allowFile -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $allowNames = @() }
+}
+foreach ($n in $allowNames) { if ($n) { Set-NetFirewallRule -Name $n -Enabled True -ErrorAction SilentlyContinue } }
+foreach ($p in Get-NetFirewallProfile) {
+    if ($orig) {
+        $want = $orig | Where-Object { $_.Name -eq $p.Name }
+        if ($want) {
+            if ([int]$p.Enabled -ne [int]$want.Enabled -or
+                [int]$p.DefaultOutboundAction -ne [int]$want.DefaultOutboundAction -or
+                [int]$p.DefaultInboundAction -ne [int]$want.DefaultInboundAction) {
+                Fail ("firewall profile " + $p.Name + " did not restore")
+            }
+        }
+    } elseif ([string]$p.Enabled -ne 'False' -or [string]$p.DefaultOutboundAction -ne 'Allow') {
+        Fail ("firewall profile " + $p.Name + " baseline not applied")
+    }
+}
+Log 'firewall restored'
+
+# 4. Stop/uninstall the Clash Verge service mode.
+$svc = Get-Service -Name 'clash_verge_service' -ErrorAction SilentlyContinue
+if ($svc) {
+    Stop-Service -Name $svc.Name -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+    Log "stopped service $($svc.Name)"
+}
+$uninstaller = '<CLASH_VERGE_DIR>\resources\clash-verge-service-uninstall.exe'
+if (Test-Path -LiteralPath $uninstaller) {
+    $p = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru -ErrorAction SilentlyContinue
+    if ($p) { $null = $p.WaitForExit(30000) }
+    Log 'service uninstaller invoked'
+}
+
+# 5. Disable leftover TUN adapters.
+Get-NetAdapter -ErrorAction SilentlyContinue |
+    Where-Object {
+        $_.Name -match '^(singbox_tun|Mihomo|Meta)' -or
+        $_.InterfaceDescription -match 'wintun|sing-tun|Mihomo'
+    } |
+    ForEach-Object {
+        Log "disable adapter $($_.Name)"
+        Disable-NetAdapter -Name $_.Name -Confirm:$false -ErrorAction SilentlyContinue
+    }
+Start-Sleep -Seconds 2
+
+# 6. Restore configs by copying over the live dirs (no destructive delete).
+New-Item -ItemType Directory -Path $v2rayGui, $v2rayBin, $vergeCfg -Force | Out-Null
+Copy-Item -Path (Join-Path $backupV2Gui '*') -Destination $v2rayGui -Recurse -Force -ErrorAction Stop
+Copy-Item -Path (Join-Path $backupV2Bin '*') -Destination $v2rayBin -Recurse -Force -ErrorAction Stop
+Get-ChildItem -Path $backupVerge -Force | Copy-Item -Destination $vergeCfg -Recurse -Force -ErrorAction Stop
+Log 'configs restored'
+
+# 7. Force v2rayN loopback-only before it starts.
+$guiCfg = Join-Path $v2rayGui 'guiNConfig.json'
+try {
+    $json = Get-Content -LiteralPath $guiCfg -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($json.Inbound -and $json.Inbound.Count -gt 0) {
+        $json.Inbound[0].AllowLANConn = $false
+        $text = $json | ConvertTo-Json -Depth 100
+        [System.IO.File]::WriteAllText($guiCfg, $text, (New-Object System.Text.UTF8Encoding($false)))
+        Log 'v2rayN guiNConfig AllowLANConn=false'
+    }
+} catch {
+    Fail "could not edit guiNConfig: $($_.Exception.Message)"
+}
+$binCfg = Join-Path $v2rayBin 'config.json'
+if (Test-Path -LiteralPath $binCfg) {
+    try {
+        $bj = Get-Content -LiteralPath $binCfg -Raw -Encoding UTF8 | ConvertFrom-Json
+        $changed = $false
+        foreach ($inb in @($bj.inbounds)) {
+            if ($null -ne $inb.listen) { $inb.listen = '127.0.0.1'; $changed = $true }
+        }
+        if ($changed) {
+            $text = $bj | ConvertTo-Json -Depth 100
+            [System.IO.File]::WriteAllText($binCfg, $text, (New-Object System.Text.UTF8Encoding($false)))
+            Log 'v2rayN binConfigs inbounds listen=127.0.0.1'
+        } else {
+            Log 'WARN: no inbound listen found in binConfigs'
+        }
+    } catch {
+        Fail "could not edit binConfigs config.json: $($_.Exception.Message)"
+    }
+}
+
+# 8. Restore the Chrome WebRTC policy.
+New-Item -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Force | Out-Null
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name 'WebRtcIPHandling' -Value 'disable_non_proxied_udp'
+
+# 9. System proxy OFF and clear stale values before starting v2rayN.
+$is = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+Set-ItemProperty -Path $is -Name ProxyEnable -Value 0
+Set-ItemProperty -Path $is -Name ProxyServer -Value ''
+Set-ItemProperty -Path $is -Name AutoConfigURL -Value ''
+netsh winhttp reset proxy | Out-Null
+
+# 10. Start v2rayN and wait for 10808.
+$portOk = $false
+for ($attempt = 1; $attempt -le 2; $attempt++) {
+    Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
+    Start-Process -FilePath (Join-Path $v2rayDir 'v2rayN.exe') -WorkingDirectory $v2rayDir
+    for ($i = 0; $i -lt 45; $i++) {
+        Start-Sleep -Seconds 2
+        try {
+            $c = New-Object Net.Sockets.TcpClient
+            $c.Connect('127.0.0.1', 10808)
+            $c.Close()
+            $portOk = $true
+            break
+        } catch { }
+    }
+    if ($portOk) { break }
+    Log "port 10808 not ready on attempt $attempt"
+}
+if (-not $portOk) {
+    Set-ItemProperty -Path $is -Name ProxyEnable -Value 0
+    Fail 'v2rayN 10808 not listening; system proxy left OFF'
+}
+
+# 11. Fail unless 10808 is loopback-only.
+$listen = Get-NetTCPConnection -LocalPort 10808 -State Listen -ErrorAction SilentlyContinue
+if (-not $listen) {
+    Set-ItemProperty -Path $is -Name ProxyEnable -Value 0
+    Fail '10808 not listening'
+}
+$addrs = ($listen.LocalAddress | Sort-Object -Unique) -join ','
+Log "10808 listen=$addrs"
+$bad = @($listen.LocalAddress | Where-Object { $_ -notmatch '^127\.' -and $_ -ne '::1' })
+if ($bad.Count -gt 0) {
+    Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Set-ItemProperty -Path $is -Name ProxyEnable -Value 0
+    Fail ("10808 not loopback-only: " + ($bad -join ',') + "; v2rayN stopped, system proxy left OFF")
+}
+
+# 12. Set the system proxy and test through it.
+Set-ItemProperty -Path $is -Name ProxyEnable -Value 1
+Set-ItemProperty -Path $is -Name ProxyServer -Value '127.0.0.1:10808'
+$code = & curl.exe -x http://127.0.0.1:10808 -s -o NUL -w '%{http_code}' --max-time 25 https://www.google.com/generate_204
+Log "google_http=$code"
+if ($code -notmatch '^(204|200)$') {
+    Set-ItemProperty -Path $is -Name ProxyEnable -Value 0
+    Fail "proxy test failed code=$code; system proxy left OFF"
+}
+
+Log 'restore OK'
+exit 0

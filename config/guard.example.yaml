@@ -1,0 +1,101 @@
+# ClashGuard example profile — replace every <...> placeholder with your own values.
+# This file contains NO real credentials, servers or subscription URLs.
+mixed-port: 7897
+allow-lan: false
+mode: rule
+log-level: info
+ipv6: false
+
+proxies:
+  - name: "<JUMP_NODE_1>"
+    type: hysteria2
+    server: "<JUMP_1_HOST>"
+    port: <JUMP_1_PORT>
+    password: "<JUMP_1_PASSWORD>"
+    sni: "<JUMP_1_SNI>"
+    skip-cert-verify: false
+  - name: "<JUMP_NODE_2>"
+    type: vless
+    server: "<JUMP_2_HOST>"
+    port: <JUMP_2_PORT>
+    uuid: "<JUMP_2_UUID>"
+    network: tcp
+    tls: true
+    servername: "<JUMP_2_SNI>"
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: "<JUMP_2_REALITY_PUBLIC_KEY>"
+      short-id: "<JUMP_2_REALITY_SHORT_ID>"
+    flow: xtls-rprx-vision
+  - name: "ResidentialSOCKS5"
+    type: socks5
+    server: "<RESIDENTIAL_HOST>"
+    port: <RESIDENTIAL_PORT>
+    username: "<RESIDENTIAL_USERNAME>"
+    password: "<RESIDENTIAL_PASSWORD>"
+    udp: false
+    dialer-proxy: "Jump"
+
+proxy-groups:
+  - name: "Jump"
+    type: select
+    proxies:
+      - "<JUMP_NODE_1>"
+      - "<JUMP_NODE_2>"
+  - name: "Overseas"
+    type: select
+    proxies:
+      - "ResidentialSOCKS5"
+
+rules:
+  - DOMAIN-SUFFIX,claude.ai,Overseas
+  - DOMAIN-SUFFIX,claude.com,Overseas
+  - DOMAIN-SUFFIX,anthropic.com,Overseas
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  - GEOSITE,geolocation-!cn,Overseas
+  - GEOSITE,cn,DIRECT
+  - GEOIP,CN,DIRECT,no-resolve
+  - MATCH,Overseas
+
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - '*.lan'
+    - '*.local'
+    - '*.arpa'
+    - geosite:private
+    - geosite:cn
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  nameserver:
+    - https://1.1.1.1/dns-query#Overseas
+    - https://8.8.8.8/dns-query#Overseas
+  nameserver-policy:
+    geosite:cn:
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+  proxy-server-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  direct-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+
+tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  strict-route: true
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53
+  dns-mode: hijack

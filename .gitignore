@@ -1,0 +1,22 @@
+# secrets / local state — never commit
+profiles/
+clash-verge.yaml
+config.yaml
+dns_config.yaml
+verge.yaml
+profiles.yaml
+state.json
+*.log
+acceptance.log
+cutover.log
+watchdog.log
+killswitch-install.log
+harden_paths.log
+acl_*.txt
+taskcheck.txt
+断网急救.txt
+# backups
+clash-guard-backup/
+# local
+.vscode/
+.idea/
