@@ -4,7 +4,7 @@
 
 Send this to any AI that can run PowerShell (Claude Code / Codex / Cursor, etc.):
 
-> Clone https://github.com/Bigcheese18/ClashGuard-Windows and follow AI_DEPLOY.en.md to deploy ClashGuard on my Windows 11 machine. Install Clash Verge from https://github.com/clash-verge-rev/clash-verge-rev/releases. My jump node is `<...>` and my residential SOCKS5 is `<...>`. After install, run scripts/acceptance.ps1 and give me the 11 results.
+> Clone https://github.com/Bigcheese18/ClashGuard-Windows and follow AI_DEPLOY.en.md to deploy ClashGuard on my Windows 11 machine. Install Clash Verge from https://github.com/clash-verge-rev/clash-verge-rev/releases. My jump node is `<...>` and my residential SOCKS5 is `<...>`. After install, run scripts/acceptance.ps1 (1-8) and scripts/disruptive.ps1 (9-11), and give me the 11 results.
 
 The AI follows the checklist below; you only provide the node/residential details and click "Service Mode"/enable TUN once in Clash Verge. If Clash Verge is not installed, the AI downloads the installer from Releases (you click through the installer/UAC).
 

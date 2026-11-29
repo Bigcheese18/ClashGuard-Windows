@@ -4,7 +4,7 @@
 
 把下面这句话发给任意能执行 PowerShell 的 AI（Claude Code / Codex / Cursor 等）：
 
-> 请克隆 https://github.com/Bigcheese18/ClashGuard-Windows，按 AI_DEPLOY.md 帮我在 Windows 11 上部署 ClashGuard。Clash Verge 从这里装：https://github.com/clash-verge-rev/clash-verge-rev/releases 。我的跳板节点是 `<...>`，住宅 SOCKS5 是 `<...>`；装完跑 scripts/acceptance.ps1 并给我 11 项结果。
+> 请克隆 https://github.com/Bigcheese18/ClashGuard-Windows，按 AI_DEPLOY.md 帮我在 Windows 11 上部署 ClashGuard。Clash Verge 从这里装：https://github.com/clash-verge-rev/clash-verge-rev/releases 。我的跳板节点是 `<...>`，住宅 SOCKS5 是 `<...>`；装完跑 scripts/acceptance.ps1（1-8）和 scripts/disruptive.ps1（9-11），把 11 项结果给我。
 
 AI 会按下面的清单执行；你只需要提供节点/住宅信息，并在 Clash Verge 里点一次“虚拟网卡模式”和打开 TUN。没装 Clash Verge 也没关系，AI 会从 Releases 下载安装包（安装向导/UAC 需要你点）。
 
