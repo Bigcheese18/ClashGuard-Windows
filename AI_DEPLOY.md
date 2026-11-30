@@ -244,6 +244,8 @@ ClashGuard 部署完成
 - 回到部署前：管理员运行  C:\Program Files\ClashGuard\restore.ps1
 - 备份目录：%USERPROFILE%\clash-guard-backup\deploy-<时间>
 - 请把 docs/emergency.md 拍照存手机，断网时照着做
+- 桌面上的「ClashGuard 恢复网络」：断网时双击，UAC 点「是」，即关闭杀开关
+- 日常查看/开关可用托盘程序 ClashGuard.exe（README「日常使用」一节；不要放在桌面上运行）
 - 浏览器需要重启一次 Chrome，WebRTC 策略才生效
 ```
 

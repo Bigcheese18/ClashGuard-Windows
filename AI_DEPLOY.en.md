@@ -244,6 +244,8 @@ ClashGuard deployed
 - Back to pre-deploy: admin  C:\Program Files\ClashGuard\restore.ps1
 - Backup: %USERPROFILE%\clash-guard-backup\deploy-<time>
 - Please photograph docs/emergency.md for offline first aid
+- Desktop shortcut "ClashGuard 恢复网络": double-click when offline, choose Yes in UAC; it turns the kill switch off
+- For day-to-day status and on/off, use the tray app ClashGuard.exe (README "Daily use"; do not run it from the Desktop)
 - Restart Chrome once so the WebRTC policy takes effect
 ```
 

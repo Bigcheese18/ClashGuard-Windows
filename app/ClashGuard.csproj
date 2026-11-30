@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    ClashGuard tray app. Targets .NET Framework 4.8, which ships with
+    Windows 10 1903+ and Windows 11, so users install no runtime.
+    Build:  powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>ClashGuard</AssemblyName>
+    <RootNamespace>ClashGuard</RootNamespace>
+    <Version>0.1.0</Version>
+    <Product>ClashGuard</Product>
+    <Company>ClashGuard</Company>
+    <Description>ClashGuard tray: kill switch status, on/off, restore, diagnostics</Description>
+    <Copyright>MIT License</Copyright>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>ClashGuard.ico</ApplicationIcon>
+    <Deterministic>true</Deterministic>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Management" />
+    <Reference Include="System.ServiceProcess" />
+  </ItemGroup>
+
+</Project>

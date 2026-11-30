@@ -120,6 +120,11 @@ AI 会严格按 [`AI_DEPLOY.md`](AI_DEPLOY.md) 的步骤执行：检查环境 �
 ```
 ClashGuard-Windows/
 ├─ AI_DEPLOY.md / .en.md        给 AI 的部署清单（步骤、成功判据、禁止事项）
+├─ app/                         托盘程序 ClashGuard.exe（C#，.NET Framework 4.8，Win10/11 自带）
+│  ├─ build.ps1                 编译并打包成 dist\ClashGuard\ 和 zip
+│  ├─ Probe.cs                  读状态：防火墙、TUN、服务、自愈任务、国内/海外出口 IP
+│  ├─ Runner.cs                 执行窗口：调用下面的脚本（需要时弹 UAC），实时显示日志和验收结果
+│  └─ Diagnostics.cs            导出诊断包（自动去掉密码、节点地址、用户名，公网 IP 只留前两段）
 ├─ config/
 │  ├─ guard.example.yaml        脱敏 profile 模板（链式代理）：跳板 + 住宅、分流规则、DNS、TUN
 │  └─ guard.direct.example.yaml 脱敏 profile 模板（直连）：只有住宅，其余同上
@@ -157,10 +162,31 @@ ClashGuard-Windows/
 | 计划任务 `ClashGuard` / `ClashGuardRepair` | SYSTEM 身份运行 watchdog |
 | Clash Verge | profile `guard` 设为当前；TUN、开机自启开；DNS 覆写、IPv6 关 |
 | 注册表 | Chrome 策略 `WebRtcIPHandling`；`HKCU\...\Run` 的 Clash Verge 开机自启 |
+| 桌面 | `ClashGuard 恢复网络` 快捷方式：以管理员运行 `off.ps1`，托盘打不开时用 |
+| 用了托盘程序的话 | `%APPDATA%\ClashGuard\`（托盘日志、脚本运行日志）；`HKCU\...\Run` 的 ClashGuard 开机自启（托盘菜单里可关） |
 
 ## 日常使用：检查、关闭、回滚
 
-**检查有没有漏。** 规则是“国内直连、其余走海外”，所以不同网站看到不同 IP 是正常的：
+**最省事：托盘程序 `ClashGuard.exe`。** 它只管日常查看和开关，不负责第一次部署。
+
+- 获取：发布后从 GitHub Releases 下载 zip；现在可以自己编译：`powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1`（需要 .NET SDK），产物在 `dist\ClashGuard\`。
+- **别放在桌面上运行。** 金山毒霸等杀软会限制桌面上的程序以及它启动的脚本（读不到防火墙、连不上 Clash 内核）。把整个文件夹放到 `D:\ClashGuard` 这类位置；程序检测到被限制时会提示。
+- 右下角盾牌的颜色就是状态：
+
+| 图标 | 含义 |
+|---|---|
+| 绿色 √ | 保护中，海外出口正常 |
+| 橙色 ! | 需要注意：节点/住宅挂了、TUN 没开、内核卡住。**这时不会漏 IP**，只是上不了网 |
+| 橙色 — | 断网保护已关闭 |
+| 红色 ! | 检测到泄漏（海外网站看到国内 IP），或防火墙没处于阻断状态 |
+| 灰色 — | 还没部署 |
+
+- 单击看详情（防火墙、TUN、Clash Verge 服务、自愈任务、国内/海外出口 IP）；右键菜单：关闭/开启保护、恢复到部署前、运行验收 1-8、导出诊断包、断网了怎么办。
+- 托盘本身不以管理员身份运行；关/开/恢复这类操作每次单独弹 UAC，执行窗口实时显示脚本日志，跑完给出结论。
+- 有问题点「导出诊断包」，把桌面上的 zip 附到 GitHub Issues。包里不含节点配置，密码、节点地址、用户名已替换，公网 IP 只保留前两段。
+- 部署成功后 `deploy.ps1` 会在桌面放一个「ClashGuard 恢复网络」快捷方式。托盘打不开又断网时双击它，在 UAC 里点「是」。
+
+**手动检查有没有漏。** 规则是“国内直连、其余走海外”，所以不同网站看到不同 IP 是正常的：
 
 | 类型 | 例子 | 应该看到 |
 |---|---|---|
@@ -220,6 +246,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
 7. Clash Verge 的 `config.yaml`/`dns_config.yaml` 会覆盖 profile 里的 IPv6/TUN 设置；`deploy.ps1` 会自动修正。
 8. 服务模式下退出 GUI 不会停内核/TUN；测“退客户端”要看内核/TUN 状态，否则会把“仍在代理”误判成失败。
 9. 本机有程序直接连住宅 SOCKS5（AdsPower 等指纹浏览器）时，住宅服务器地址本身必须走「跳板」（直连模式走 `DIRECT`）；否则会被 `MATCH` 送回住宅自己，表现为 TCP 能连、SOCKS5 握手立刻断。
+10. PowerShell 变量名不区分大小写：脚本里写 `$mode = ...` 会覆盖参数 `$Mode`，参数带 `ValidateSet` 时直接报错退出。`acceptance.ps1` 曾因此在第 1 项就中断（已修复：改名 `$ruleMode`）。
+11. 金山毒霸（铠甲防御）会限制**放在桌面上的未知程序及它启动的所有子进程**：写不了 AppData/Temp/文档，`HNetCfg.FwPolicy2` 返回 `E_ACCESSDENIED`，连 Clash 内核的命名管道也被拒。同一个程序放到 `D:\` 或 `%LOCALAPPDATA%\Programs` 就正常。托盘程序读防火墙失败时会改读注册表里的本地策略，并提示用户把文件夹移出桌面。
 
 ## 免责声明
 

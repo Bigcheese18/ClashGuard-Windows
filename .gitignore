@@ -27,3 +27,8 @@ __pycache__/
 
 # generated profile with credentials
 guard.yaml
+
+# tray app build output
+app/bin/
+app/obj/
+dist/

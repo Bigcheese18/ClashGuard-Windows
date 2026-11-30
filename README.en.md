@@ -120,6 +120,11 @@ Full design (traffic path, DNS, why firewall ordering matters, watchdog, what ea
 ```
 ClashGuard-Windows/
 ├─ AI_DEPLOY.md / .en.md        Runbook for the AI (steps, success criteria, don'ts)
+├─ app/                         Tray app ClashGuard.exe (C#, .NET Framework 4.8, built into Win10/11)
+│  ├─ build.ps1                 Build and package into dist\ClashGuard\ plus a zip
+│  ├─ Probe.cs                  Reads state: firewall, TUN, service, watchdog, CN/overseas exit IP
+│  ├─ Runner.cs                 Runner window: calls the scripts below (UAC when needed), live log + test results
+│  └─ Diagnostics.cs            Diagnostics zip (passwords, node addresses, user name removed; public IPs cut to two octets)
 ├─ config/
 │  ├─ guard.example.yaml        Sanitized profile template (chained): jump + residential, rules, DNS, TUN
 │  └─ guard.direct.example.yaml Sanitized profile template (direct): residential only, otherwise identical
@@ -157,10 +162,31 @@ ClashGuard-Windows/
 | Scheduled tasks `ClashGuard` / `ClashGuardRepair` | Watchdog running as SYSTEM |
 | Clash Verge | Profile `guard` current; TUN and auto-launch on; DNS override and IPv6 off |
 | Registry | Chrome policy `WebRtcIPHandling`; Clash Verge auto-launch under `HKCU\...\Run` |
+| Desktop | `ClashGuard 恢复网络` ("restore network") shortcut: runs `off.ps1` as admin; use it when the tray won't open |
+| If you use the tray app | `%APPDATA%\ClashGuard\` (tray log, script run logs); ClashGuard auto-start under `HKCU\...\Run` (can be turned off in the tray menu) |
 
 ## Daily use: check, turn off, roll back
 
-**Checking for leaks.** Rules are "CN direct, everything else overseas", so different sites seeing different IPs is expected:
+**Easiest: the tray app `ClashGuard.exe`.** It handles day-to-day status and on/off; it does not do the first deploy.
+
+- Get it: from GitHub Releases once published; for now build it: `powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1` (needs the .NET SDK); output in `dist\ClashGuard\`.
+- **Do not run it from the Desktop.** Kingsoft Antivirus (金山毒霸) and similar products box in programs on the Desktop and every script they start (no firewall API, no Clash core pipe). Put the whole folder somewhere like `D:\ClashGuard`; the app warns when it detects this.
+- The shield colour is the status:
+
+| Icon | Meaning |
+|---|---|
+| Green ✓ | Protected, overseas exit working |
+| Amber ! | Needs attention: node/residential down, TUN off, core stuck. **No IP leak** in this state, you are just offline |
+| Amber — | Kill switch turned off |
+| Red ! | Leak detected (overseas site sees a CN IP), or the firewall is not in block mode |
+| Grey — | Not deployed |
+
+- Click for details (firewall, TUN, Clash Verge service, watchdog, CN/overseas exit IP); right-click for: turn protection off/on, roll back to pre-deploy, run tests 1-8, export diagnostics, offline help.
+- The tray itself never runs as admin; off/on/roll back each ask for UAC, and a runner window shows the script log live and a verdict at the end.
+- Problems: "Export diagnostics" puts a zip on the Desktop; attach it to a GitHub issue. It contains no profile; passwords, node addresses and the user name are replaced, public IPs keep only the first two octets.
+- After a successful deploy, `deploy.ps1` puts a `ClashGuard 恢复网络` shortcut on the Desktop. Offline and the tray won't open: double-click it and choose Yes in UAC.
+
+**Checking for leaks by hand.** Rules are "CN direct, everything else overseas", so different sites seeing different IPs is expected:
 
 | Type | Examples | Expected IP |
 |---|---|---|
@@ -220,6 +246,8 @@ Details: [`docs/acceptance.md`](docs/acceptance.md).
 7. Clash Verge's `config.yaml`/`dns_config.yaml` override the profile's IPv6/TUN settings; `deploy.ps1` fixes them.
 8. In service mode, quitting the GUI does not stop the core/TUN; check core/TUN state before calling "still proxied" a failure.
 9. If a local app connects to the residential SOCKS5 directly (AdsPower-style anti-detect browsers), the residential server address itself must go via the jump (`DIRECT` in direct mode); otherwise `MATCH` sends it back into the residential proxy, and the SOCKS5 handshake is closed right after TCP connects.
+10. PowerShell variable names are case-insensitive: `$mode = ...` in a script overwrites the parameter `$Mode`, and with `ValidateSet` on the parameter the script dies. `acceptance.ps1` stopped at test 1 because of this (fixed: renamed to `$ruleMode`).
+11. Kingsoft Antivirus (金山毒霸, "铠甲防御") boxes in **unknown programs on the Desktop and every child process they start**: no writes to AppData/Temp/Documents, `HNetCfg.FwPolicy2` returns `E_ACCESSDENIED`, and the Clash core named pipe is refused. The same exe under `D:\` or `%LOCALAPPDATA%\Programs` works. The tray falls back to reading the local firewall policy from the registry and tells the user to move the folder off the Desktop.
 
 ## Disclaimer
 
