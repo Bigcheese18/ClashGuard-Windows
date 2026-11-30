@@ -116,6 +116,13 @@ if (Test-Path $chainYaml) {
     if ($t -notmatch 'type: url-test') { throw 'could not build the url-test fixture' }
     [IO.File]::WriteAllText($urlTestYaml, $t, (New-Object Text.UTF8Encoding($false)))
 }
+# The layout an earlier dev build wrote for "use a jump directly": jump nodes listed in the exit group one by one.
+$legacyYaml = Join-Path $work 'chain-legacy-jump-members.yaml'
+if (Test-Path $chainYaml) {
+    $t = (Get-Content $chainYaml -Raw -Encoding UTF8) -replace '(      - "ResidentialSOCKS5"\r?\n)', ('$1' + "      - `"HY2 Tokyo`"`n      - `"VLESS-R`"`n")
+    if ($t -notmatch '- "ResidentialSOCKS5"\r?\n\s+- "HY2 Tokyo"\r?\n\s+- "VLESS-R"') { throw 'could not build the legacy fixture' }
+    [IO.File]::WriteAllText($legacyYaml, $t, (New-Object Text.UTF8Encoding($false)))
+}
 $edits = [ordered]@{
     'edit-add-jump-and-routes' = @($chainYaml,
         @('add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ', 'add-route=198.51.100.20', 'add-route=res2.example.com', 'add-route=203.0.113.9:1080:a:b'),
@@ -131,10 +138,10 @@ $edits = [ordered]@{
     'edit-chain-to-direct' = @($chainYaml, @('add-route=198.51.100.20', 'to-direct=1'),
         @('mode=direct', 'jumpGroup=$', 'jumps=$', 'routes=192\.x\.x\.5\(exit\),198\.x\.x\.20$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas$'))
     'edit-direct-to-chain' = @($directYaml, @('add-route=198.51.100.30', 'to-chain=hysteria2://a@hy.example.com:443#HY2 | trojan://p@tj.example.com:443#TJ'),
-        @('mode=chain', 'jumpGroup=Jump$', 'jumps=HY2\(hysteria2\),TJ\(trojan\),DIRECT\(direct\),Dead\(dead\)$', 'routes=\*\.example\.com\(exit\),198\.x\.x\.30$',
+        @('mode=chain', 'jumpGroup=Jump$', 'jumps=HY2\(hysteria2\),TJ\(trojan\),Dead\(dead\)$', 'routes=\*\.example\.com\(exit\),198\.x\.x\.30$',
           'proxies=HY2,TJ,ResidentialSOCKS5,Dead$', 'groups=Jump,Overseas$'))
     'edit-cn-to-direct-and-back' = @($cnYaml, @('to-direct=1', 'to-chain=ss://YWVzLTI1Ni1nY206c2VjcmV0@198.51.100.7:8388#SS-new', 'add-jump=hysteria2://x@hy2.example.com:443#H2'),
-        @('mode=chain', 'jumpGroup=\u8DF3\u677F$', 'jumps=SS-new\(ss\),H2\(hysteria2\),DIRECT\(direct\),\u6B7B\u8282\u70B9\(dead\)$', 'routes=192\.x\.x\.77\(exit\)$', 'groups=\u8DF3\u677F,\u6D77\u5916\u51FA\u53E3$'))
+        @('mode=chain', 'jumpGroup=\u8DF3\u677F$', 'jumps=SS-new\(ss\),H2\(hysteria2\),\u6B7B\u8282\u70B9\(dead\)$', 'routes=192\.x\.x\.77\(exit\)$', 'groups=\u8DF3\u677F,\u6D77\u5916\u51FA\u53E3$'))
     # Several residential exits in one select group (one in use at a time), all through the same jump.
     'edit-add-exit' = @($chainYaml, @('add-exit=203.0.113.70:2080:u3:p3', 'add-exit=192.0.2.5:1080:other-user:pw'),
         @('mode=chain', 'exits=ResidentialSOCKS5\(192\.x\.x\.5:1080\),ResidentialSOCKS5-2\(203\.x\.x\.70:2080\),ResidentialSOCKS5-3\(192\.x\.x\.5:1080\)$',
@@ -147,18 +154,30 @@ $edits = [ordered]@{
         @('mode=direct', 'exits=ResidentialSOCKS5\(\*\.example\.com:1080\),ResidentialSOCKS5-2\(198\.x\.x\.40:1080\)$', 'routes=\*\.example\.com\(exit\),198\.x\.x\.40\(exit\)$'))
     # Mode switches carry every exit: direct drops all their dialers, chain gives all of them one.
     'edit-multi-exit-direct-and-back' = @($chainYaml, @('add-exit=203.0.113.70:2080:u3:p3', 'to-direct=1', 'to-chain=hysteria2://a@hy.example.com:443#HY2'),
-        @('mode=chain', 'jumps=HY2\(hysteria2\),DIRECT\(direct\),Dead\(dead\)$', 'routes=192\.x\.x\.5\(exit\),203\.x\.x\.70\(exit\)$',
+        @('mode=chain', 'jumps=HY2\(hysteria2\),Dead\(dead\)$', 'routes=192\.x\.x\.5\(exit\),203\.x\.x\.70\(exit\)$',
           'proxies=HY2,ResidentialSOCKS5,ResidentialSOCKS5-2,Dead$', 'groups=Jump,Overseas$'))
     'edit-cn-add-exit' = @($cnYaml, @('add-exit=203.0.113.80:7000:a:b'),
         @('mode=chain', 'exits=[^(,]+\(192\.x\.x\.77:8476\),[^(,]+-2\(203\.x\.x\.80:7000\)$', 'routes=192\.x\.x\.77\(exit\),203\.x\.x\.80\(exit\)$'))
-    # DIRECT as a member of the jump group: going direct keeps every jump; new jumps go before it.
-    'edit-direct-option' = @($chainYaml, @('direct-option=1', 'add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ'),
-        @('mode=chain', 'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),TJ\(trojan\),DIRECT\(direct\),Dead\(dead\)$', 'routes=192\.x\.x\.5\(exit\)$',
-          'proxies=HY2 Tokyo,VLESS-R,TJ,ResidentialSOCKS5,Dead$', 'groups=Jump,Overseas$'))
-    'edit-cn-direct-option' = @($cnYaml, @('direct-option=1', 'remove-jump=Gold'),
-        @('mode=chain', 'jumps=[^,]+\(vless\),DIRECT\(direct\),\u6B7B\u8282\u70B9\(dead\)$', 'routes=192\.x\.x\.77\(exit\)$'))
-    'edit-direct-option-then-to-direct' = @($chainYaml, @('direct-option=1', 'to-direct=1'),
-        @('mode=direct', 'jumps=$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas$'))
+    # Only the jump: the jump group itself is a member of the exit group (this machine -> jump -> site, no residential).
+    'edit-jump-only' = @($chainYaml, @('jump-only=1'),
+        @('mode=chain', 'exits=ResidentialSOCKS5\(192\.x\.x\.5:1080\)$', 'exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$',
+          'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),Dead\(dead\)$', 'routes=192\.x\.x\.5\(exit\)$', 'groups=Jump,Overseas$'))
+    'edit-jump-only-then-add-exit' = @($chainYaml, @('jump-only=1', 'add-exit=203.0.113.70:2080:u3:p3'),
+        @('exitMembers=ResidentialSOCKS5,ResidentialSOCKS5-2,Jump jumpOnly=yes$'))
+    'edit-jump-only-add-remove-jump' = @($chainYaml, @('jump-only=1', 'add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ', 'remove-jump=HY2 Tokyo'),
+        @('exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$', 'jumps=VLESS-R\(vless\),TJ\(trojan\),Dead\(dead\)$'))
+    'edit-jump-only-to-direct' = @($chainYaml, @('jump-only=1', 'to-direct=1'),
+        @('mode=direct', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$', 'groups=Overseas$'))
+    'edit-jump-only-off' = @($chainYaml, @('jump-only=1', 'jump-only=0'), @('exitMembers=ResidentialSOCKS5 jumpOnly=no$'))
+    'edit-remove-exit-jump-group' = @($chainYaml, @('jump-only=1', 'remove-exit=Jump'), @('exitMembers=ResidentialSOCKS5 jumpOnly=no$'))
+    'edit-cn-jump-only' = @($cnYaml, @('jump-only=1'),
+        @('mode=chain', 'exits=[^(,]+\(192\.x\.x\.77:8476\)$', 'exitMembers=[^,]+,[^,]+ jumpOnly=yes$', 'routes=192\.x\.x\.77\(exit\)$'))
+    # The earlier dev build's layout: still read, converted by jump-only=1, cleaned up by to-direct.
+    'edit-legacy-read' = @($legacyYaml, @('check'), @('exitMembers=ResidentialSOCKS5,HY2 Tokyo,VLESS-R jumpOnly=no legacy=HY2 Tokyo,VLESS-R$'))
+    'edit-legacy-convert' = @($legacyYaml, @('jump-only=1'), @('exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$', 'changes=2$'))
+    'edit-legacy-remove-jump' = @($legacyYaml, @('remove-jump=HY2 Tokyo'),
+        @('exitMembers=ResidentialSOCKS5,VLESS-R jumpOnly=no legacy=VLESS-R$', 'jumps=VLESS-R\(vless\),Dead\(dead\)$'))
+    'edit-legacy-to-direct' = @($legacyYaml, @('to-direct=1'), @('mode=direct', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$'))
 }
 $editMustFail = [ordered]@{
     'edit-last-jump' = @($chainYaml, @('remove-jump=VLESS-R', 'remove-jump=HY2 Tokyo'))
@@ -174,9 +193,11 @@ $editMustFail = [ordered]@{
     'edit-add-same-exit' = @($chainYaml, @('add-exit=192.0.2.5:1080:user1:another-password'))
     'edit-add-exit-url-test' = @($urlTestYaml, @('add-exit=203.0.113.70:2080:u3:p3'))
     'edit-exit-route-of-second' = @($chainYaml, @('add-exit=203.0.113.70:2080:u3:p3', 'remove-route=203.0.113.70'))
-    'edit-last-jump-with-direct' = @($chainYaml, @('direct-option=1', 'remove-jump=VLESS-R', 'remove-jump=HY2 Tokyo'))
-    'edit-direct-option-twice' = @($chainYaml, @('direct-option=1', 'direct-option=1'))
-    'edit-direct-option-on-direct' = @($directYaml, @('direct-option=1'))
+    'edit-jump-only-twice' = @($chainYaml, @('jump-only=1', 'jump-only=1'))
+    'edit-jump-only-direct' = @($directYaml, @('jump-only=1'))
+    'edit-jump-only-url-test' = @($urlTestYaml, @('jump-only=1'))
+    'edit-jump-only-off-none' = @($chainYaml, @('jump-only=0'))
+    'edit-replace-jump-group' = @($chainYaml, @('jump-only=1', 'replace-exit=Jump | 203.0.113.71:3080:u4:p4'))
 }
 foreach ($k in $edits.Keys) {
     $c = $edits[$k]
@@ -195,10 +216,10 @@ $r = Invoke-Edit 'edit-noop' $cnYaml @('check')
 if ($r.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($cnYaml))) {
     Write-Host 'FAIL edit-noop : output differs from input without any edit'; $fail++
 } else { Write-Host 'PASS edit-noop (byte-identical)' }
-$r = Invoke-Edit 'edit-direct-option-undo' $cnYaml @('direct-option=1', 'remove-jump=DIRECT')
+$r = Invoke-Edit 'edit-jump-only-undo' $cnYaml @('jump-only=1', 'jump-only=0')
 if ($r.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($cnYaml))) {
-    Write-Host 'FAIL edit-direct-option-undo : adding and removing DIRECT changed the file'; $fail++
-} else { Write-Host 'PASS edit-direct-option-undo (byte-identical)' }
+    Write-Host 'FAIL edit-jump-only-undo : adding only-the-jump and taking it out changed the file'; $fail++
+} else { Write-Host 'PASS edit-jump-only-undo (byte-identical)' }
 foreach ($k in $editMustFail.Keys) {
     $c = $editMustFail[$k]
     $r = Invoke-Edit $k $c[0] $c[1]

@@ -28,25 +28,16 @@ namespace ClashGuard
         }
     }
 
-    /// <summary>
-    /// One member of the jump group: a jump node, the dead node, or DIRECT (the
-    /// "直连" option: the residential is dialled straight from this machine).
-    /// Which one is in use is runtime state (the core's selection).
-    /// </summary>
+    /// <summary>One member of the jump group (a jump node or the dead node). Which one is in use is runtime state.</summary>
     sealed class JumpEntry
     {
-        public const string DirectName = "DIRECT";
-
         public string Name = "", Type = "", Server = "";
         public int Port;
-        public bool Dead, IsProxy, Direct, InUse;
-        // The 直连 option shown in the list before it is in the profile.
-        public bool NotInProfile;
+        public bool Dead, IsProxy, InUse;
 
         public override string ToString()
         {
             string s = Dead ? Name + "    （验收测试 9 用的死节点，不会被选用，不能删）"
-                     : Direct ? "直连（DIRECT）    不经过跳板，本机直接连住宅" + (NotInProfile ? "（选中点「用这个」会先把它加进配置）" : "")
                      : !IsProxy ? Name + "    （是一个组）"
                      : Name + "    " + Type + " · " + Server + ":" + Port.ToString(CultureInfo.InvariantCulture);
             return (InUse ? "● " : "    ") + s + (InUse ? "    （正在用）" : "");
@@ -62,7 +53,10 @@ namespace ClashGuard
         public override string ToString() { return Host + (IsExit ? "    （住宅出口的地址，不能删）" : ""); }
     }
 
-    /// <summary>One residential SOCKS5 in the exit group. Which one is in use is runtime state (the core's selection).</summary>
+    /// <summary>
+    /// One residential SOCKS5 of the exit group (reached through the jump). Which one is
+    /// in use is runtime state (the core's selection).
+    /// </summary>
     sealed class ExitEntry
     {
         public string Name = "", Host = "", User = "";
@@ -71,8 +65,9 @@ namespace ClashGuard
 
         public override string ToString()
         {
-            return (InUse ? "● " : "    ") + Name + "    SOCKS5 · " + Host + ":" + Port.ToString(CultureInfo.InvariantCulture) +
-                   (User.Length > 0 ? " · 账号 " + User : " · 无账号") + (InUse ? "    （正在用）" : "");
+            string s = Name + "    住宅 SOCKS5 · " + Host + ":" + Port.ToString(CultureInfo.InvariantCulture) +
+                       (User.Length > 0 ? " · 账号 " + User : " · 无账号");
+            return (InUse ? "● " : "    ") + s + (InUse ? "    （正在用）" : "");
         }
     }
 
@@ -101,6 +96,14 @@ namespace ClashGuard
         public string ExitGroup { get; private set; }
         public string JumpGroup { get; private set; }
         public string RouteTarget { get; private set; }
+        // The exit group may also hold the jump group itself: selecting it there is
+        // 「只用跳板」 (本机 → 跳板 → 网站, no residential), through whichever jump the jump
+        // group has selected. LegacyJumpExits: jump nodes put in the exit group one by one
+        // (an earlier dev build did that); AddJumpOnlyOption replaces them with the group.
+        public bool JumpOnlyOption { get; private set; }
+        public readonly List<string> LegacyJumpExits = new List<string>();
+        // Every member of the exit group, in order (residentials, the jump group, legacy jumps).
+        public readonly List<string> ExitMembers = new List<string>();
         // The first residential of the exit group (the only one, unless the user added more).
         public string ExitName { get; private set; }
         public string ExitHost { get; private set; }
@@ -118,8 +121,6 @@ namespace ClashGuard
         int _rulesKey;
 
         public bool Dirty { get { return Changes.Count > 0; } }
-        /// <summary>Chain layout whose jump group also offers DIRECT (直连), so going direct keeps the jumps.</summary>
-        public bool HasDirectOption { get { return Jumps.Any(j => j.Direct); } }
         public IEnumerable<string> ProxyNames { get { return (_proxies ?? new List<YamlItem>()).Select(p => p.Name); } }
         public IEnumerable<string> GroupNames { get { return (_groups ?? new List<YamlItem>()).Select(g => g.Name); } }
 
@@ -183,30 +184,72 @@ namespace ClashGuard
             _lines.InsertRange(JumpInsertPoint(), block);
             Analyze();
             YamlItem jg = Group(JumpGroup);
-            // After the other jumps, before 直连 and the dead node (so neither becomes the default).
-            AddMember(jg, name, jg.Members.FindIndex(m => Jumps.Any(j => (j.Dead || j.Direct) && j.Name == m)));
+            AddMember(jg, name, jg.Members.FindIndex(m => Jumps.Any(j => j.Dead && j.Name == m)));
             Analyze();
             Changes.Add("加跳板「" + name + "」（" + n.Summary + "）");
         }
 
         /// <summary>
-        /// Adds DIRECT to the jump group, before the dead node. Selecting it dials the
-        /// residential straight from this machine (直连) while every jump node stays in
-        /// the profile, so going back is one more selection.
+        /// Makes 「只用跳板」 possible: puts the jump group itself into the exit group, so
+        /// selecting it there sends traffic out through the jump in use (本机 → 跳板 → 网站),
+        /// without a residential. Which jump stays one choice, in the jump group. The
+        /// residentials stay. Jump nodes an earlier build put in the exit group one by one
+        /// are replaced by the group.
         /// </summary>
-        public void AddDirectOption()
+        public void AddJumpOnlyOption()
         {
             RequireJumps();
-            if (HasDirectOption) throw new InvalidOperationException("跳板组里已经有「直连」了");
-            YamlItem jg = Group(JumpGroup);
+            if (JumpOnlyOption && LegacyJumpExits.Count == 0) throw new InvalidOperationException("已经可以「只用跳板」了");
+            YamlItem eg = Group(ExitGroup);
+            string type = eg.Get("type");
+            if (!string.Equals(type, "select", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("海外出口组「" + ExitGroup + "」是 " + (type.Length > 0 ? type : "未知") +
+                    " 类型，放几项会自己换 IP。要「只用跳板」，先在 Clash Verge 里把这个组改成 select（手动选）");
+            var legacy = new List<string>(LegacyJumpExits);
+            bool had = JumpOnlyOption;
             Mutate(() =>
             {
-                AddMember(jg, JumpEntry.DirectName, jg.Members.FindIndex(m => Jumps.Any(j => j.Dead && j.Name == m)));
+                if (legacy.Count > 0)
+                {
+                    RemoveExitMembers(legacy);
+                    Analyze();
+                    if (Problem != null) throw new InvalidOperationException("加「只用跳板」失败：" + Problem);
+                }
+                if (!had) AddMember(Group(ExitGroup), JumpGroup, -1);
                 Analyze();
-                if (Problem != null || JumpProblem != null || !HasDirectOption)
-                    throw new InvalidOperationException("加「直连」失败：" + (Problem ?? JumpProblem ?? "跳板组没对上"));
+                if (Problem != null || !JumpOnlyOption || LegacyJumpExits.Count > 0)
+                    throw new InvalidOperationException("加「只用跳板」失败：" + (Problem ?? "海外出口组没对上"));
             });
-            Changes.Add("跳板组加上「直连」（选它就不经过跳板，本机直接连住宅；跳板都留着）");
+            if (!had) Changes.Add("加出口方式「只用跳板」（海外出口组里加上「" + JumpGroup + "」组）");
+            if (legacy.Count > 0)
+                Changes.Add("海外出口组里单独放的跳板「" + string.Join("」「", legacy) + "」去掉（旧写法，现在用「" + JumpGroup + "」组代替）");
+        }
+
+        /// <summary>Takes 「只用跳板」 out again: the jump group (and any jump node) leaves the exit group.</summary>
+        public void RemoveJumpOnlyOption()
+        {
+            RequireOk();
+            if (!JumpOnlyOption && LegacyJumpExits.Count == 0) throw new InvalidOperationException("现在没有「只用跳板」");
+            var names = new List<string>(LegacyJumpExits);
+            if (JumpOnlyOption) names.Add(JumpGroup);
+            Mutate(() =>
+            {
+                RemoveExitMembers(names);
+                Analyze();
+                if (Problem != null || JumpOnlyOption || LegacyJumpExits.Count > 0)
+                    throw new InvalidOperationException("去掉「只用跳板」失败：" + (Problem ?? "还在海外出口组里"));
+            });
+            Changes.Add("去掉出口方式「只用跳板」（海外出口组里只留住宅）");
+        }
+
+        /// <summary>Removes members from the exit group (the nodes and groups themselves stay).</summary>
+        void RemoveExitMembers(ICollection<string> names)
+        {
+            YamlItem g = Group(ExitGroup);
+            if (g.MembersFlowLine >= 0) RewriteFlowMembers(g.MembersFlowLine, g.Members.Where(m => !names.Contains(m)).ToList());
+            else
+                for (int i = g.Members.Count - 1; i >= 0; i--)
+                    if (names.Contains(g.Members[i])) _lines.RemoveAt(g.MemberLines[i]);
         }
 
         public void RemoveJump(string name)
@@ -215,23 +258,7 @@ namespace ClashGuard
             JumpEntry e = Jumps.FirstOrDefault(j => j.Name == name);
             if (e == null) throw new InvalidOperationException("跳板组里没有「" + name + "」");
             if (e.Dead) throw new InvalidOperationException("「" + name + "」是验收测试 9 用的死节点，不能删");
-            if (e.Direct)
-            {
-                // Only the jump group's member goes; DIRECT itself is built in and used by rules.
-                YamlItem g0 = Group(JumpGroup);
-                Mutate(() =>
-                {
-                    if (g0.MembersFlowLine >= 0) RewriteFlowMembers(g0.MembersFlowLine, g0.Members.Where(m => m != name).ToList());
-                    else _lines.RemoveAt(g0.MemberLines[g0.Members.IndexOf(name)]);
-                    Analyze();
-                    if (Problem != null || JumpProblem != null || HasDirectOption)
-                        throw new InvalidOperationException("去掉「直连」失败：" + (Problem ?? JumpProblem ?? "还在跳板组里"));
-                });
-                Changes.Add("跳板组去掉「直连」");
-                return;
-            }
-            if (Jumps.Count(j => !j.Dead && !j.Direct) <= 1)
-                throw new InvalidOperationException("至少要留一个跳板（不想经过跳板，选中「直连」点「用这个」，跳板会留着）");
+            if (Jumps.Count(j => !j.Dead) <= 1) throw new InvalidOperationException("至少要留一个跳板");
             if (_rules.Any(r => RuleTarget(r) == name))
                 throw new InvalidOperationException("有规则直接指向「" + name + "」，这种配置请在 Clash Verge 里手动改");
             YamlItem p = e.IsProxy ? Proxy(name) : null;
@@ -247,9 +274,10 @@ namespace ClashGuard
                 else for (int i = 0; i < g.Members.Count; i++) if (g.Members[i] == name) deletes.Add(g.MemberLines[i]);
             }
             if (p != null) for (int i = p.Start; i < p.ContentEnd; i++) deletes.Add(i);
+            bool wasExit = LegacyJumpExits.Contains(name);
             foreach (int i in deletes.Distinct().OrderByDescending(x => x)) _lines.RemoveAt(i);
             Analyze();
-            Changes.Add("删跳板「" + name + "」");
+            Changes.Add("删跳板「" + name + "」" + (wasExit ? "（也从海外出口组去掉）" : ""));
         }
 
         /// <summary>Replaces the first (usually the only) residential exit.</summary>
@@ -287,7 +315,7 @@ namespace ClashGuard
                 if (Problem != null) throw new InvalidOperationException("换住宅出口失败：" + Problem);
             });
             string hp = r.Host + ":" + r.Port.ToString(CultureInfo.InvariantCulture);
-            Changes.Add(_exits.Count > 1 ? "住宅出口「" + name + "」换成 " + hp : "住宅出口换成 " + hp);
+            Changes.Add(Exits.Count > 1 ? "住宅出口「" + name + "」换成 " + hp : "住宅出口换成 " + hp);
         }
 
         /// <summary>
@@ -316,7 +344,9 @@ namespace ClashGuard
             {
                 _lines.InsertRange(last.ContentEnd, block);
                 Analyze();
-                AddMember(Group(ExitGroup), name, -1);
+                YamlItem g = Group(ExitGroup);
+                // After the last residential, before 「只用跳板」.
+                AddMember(g, name, g.Members.FindIndex(m => !Exits.Any(x => x.Name == m)));
                 Analyze();
                 if (Problem == null && !Routes.Any(x => SameHost(x.Host, r.Host)))
                 {
@@ -337,6 +367,7 @@ namespace ClashGuard
         public void RemoveExit(string name)
         {
             RequireOk();
+            if (name == JumpGroup || LegacyJumpExits.Contains(name)) { RemoveJumpOnlyOption(); return; }
             YamlItem p = _exits.FirstOrDefault(x => x.Name == name);
             if (p == null) throw new InvalidOperationException("住宅出口里没有「" + name + "」");
             if (_exits.Count <= 1) throw new InvalidOperationException("至少要留一个住宅出口（想换成别的住宅，用「更换选中的」）");
@@ -392,6 +423,23 @@ namespace ClashGuard
         /// the exit and those route rules uses the jump group.
         /// </summary>
         public void SwitchToDirect()
+        {
+            RequireJumps();
+            if (!JumpOnlyOption && LegacyJumpExits.Count == 0) { SwitchToDirectNow(); return; }
+            // 「只用跳板」 goes with the jumps.
+            var names = new List<string>(LegacyJumpExits);
+            if (JumpOnlyOption) names.Add(JumpGroup);
+            Mutate(() =>
+            {
+                RemoveExitMembers(names);
+                Analyze();
+                if (Problem != null) throw new InvalidOperationException("改成直连失败：" + Problem);
+                SwitchToDirectNow();
+            });
+            Changes[Changes.Count - 1] += "，出口方式「只用跳板」也去掉";
+        }
+
+        void SwitchToDirectNow()
         {
             RequireJumps();
             string g = JumpGroup;
@@ -482,7 +530,6 @@ namespace ClashGuard
 
                 var groupBlock = new List<string> { gpad + "- name: " + Yaml.Q(group), gpad2 + "type: select", gpad2 + "proxies:" };
                 foreach (JumpNode n in nodes) groupBlock.Add(gpad2 + "  - " + Yaml.Q(n.Name));
-                groupBlock.Add(gpad2 + "  - " + Yaml.Q(JumpEntry.DirectName)); // 直连, so going direct again keeps the jumps
                 groupBlock.Add(gpad2 + "  - " + Yaml.Q(dead));
                 add(_groups[0].Start, groupBlock);
 
@@ -509,11 +556,11 @@ namespace ClashGuard
                 // Bottom-up, so earlier positions stay valid.
                 foreach (var ins in inserts.Reverse()) _lines.InsertRange(ins.Key, ins.Value);
                 Analyze();
-                if (Problem != null || !Chain || JumpGroup != group || JumpProblem != null || !HasDirectOption)
+                if (Problem != null || !Chain || JumpGroup != group || JumpProblem != null)
                     throw new InvalidOperationException("改成链式代理失败：" + (Problem ?? JumpProblem ?? "跳板组没对上"));
             });
             Changes.Add("改成链式代理（本机 → 跳板 → 住宅），跳板「" + string.Join("」「", nodes.Select(n => n.Name)) + "」（" +
-                        string.Join("；", nodes.Select(n => n.Summary)) + "）；跳板组里也有「直连」可以选");
+                        string.Join("；", nodes.Select(n => n.Summary)) + "）");
         }
 
         /// <summary>Strings the regenerated Clash Verge runtime config must contain once this profile is live.</summary>
@@ -521,7 +568,7 @@ namespace ClashGuard
         {
             var n = new List<string>();
             foreach (ExitEntry x in Exits) { n.Add(x.Name); n.Add(x.Host); }
-            n.AddRange(Jumps.Where(j => !j.Dead && !j.Direct).Select(j => j.Name));
+            n.AddRange(Jumps.Where(j => !j.Dead).Select(j => j.Name));
             n.AddRange(Routes.Select(r => r.Host));
             return n;
         }
@@ -549,11 +596,13 @@ namespace ClashGuard
         void Mutate(Action edit)
         {
             var saved = new List<string>(_lines);
+            int changes = Changes.Count;
             try { edit(); }
             catch
             {
                 _lines.Clear();
                 _lines.AddRange(saved);
+                if (Changes.Count > changes) Changes.RemoveRange(changes, Changes.Count - changes);
                 Analyze();
                 throw;
             }
@@ -774,10 +823,11 @@ namespace ClashGuard
 
         void Analyze()
         {
-            Problem = null; JumpProblem = null; Chain = false;
+            Problem = null; JumpProblem = null; Chain = false; JumpOnlyOption = false;
             ExitGroup = JumpGroup = RouteTarget = ExitName = ExitHost = ExitUser = null;
             ExitPort = 0;
             Jumps.Clear(); Routes.Clear(); Exits.Clear(); _ruleLines.Clear(); _rules.Clear();
+            LegacyJumpExits.Clear(); ExitMembers.Clear();
             _res = null;
             _exits = new List<YamlItem>();
             _proxies = _groups = null;
@@ -824,19 +874,43 @@ namespace ClashGuard
                 Problem = "海外出口组「" + ExitGroup + "」里有重复的节点";
                 return;
             }
-            var exits = new List<YamlItem>();
+            // Members: residential SOCKS5 nodes, and optionally the group the residentials dial
+            // through (「只用跳板」: 本机 → 跳板 → 网站). Jump nodes of that group listed one by one
+            // are the legacy form of the same.
+            string jumpGroupName = null;
+            var jumpMembers = new HashSet<string>(StringComparer.Ordinal);
             foreach (string m in eg.Members)
             {
                 YamlItem p = Proxy(m);
+                string d = p != null && string.Equals(p.Get("type"), "socks5", StringComparison.OrdinalIgnoreCase) ? DialerOf(p) : "";
+                YamlItem dg = d.Length > 0 ? Group(d) : null;
+                if (dg != null) { jumpGroupName = d; jumpMembers.UnionWith(dg.Members); break; }
+            }
+            var exits = new List<YamlItem>();
+            foreach (string m in eg.Members)
+            {
+                ExitMembers.Add(m);
+                if (m == jumpGroupName) { JumpOnlyOption = true; continue; }
+                YamlItem p = Proxy(m);
+                if (p != null && jumpMembers.Contains(m) && !IsDeadNode(p))
+                {
+                    LegacyJumpExits.Add(m);
+                    continue;
+                }
                 if (p == null || !string.Equals(p.Get("type"), "socks5", StringComparison.OrdinalIgnoreCase))
                 {
-                    Problem = "海外出口组里的「" + m + "」不是 SOCKS5 住宅节点（海外出口组只能放住宅，不能放 DIRECT、别的组或机场节点）";
+                    Problem = "海外出口组里的「" + m + "」不是 SOCKS5 住宅节点，也不是跳板组（海外出口组只能放住宅和跳板组，不能放 DIRECT、别的组或其他节点）";
                     return;
                 }
                 exits.Add(p);
             }
-            // Several residentials: only a select group, so the IP never changes by itself.
-            if (exits.Count > 1 && !string.Equals(eg.Get("type"), "select", StringComparison.OrdinalIgnoreCase))
+            if (exits.Count == 0)
+            {
+                Problem = "海外出口组「" + ExitGroup + "」里没有住宅节点，不是 ClashGuard 的配置结构";
+                return;
+            }
+            // Several exits: only a select group, so the IP never changes by itself.
+            if (eg.Members.Count > 1 && !string.Equals(eg.Get("type"), "select", StringComparison.OrdinalIgnoreCase))
             {
                 Problem = "海外出口组「" + ExitGroup + "」是 " + eg.Get("type") + " 类型，会自己在几个住宅之间换 IP；请在 Clash Verge 里改成 select（手动选）";
                 return;
@@ -872,8 +946,7 @@ namespace ClashGuard
                         YamlItem p = Proxy(m);
                         var e = new JumpEntry { Name = m, IsProxy = p != null };
                         if (p != null) { e.Type = p.Get("type"); e.Server = p.Get("server"); e.Port = p.Port; }
-                        e.Dead = (p != null && p.Get("server") == "127.0.0.1" && p.Port == 1) || m == "Dead" || m == "死节点";
-                        e.Direct = p == null && m == JumpEntry.DirectName;
+                        e.Dead = (p != null && IsDeadNode(p)) || m == "Dead" || m == "死节点";
                         Jumps.Add(e);
                     }
                 }
@@ -890,6 +963,11 @@ namespace ClashGuard
                 if (host == null) continue;
                 Routes.Add(new RouteEntry { Line = _ruleLines[i], Host = host, IsExit = Exits.Any(x => SameHost(host, x.Host)) });
             }
+        }
+
+        static bool IsDeadNode(YamlItem p)
+        {
+            return (p.Get("server") == "127.0.0.1" && p.Port == 1) || p.Name == "Dead" || p.Name == "死节点";
         }
 
         static int IndentOf(string l)
