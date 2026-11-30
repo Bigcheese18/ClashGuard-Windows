@@ -1,5 +1,8 @@
 ﻿param(
     [switch]$Disruptive,
+    # chain = residential SOCKS5 through a jump (dialer-proxy); direct = the
+    # core dials the residential SOCKS5 itself. auto accepts either and logs it.
+    [ValidateSet('auto', 'chain', 'direct')][string]$Mode = 'auto',
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge'
 )
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -105,9 +108,11 @@ $t1 = ($vy -match 'enable_tun_mode:\s*true') -and ($vy -match 'enable_auto_launc
 Add-Result 1 $t1 ("mode=$mode auto=$auto ipv6=$topIpv6 dnsIpv6=$dnsIpv6 tun=$tunEnable strict=$strict stack=$stack hijack=$hijack")
 
 # Test 2: last rule is MATCH -> one group; that group holds exactly one proxy and
-# no DIRECT; that proxy is a SOCKS5 routed through a jump (dialer-proxy).
+# no DIRECT; that proxy is a SOCKS5. Chained mode: it is routed through a jump
+# (dialer-proxy). Direct mode: it has no dialer-proxy. -Mode chain|direct makes
+# the detected mode part of the check.
 # Group/proxy names are not hardcoded, so both the Chinese profile and the
-# English config/guard.example.yaml pass.
+# English config/guard*.example.yaml pass.
 $prof = $cfg
 $rulesBlock = ($prof -split '(?m)^rules:')[1]
 $lastRule = (($rulesBlock -split "`n") | Where-Object { $_ -match '\S' } | Select-Object -Last 1).Trim()
@@ -128,9 +133,13 @@ if ($resName) {
     $allProxies = ($prof -split '(?m)^proxies:')[1] -split '(?m)^proxy-groups:' | Select-Object -First 1
     $resEntry = [regex]::Match($allProxies, 'name:\s*"?' + [regex]::Escape($resName) + '"?[\s\S]*?(?=\n\s*- name:|\z)').Value
 }
-$resOk = ($resName -ne '' -and $resName -ne 'DIRECT' -and $resEntry -match 'dialer-proxy:' -and $resEntry -match 'type:\s*socks5')
-$t2 = ($matchTarget -ne '') -and $resOk
-Add-Result 2 $t2 ("lastRule=" + $lastRule + " proxies=" + ($groupProxies -join ',') + " dialer=$($resEntry -match 'dialer-proxy:')")
+$hasDialer = $resEntry -match '(?m)^\s*dialer-proxy:'
+$dialerDirect = $resEntry -match '(?m)^\s*dialer-proxy:\s*"?DIRECT"?\s*$'
+$exitMode = if ($hasDialer) { 'chain' } else { 'direct' }
+$modeOk = ($Mode -eq 'auto') -or ($Mode -eq $exitMode)
+$resOk = ($resName -ne '' -and $resName -ne 'DIRECT' -and $resEntry -match 'type:\s*socks5' -and -not $dialerDirect)
+$t2 = ($matchTarget -ne '') -and $resOk -and $modeOk
+Add-Result 2 $t2 ("lastRule=" + $lastRule + " proxies=" + ($groupProxies -join ',') + " dialer=$hasDialer mode=$exitMode expected=$Mode")
 
 # Test 3: domestic direct, myip shows a China address; core log proves DIRECT.
 $lc3 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
@@ -243,6 +252,10 @@ Add-Result 8 $t8 ("profiles=$profilesOk rules=$rulesOk task=$taskOk repair=$repa
 # Test 9 (disruptive): dead node must not fall back to DIRECT or a CN IP.
 if (-not $Disruptive) {
     Add-Result 9 $false 'not run' $true
+} elseif ($exitMode -eq 'direct') {
+    # Direct mode has no jump group to switch to a dead node; disruptive.ps1
+    # simulates the dead residential with a temporary firewall Block instead.
+    Add-Result 9 $false 'direct mode: run scripts\disruptive.ps1 -Only 9 as admin' $true
 } else {
     Read-Host 'In Clash Verge switch the jump group (跳板/Jump) to a dead node, then press Enter'
     $c9 = HttpGet 'https://claude.ai'

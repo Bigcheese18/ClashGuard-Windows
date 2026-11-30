@@ -40,11 +40,11 @@ Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name WebRtcIPHandling 
 
 ## 3. 放 profile
 
-用 `config/guard.example.yaml`，替换所有 `<...>`：
+链式代理用 `config/guard.example.yaml`，直连用 `config/guard.direct.example.yaml`，替换所有 `<...>`：
 
-- `proxies`：跳板节点、住宅 SOCKS5（`udp: false`、`dialer-proxy: Jump`）。
-- 如果本机有程序（AdsPower 等指纹浏览器）直接连住宅 SOCKS5，规则里要给住宅服务器地址加一条 `IP-CIDR,<住宅IP>/32,跳板,no-resolve`（域名则用 `DOMAIN-SUFFIX`），否则这条连接会被 `MATCH` 送回住宅自己，握手失败。
-- `proxy-groups`：`Jump`（select）、`Overseas`（select，**只放住宅**）。
+- `proxies`：跳板节点、住宅 SOCKS5（`udp: false`、`dialer-proxy: Jump`）。直连模式没有跳板节点，住宅也不写 `dialer-proxy`。
+- 如果本机有程序（AdsPower 等指纹浏览器）直接连住宅 SOCKS5，规则里要给住宅服务器地址加一条 `IP-CIDR,<住宅IP>/32,跳板,no-resolve`（直连模式是 `DIRECT`；域名则用 `DOMAIN-SUFFIX`），否则这条连接会被 `MATCH` 送回住宅自己，握手失败。
+- `proxy-groups`：`Jump`（select，直连模式没有；里面留一个 `Dead` 死节点给验收 9 用，平时别选它）、`Overseas`（select，**只放住宅**）。
 - `rules`：Claude 域名 → Overseas；私有/局域网 → DIRECT；`GEOSITE,geolocation-!cn` → Overseas；`GEOSITE,cn`/`GEOIP,CN` → DIRECT；最后 `MATCH,Overseas`。**不要有 DIRECT 回退**。
 - `dns`：fake-ip；`nameserver` 用 `https://1.1.1.1/dns-query#Overseas`；`proxy-server-nameserver` 用国内 DNS；`fake-ip-filter` 加 `geosite:cn`/`geosite:private`。
 - `tun`：`stack: mixed`、`strict-route: true`、`dns-mode: hijack`；`ipv6: false`。
@@ -170,6 +170,8 @@ Register-ScheduledTask -TaskName 'ClashGuardRepair' -Action $action -Trigger $t2
 3. `DefaultInboundAction=NotConfigured(0)` 只适用于 GPO；本地 profile 要跳过这个字段，否则整条 `Set-NetFirewallProfile` 可能失败，防火墙仍停在 Block。
 
 ## 8. 加跳板 / 换住宅 IP
+
+下面是链式代理模式的写法。直连模式没有跳板：8.3 不适用；8.4 里新住宅不写 `dialer-proxy`，给 AdsPower 用的那条规则指向 `DIRECT` 而不是 `跳板`。想从直连换成链式代理，按 `config/guard.example.yaml` 加跳板节点和 `Jump` 组，再给住宅加 `dialer-proxy`。
 
 `guard` 是本地 profile，没有远程订阅更新，直接改它不会被冲掉。两种改法：
 

@@ -8,7 +8,8 @@
 Message template for the user:
 
 > Follow AI_DEPLOY.en.md in https://github.com/Bigcheese18/ClashGuard-Windows to deploy ClashGuard on this Windows 11 machine.
-> Jump node: `<share link or host/port/password>`
+> Connection mode: chained / direct (if omitted, the AI asks first)
+> Jump node: `<share link or host/port/password>` (not needed for direct)
 > Residential SOCKS5: `<host:port:user:pass>`
 > When done, run acceptance.ps1 (1-8) and disruptive.ps1 (9-11) and give me the 11 results as a table.
 
@@ -45,7 +46,7 @@ Set-Location $repo
 - **Success**: `$repo\scripts\deploy.ps1` exists.
 - **On failure**: GitHub unreachable (common on a fresh machine in China) → **[STOP: ask user]** to use a phone hotspot / existing proxy, or download the zip manually into `$repo`.
 
-Then read: `README.en.md`, this file, `docs/architecture.md`, `config/guard.example.yaml`.
+Then read: `README.en.md`, this file, `docs/architecture.md`, `config/guard.example.yaml` (chained template), `config/guard.direct.example.yaml` (direct template).
 
 ## Step 1: Health check (read-only)
 
@@ -67,7 +68,30 @@ Report to the user and **[STOP: ask user]** to confirm:
 - Tailscale or DNS `100.100.100.100`: competes with the TUN for DNS; suggest quitting Tailscale.
 - Existing `ClashGuard*` tasks: already installed; see "Re-deploy" below.
 
-## Step 2: Confirm node details
+## Step 2: Choose the connection mode, confirm node details
+
+**[STOP: ask user] Choose the connection mode first**; do not write the profile before they choose. If their message already states it, repeat it back and have them confirm. You can send this as is:
+
+> Before deploying, pick a connection mode:
+>
+> **A. Chained (recommended)**: this PC → jump node → residential SOCKS5 → website. Needs a jump node + the residential SOCKS5. The residential provider only sees the jump node's IP; your local network only sees you connecting to the jump node.
+>
+> **B. Direct**: this PC → residential SOCKS5 → website. Needs only the residential SOCKS5, and the provider must be reachable directly from your network. SOCKS5 itself is not encrypted: the username/password and the domains you visit cross your local network in clear text, the residential provider sees your real IP, and cross-border SOCKS5 is more likely to be throttled or cut.
+>
+> If you are not sure your provider supports direct connections, pick A. A or B?
+
+| Choice | Template | Details needed | `$mode` (used in step 6) |
+|---|---|---|---|
+| A Chained | `config/guard.example.yaml` | jump node + residential SOCKS5 | `chain` |
+| B Direct | `config/guard.direct.example.yaml` | residential SOCKS5 only | `direct` |
+
+Record the choice:
+
+```powershell
+$mode = 'chain'   # 'direct' if the user picked B
+```
+
+Then confirm the details (direct mode has no jump row):
 
 | Item | Required fields |
 |---|---|
@@ -75,7 +99,7 @@ Report to the user and **[STOP: ask user]** to confirm:
 | Residential SOCKS5 | host, port, username, password |
 
 - Missing fields → **[STOP: ask user]**, all in one question.
-- Only 1 jump: delete the `<JUMP_NODE_2>` proxy entry and its reference in the `Jump` group.
+- The next two apply to chained mode only. Only 1 jump: delete the `<JUMP_NODE_2>` proxy entry and its reference in the `Jump` group.
 - Other protocols (trojan, vmess, ss...): write a Mihomo proxy entry and add it to `Jump`, before `Dead`.
 
 ## Step 3: Install Clash Verge Rev (skip if present)
@@ -113,10 +137,11 @@ Test-Path "$env:APPDATA\io.github.clash-verge-rev.clash-verge-rev"
 
 ## Step 4: Build and install the profile
 
-1. Copy `config\guard.example.yaml` to `$env:TEMP\guard.yaml` and replace **every** `<...>`:
-   - `<JUMP_NODE_1>`/`<JUMP_NODE_2>`: display names you choose (e.g. `HY2-Tokyo`), identical in `proxies` and the `Jump` group.
-   - `<RESIDENTIAL_IP>`: the residential server IP. If the residential host is a domain, replace the whole `IP-CIDR,<RESIDENTIAL_IP>/32,Jump,no-resolve` line with `DOMAIN,<residential domain>,Jump`.
-   - Keep the `Dead` node (test 9), keep the group names `Jump`/`Overseas`, keep the rule order.
+1. Copy the template for the chosen mode (chained: `config\guard.example.yaml`; direct: `config\guard.direct.example.yaml`) to `$env:TEMP\guard.yaml` and replace **every** `<...>`:
+   - `<JUMP_NODE_1>`/`<JUMP_NODE_2>` (chained only): display names you choose (e.g. `HY2-Tokyo`), identical in `proxies` and the `Jump` group.
+   - `<RESIDENTIAL_IP>`: the residential server IP. If the residential host is a domain, replace the whole `IP-CIDR,<RESIDENTIAL_IP>/32,Jump,no-resolve` line with `DOMAIN,<residential domain>,Jump` (`DIRECT` in the direct template).
+   - Chained: keep the `Dead` node (test 9). Both: keep the group names `Jump`/`Overseas` and the rule order.
+   - The direct template has **no** `dialer-proxy` on the residential; do not add one. Do not remove `dialer-proxy: "Jump"` from the chained template.
 2. Self-check (prints a count only):
 
    ```powershell
@@ -160,7 +185,7 @@ curl.exe --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.goo
 - **Success**: all five hold.
 - **On failure**:
   - Service not Running / no Meta → user has not installed the service or enabled TUN; ask again.
-  - Not 204 → node details are wrong. Check node latency in the `Jump` group on the Clash Verge Proxies page; fix `%TEMP%\guard.yaml` and redo step 4.
+  - Not 204 → node details are wrong. Check node latency in the `Jump` group on the Clash Verge Proxies page (direct: the residential in `Overseas`); fix `%TEMP%\guard.yaml` and redo step 4. If direct never works, the provider most likely does not accept direct connections from your network: **[STOP: ask user]** whether to switch to chained.
   - No ruleset files → rule-set download failed (`cdn.jsdelivr.net` unreachable); update the rule providers on the Clash Verge Rules page.
 
 ## Step 6: One-shot deploy (admin)
@@ -171,14 +196,14 @@ Run directly if already admin; otherwise elevate via UAC and **wait**:
 
 ```powershell
 $p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList @(
-    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$repo\scripts\deploy.ps1`"")
+    '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$repo\scripts\deploy.ps1`"", '-Mode', $mode)
 $p.ExitCode
 $log = Get-ChildItem "$env:USERPROFILE\clash-guard-backup\deploy-*\deploy.log" | Sort-Object LastWriteTime | Select-Object -Last 1
 Get-Content $log.FullName
 Get-Content "$repo\scripts\acceptance.log" -Tail 15
 ```
 
-Tell the user: "A UAC prompt will appear, click Yes; the window closes by itself."
+Tell the user: "A UAC prompt will appear, click Yes; the window closes by itself." `-Mode` makes acceptance test 2 check that the profile really is the mode the user chose.
 
 - **Success**: `ExitCode` 0; `deploy.log` ends with `ClashGuard deploy done`; TEST 1-8 PASS in `acceptance.log` (9-11 SKIP is normal).
 - **On failure**:
@@ -188,7 +213,7 @@ Tell the user: "A UAC prompt will appear, click Yes; the window closes by itself
 
 ## Step 7: Disruptive tests 9-11 (admin, ~2-5 min)
 
-Runs 11 (quit GUI), 9 (switch `Jump` to `Dead`), 10 (stop `clash_verge_service` so the TUN disappears). 9/10 cut the network briefly; each restores itself.
+Runs 11 (quit GUI), 9 (chained: switch `Jump` to `Dead`; direct: no jump, so a temporary firewall Block on the residential server address, removed afterwards), 10 (stop `clash_verge_service` so the TUN disappears). 9/10 cut the network briefly; each restores itself.
 
 ```powershell
 $p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList @(
@@ -213,6 +238,7 @@ ClashGuard deployed
 | 1 | Rule mode/TUN/auto-launch/IPv6 off/strict-route | PASS | |
 | ... 11 rows ... |
 
+- Connection mode: chained / direct
 - Overseas exit: <country/ISP>   CN direct: China
 - Kill switch off: admin  C:\Program Files\ClashGuard\off.ps1
 - Back to pre-deploy: admin  C:\Program Files\ClashGuard\restore.ps1
@@ -240,6 +266,6 @@ Still offline → run `restore.ps1` from the same folder; scripts won't run → 
 
 - Commit or upload `guard.yaml`, `profiles/`, `clash-verge.yaml`, any `.log`, or backup folders.
 - Print node passwords, UUIDs, REALITY keys, residential credentials or full real IPs anywhere.
-- Write the profile before the user confirms node details; run `deploy.ps1` or `killswitch_install.ps1` before the TUN is up.
+- Write the profile before the user has chosen a connection mode (chained / direct) and confirmed node details; switch to direct or remove `dialer-proxy` unless the user chose direct; run `deploy.ps1` or `killswitch_install.ps1` before the TUN is up.
 - Skip preflight, set default Block yourself with `Set-NetFirewallProfile`, or delete `ClashGuard` firewall rules by hand (wrong order = offline; use `off.ps1`).
 - Edit scripts under `scripts/` to "work around" a failure; report the failure to the user instead.

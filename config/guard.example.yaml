@@ -1,4 +1,7 @@
 # ClashGuard example profile — replace every placeholder in angle brackets (e.g. <JUMP_1_HOST>) with your own values.
+# CHAINED mode: the residential SOCKS5 is reached through a jump node
+# (dialer-proxy). If your residential provider can be reached directly,
+# use config/guard.direct.example.yaml instead.
 # This file contains NO real credentials, servers or subscription URLs.
 mixed-port: 7897
 allow-lan: false

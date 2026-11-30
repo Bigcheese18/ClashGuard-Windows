@@ -17,6 +17,8 @@
    → 代理挂了、TUN 掉了，普通程序直接“没网”，而不是回落到真实 IP
 ```
 
+上图是默认的**链式代理**（经跳板连住宅）。也可以选**直连**：不要跳板，本机直接连住宅，见[两种连接方式](#两种连接方式)。部署前 AI 会先问你选哪种。
+
 > 这不是 Clash Verge 官方项目，也不提供任何节点、订阅或住宅代理。`config/guard.example.yaml` 里所有 `<...>` 都是占位符。
 
 ---
@@ -25,6 +27,7 @@
 
 - [一句话部署（发给 AI）](#一句话部署发给-ai)
 - [你需要准备什么](#你需要准备什么)
+- [两种连接方式](#两种连接方式)
 - [部署流程：AI 做什么、你点什么](#部署流程ai-做什么你点什么)
 - [原理速览：为什么普通 TUN 不够](#原理速览为什么普通-tun-不够)
 - [仓库里每个文件是干嘛的](#仓库里每个文件是干嘛的)
@@ -41,11 +44,12 @@
 在新电脑上装一个能执行 PowerShell 的 AI 编程助手（Claude Code / Codex / Cursor 等），把下面这段话**填好尖括号**后发给它：
 
 > 请按 https://github.com/Bigcheese18/ClashGuard-Windows 仓库里的 AI_DEPLOY.md，在这台 Windows 11 上部署 ClashGuard。
-> 跳板节点：`<分享链接，例如 hysteria2://... 或 vless://...，或 host/port/密码>`
+> 连接方式：链式代理 / 直连（不写的话 AI 会先问）
+> 跳板节点：`<分享链接，例如 hysteria2://... 或 vless://...，或 host/port/密码>`（直连不用填）
 > 住宅 SOCKS5：`<host:port:user:pass>`
 > 部署完跑 acceptance.ps1（1-8）和 disruptive.ps1（9-11），把 11 项结果用表格给我。
 
-AI 会严格按 [`AI_DEPLOY.md`](AI_DEPLOY.md) 的步骤执行：检查环境 → 装 Clash Verge → 生成并安装 profile → 等你点两下 → 部署杀开关 → 跑验收 → 报告。中途需要你做的事情只有：
+AI 会严格按 [`AI_DEPLOY.md`](AI_DEPLOY.md) 的步骤执行：检查环境 → 问你用链式代理还是直连 → 装 Clash Verge → 生成并安装 profile → 等你点两下 → 部署杀开关 → 跑验收 → 报告。中途需要你做的事情只有：
 
 1. 点 Clash Verge 安装向导和 UAC（管理员授权）弹窗；
 2. 在 Clash Verge 里点一次“安装服务”，打开 TUN（下图）；
@@ -59,11 +63,20 @@ AI 会严格按 [`AI_DEPLOY.md`](AI_DEPLOY.md) 的步骤执行：检查环境 �
 |---|---|
 | Windows 11（或 Windows 10 22H2+） | 自带的 Windows PowerShell 5.1 即可，不需要额外安装 PowerShell 7 |
 | 管理员账号 | 杀开关要改防火墙、注册 SYSTEM 计划任务 |
-| 一个跳板节点 | Hysteria2、VLESS+REALITY 等 Mihomo 支持的协议；例子里预留了 2 个位置，只有 1 个也行 |
+| 一个跳板节点（仅链式代理） | Hysteria2、VLESS+REALITY 等 Mihomo 支持的协议；例子里预留了 2 个位置，只有 1 个也行；选直连就不需要 |
 | 住宅 SOCKS5 | host / port / username / password 四样；只用 TCP |
 | 能访问 GitHub | 下载本仓库和 Clash Verge 安装包；全新电脑访问不了时，先用手机热点或临时代理下载 |
 
 不需要提前装 Clash Verge、git 或 Python；AI 会处理。
+
+## 两种连接方式
+
+| 方式 | 链路 | 需要 | 模板 |
+|---|---|---|---|
+| 链式代理（推荐） | 本机 → 跳板节点 → 住宅 SOCKS5 → 网站 | 跳板节点 + 住宅 SOCKS5 | `config/guard.example.yaml` |
+| 直连 | 本机 → 住宅 SOCKS5 → 网站 | 只要住宅 SOCKS5（服务商要支持从你的网络直接连） | `config/guard.direct.example.yaml` |
+
+直连更简单，但 SOCKS5 本身不加密：账号密码和访问的域名会明文经过本地网络，住宅服务商能看到你的真实 IP，跨境 SOCKS5 也更容易被干扰、断流。不确定就选链式代理。两种方式的杀开关、DNS、分流规则完全一样，只差“怎么连到住宅”。
 
 ## 部署流程：AI 做什么、你点什么
 
@@ -71,7 +84,7 @@ AI 会严格按 [`AI_DEPLOY.md`](AI_DEPLOY.md) 的步骤执行：检查环境 �
 |---|---|---|---|
 | 1 | AI | 检查系统、管理员权限、有没有其他代理软件/Tailscale | — |
 | 2 | AI + 你 | 下载安装 Clash Verge Rev（你点安装向导/UAC），打开一次后退出 | — |
-| 3 | AI | 用你的节点信息填 `guard.example.yaml` → `%TEMP%\guard.yaml`，装成 Clash Verge 的当前 profile | `config/guard.example.yaml`、`scripts/install_profile.ps1` |
+| 3 | AI | 问你选链式代理还是直连，用你的节点信息填对应模板 → `%TEMP%\guard.yaml`，装成 Clash Verge 的当前 profile | `config/guard.example.yaml` 或 `config/guard.direct.example.yaml`、`scripts/install_profile.ps1` |
 | 4 | **你** | 打开 Clash Verge → 设置 → 虚拟网卡模式 → 安装服务 → 打开 TUN | 见下图 |
 | 5 | AI（管理员） | 一键部署：切换客户端 → 备份 → WebRTC 策略 → 杀开关 → 验收 1-8 | `scripts/deploy.ps1` |
 | 6 | AI（管理员） | 自动跑破坏性验收 9-11（会短暂断网，每步自动恢复） | `scripts/disruptive.ps1` |
@@ -108,7 +121,8 @@ AI 会严格按 [`AI_DEPLOY.md`](AI_DEPLOY.md) 的步骤执行：检查环境 �
 ClashGuard-Windows/
 ├─ AI_DEPLOY.md / .en.md        给 AI 的部署清单（步骤、成功判据、禁止事项）
 ├─ config/
-│  └─ guard.example.yaml        脱敏 profile 模板：节点、分流规则、DNS、TUN
+│  ├─ guard.example.yaml        脱敏 profile 模板（链式代理）：跳板 + 住宅、分流规则、DNS、TUN
+│  └─ guard.direct.example.yaml 脱敏 profile 模板（直连）：只有住宅，其余同上
 ├─ scripts/
 │  ├─ install_profile.ps1       把填好的 YAML 装成 Clash Verge 当前 profile，并打开 TUN/自启、关 DNS 覆写
 │  ├─ deploy.ps1          [管理员] 一键部署总入口，按顺序调用下面几个脚本
@@ -182,14 +196,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
 | # | 验证什么 | 结果 |
 |---|---|---|
 | 1 | 规则模式、TUN 开、开机自启、IPv6 关、strict-route、stack=mixed、dns-mode=hijack | PASS |
-| 2 | 最后一条规则 `MATCH` 指向海外组；海外组里只有住宅 SOCKS5（经跳板），没有 DIRECT | PASS |
+| 2 | 最后一条规则 `MATCH` 指向海外组；海外组里只有住宅 SOCKS5（链式代理经跳板，直连没有 `dialer-proxy`），没有 DIRECT | PASS |
 | 3 | 国内站直连，myip 显示中国 | PASS |
 | 4 | ipify / ipinfo / httpbin 三个源看到同一个海外 IP | PASS |
 | 5 | DNS：fake-ip、不返回 AAAA、DoH 查询走海外出口 | PASS |
 | 6 | 直接 curl 1.1.1.1 也从住宅出口出去 | PASS |
 | 7 | 杀开关安装日志无 FAIL，`off.flag` 不存在 | PASS |
 | 8 | 防火墙三个配置文件 Enabled+Block、规则启用、watchdog 在跑、已有 Allow=0 | PASS |
-| 9 | 把跳板切到死节点：海外站必须失败、国内站照常、不回落直连 | PASS |
+| 9 | 模拟出口挂掉（链式代理：跳板切到死节点；直连：临时用防火墙挡住住宅）：海外站必须失败、国内站照常、不回落直连 | PASS |
 | 10 | 停掉代理服务（TUN 消失）：普通程序 curl 外网必须被拦（exit 7/28） | PASS |
 | 11 | 退出 Clash Verge 界面：服务模式下内核/TUN 仍在、流量仍走代理，不是泄露 | PASS（无泄露） |
 
@@ -205,7 +219,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
 6. 含中文的脚本在 5.1 里必须存成 **UTF-8 BOM**，否则按 ANSI 读，`中国`/`跳板` 会乱码。
 7. Clash Verge 的 `config.yaml`/`dns_config.yaml` 会覆盖 profile 里的 IPv6/TUN 设置；`deploy.ps1` 会自动修正。
 8. 服务模式下退出 GUI 不会停内核/TUN；测“退客户端”要看内核/TUN 状态，否则会把“仍在代理”误判成失败。
-9. 本机有程序直接连住宅 SOCKS5（AdsPower 等指纹浏览器）时，住宅服务器地址本身必须走「跳板」；否则会被 `MATCH` 送回住宅自己，表现为 TCP 能连、SOCKS5 握手立刻断。
+9. 本机有程序直接连住宅 SOCKS5（AdsPower 等指纹浏览器）时，住宅服务器地址本身必须走「跳板」（直连模式走 `DIRECT`）；否则会被 `MATCH` 送回住宅自己，表现为 TCP 能连、SOCKS5 握手立刻断。
 
 ## 免责声明
 

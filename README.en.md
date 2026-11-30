@@ -17,6 +17,8 @@ Browser / terminal / any app
    → if the proxy or TUN dies, normal apps get "no network" instead of falling back to the real IP
 ```
 
+The diagram shows the default **chained** mode (residential reached through a jump node). You can also choose **direct**: no jump, this PC connects straight to the residential; see [Two connection modes](#two-connection-modes). The AI asks which one before deploying.
+
 > Not an official Clash Verge project. No nodes, subscriptions or residential proxies included. Every `<...>` in `config/guard.example.yaml` is a placeholder.
 
 ---
@@ -25,6 +27,7 @@ Browser / terminal / any app
 
 - [One-sentence deploy (send to an AI)](#one-sentence-deploy-send-to-an-ai)
 - [What you need](#what-you-need)
+- [Two connection modes](#two-connection-modes)
 - [Deploy flow: what the AI does, what you click](#deploy-flow-what-the-ai-does-what-you-click)
 - [How it works (short version)](#how-it-works-short-version)
 - [What each file does](#what-each-file-does)
@@ -41,11 +44,12 @@ Browser / terminal / any app
 Install any AI coding agent that can run PowerShell (Claude Code / Codex / Cursor ...) on the new machine, **fill in the brackets**, and send:
 
 > Follow AI_DEPLOY.en.md in https://github.com/Bigcheese18/ClashGuard-Windows to deploy ClashGuard on this Windows 11 machine.
-> Jump node: `<share link such as hysteria2://... or vless://..., or host/port/password>`
+> Connection mode: chained / direct (if omitted, the AI asks first)
+> Jump node: `<share link such as hysteria2://... or vless://..., or host/port/password>` (not needed for direct)
 > Residential SOCKS5: `<host:port:user:pass>`
 > When done, run acceptance.ps1 (1-8) and disruptive.ps1 (9-11) and give me the 11 results as a table.
 
-The AI follows [`AI_DEPLOY.en.md`](AI_DEPLOY.en.md) step by step: check environment → install Clash Verge → build and install the profile → wait for your two clicks → install the kill switch → run acceptance → report. You only need to:
+The AI follows [`AI_DEPLOY.en.md`](AI_DEPLOY.en.md) step by step: check environment → ask chained or direct → install Clash Verge → build and install the profile → wait for your two clicks → install the kill switch → run acceptance → report. You only need to:
 
 1. click through the Clash Verge installer and UAC prompts;
 2. in Clash Verge, click "Install Service" once and enable TUN (screenshots below);
@@ -59,11 +63,20 @@ The AI follows [`AI_DEPLOY.en.md`](AI_DEPLOY.en.md) step by step: check environm
 |---|---|
 | Windows 11 (or Windows 10 22H2+) | Built-in Windows PowerShell 5.1 is enough |
 | An administrator account | The kill switch changes the firewall and registers SYSTEM tasks |
-| One jump node | Hysteria2, VLESS+REALITY or anything Mihomo supports; the template has 2 slots, 1 is fine |
+| One jump node (chained only) | Hysteria2, VLESS+REALITY or anything Mihomo supports; the template has 2 slots, 1 is fine; not needed for direct |
 | A residential SOCKS5 | host / port / username / password; TCP only |
 | GitHub access | To download this repo and the Clash Verge installer; use a phone hotspot or a temporary proxy if blocked |
 
 You do not need Clash Verge, git or Python beforehand; the AI handles it.
+
+## Two connection modes
+
+| Mode | Path | Needs | Template |
+|---|---|---|---|
+| Chained (recommended) | PC → jump node → residential SOCKS5 → website | jump node + residential SOCKS5 | `config/guard.example.yaml` |
+| Direct | PC → residential SOCKS5 → website | residential SOCKS5 only (the provider must accept direct connections from your network) | `config/guard.direct.example.yaml` |
+
+Direct is simpler, but SOCKS5 itself is not encrypted: the username/password and the domains you visit cross your local network in clear text, the residential provider sees your real IP, and cross-border SOCKS5 is more likely to be throttled or cut. If unsure, use chained. The kill switch, DNS and routing rules are identical in both modes; only the way to reach the residential differs.
 
 ## Deploy flow: what the AI does, what you click
 
@@ -71,7 +84,7 @@ You do not need Clash Verge, git or Python beforehand; the AI handles it.
 |---|---|---|---|
 | 1 | AI | Check OS, admin rights, other proxy apps / Tailscale | — |
 | 2 | AI + you | Install Clash Verge Rev (you click installer/UAC), open once, quit | — |
-| 3 | AI | Fill `guard.example.yaml` → `%TEMP%\guard.yaml`, install as the current Clash Verge profile | `config/guard.example.yaml`, `scripts/install_profile.ps1` |
+| 3 | AI | Ask chained or direct, fill the matching template → `%TEMP%\guard.yaml`, install as the current Clash Verge profile | `config/guard.example.yaml` or `config/guard.direct.example.yaml`, `scripts/install_profile.ps1` |
 | 4 | **You** | Clash Verge → Settings → Virtual NIC mode → Install Service → enable TUN | screenshots below |
 | 5 | AI (admin) | One-shot deploy: cutover → backup → WebRTC policy → kill switch → tests 1-8 | `scripts/deploy.ps1` |
 | 6 | AI (admin) | Disruptive tests 9-11 (brief outages, auto-restored after each) | `scripts/disruptive.ps1` |
@@ -108,7 +121,8 @@ Full design (traffic path, DNS, why firewall ordering matters, watchdog, what ea
 ClashGuard-Windows/
 ├─ AI_DEPLOY.md / .en.md        Runbook for the AI (steps, success criteria, don'ts)
 ├─ config/
-│  └─ guard.example.yaml        Sanitized profile template: nodes, rules, DNS, TUN
+│  ├─ guard.example.yaml        Sanitized profile template (chained): jump + residential, rules, DNS, TUN
+│  └─ guard.direct.example.yaml Sanitized profile template (direct): residential only, otherwise identical
 ├─ scripts/
 │  ├─ install_profile.ps1       Install the filled YAML as the current profile; turn on TUN/auto-launch, off DNS override
 │  ├─ deploy.ps1          [admin] One-shot entry point; calls the scripts below in order
@@ -182,14 +196,14 @@ Adding jump nodes or another residential IP: [`docs/manual.md`](docs/manual.md) 
 | # | What is verified | Result |
 |---|---|---|
 | 1 | Rule mode, TUN on, auto-launch, IPv6 off, strict-route, stack=mixed, dns-mode=hijack | PASS |
-| 2 | Last rule `MATCH` → overseas group; that group holds only the residential SOCKS5 (via jump), no DIRECT | PASS |
+| 2 | Last rule `MATCH` → overseas group; that group holds only the residential SOCKS5 (chained: via jump; direct: no `dialer-proxy`), no DIRECT | PASS |
 | 3 | CN sites direct; myip shows China | PASS |
 | 4 | ipify / ipinfo / httpbin see the same overseas IP | PASS |
 | 5 | DNS: fake-ip, no AAAA, DoH via the overseas exit | PASS |
 | 6 | A bare `curl 1.1.1.1` also leaves via the residential exit | PASS |
 | 7 | Kill switch install log has no FAIL; `off.flag` absent | PASS |
 | 8 | All 3 firewall profiles Enabled+Block, rules enabled, watchdog running, pre-existing Allow = 0 | PASS |
-| 9 | Jump switched to a dead node: overseas fails, CN works, no DIRECT fallback | PASS |
+| 9 | Exit killed (chained: jump switched to a dead node; direct: residential blocked by a temporary firewall rule): overseas fails, CN works, no DIRECT fallback | PASS |
 | 10 | Proxy service stopped (TUN gone): normal-user curl is blocked (exit 7/28) | PASS |
 | 11 | Clash Verge GUI quit: in service mode core/TUN stay up, traffic still proxied — not a leak | PASS (no leak) |
 
@@ -205,7 +219,7 @@ Details: [`docs/acceptance.md`](docs/acceptance.md).
 6. Scripts containing Chinese must be saved as **UTF-8 with BOM** for 5.1, otherwise they are read as ANSI and `中国`/`跳板` get garbled.
 7. Clash Verge's `config.yaml`/`dns_config.yaml` override the profile's IPv6/TUN settings; `deploy.ps1` fixes them.
 8. In service mode, quitting the GUI does not stop the core/TUN; check core/TUN state before calling "still proxied" a failure.
-9. If a local app connects to the residential SOCKS5 directly (AdsPower-style anti-detect browsers), the residential server address itself must go via the jump; otherwise `MATCH` sends it back into the residential proxy, and the SOCKS5 handshake is closed right after TCP connects.
+9. If a local app connects to the residential SOCKS5 directly (AdsPower-style anti-detect browsers), the residential server address itself must go via the jump (`DIRECT` in direct mode); otherwise `MATCH` sends it back into the residential proxy, and the SOCKS5 handshake is closed right after TCP connects.
 
 ## Disclaimer
 

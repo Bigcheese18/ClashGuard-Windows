@@ -32,6 +32,7 @@ function Test-Admin {
 function Get-PipeInfo {
     $dir = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
     $cfg = Get-Content (Join-Path $dir 'clash-verge.yaml') -Raw -Encoding UTF8
+    $script:cfgText = [string]$cfg
     $script:secret = [regex]::Match($cfg, '(?m)^secret:\s*"?([^"\r\n]+)').Groups[1].Value.Trim()
     $pipes = @([System.IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_ -match 'verge-mihomo-' })
     if ($pipes.Count -gt 0) { $script:pipeName = $pipes[0] -replace '^\\\\\.\\pipe\\', '' }
@@ -112,14 +113,87 @@ function Test-11 {
     return $pass
 }
 
+# Same parsing as acceptance test 2: MATCH -> exit group -> its single proxy.
+# Mode is chain when that proxy has a dialer-proxy, direct otherwise.
+function Get-ExitInfo {
+    $info = [pscustomobject]@{ Mode = ''; Server = ''; Dialer = '' }
+    $cfg = $script:cfgText
+    if (-not $cfg) { return $info }
+    $rulesBlock = ($cfg -split '(?m)^rules:')[1]
+    if (-not $rulesBlock) { return $info }
+    $last = (($rulesBlock -split "`n") | Where-Object { $_ -match '\S' } | Select-Object -Last 1)
+    $last = ([string]$last -replace '^\s*-\s*', '').Trim()
+    if ($last -notmatch '^MATCH,\s*(.+)$') { return $info }
+    $target = $Matches[1].Trim().Trim('"')
+    $groups = ($cfg -split 'proxy-groups:')[1] -split 'rule-providers:' | Select-Object -First 1
+    $g = [regex]::Match([string]$groups, 'name:\s*"?' + [regex]::Escape($target) + '"?[\s\S]*?(?=\n\s*- name:|\z)').Value
+    $pb = [regex]::Match($g, 'proxies:\s*([\s\S]*?)(?=\n\s*[a-z-]+:|\z)').Groups[1].Value
+    $members = @($pb -split "`n" | Where-Object { $_ -match '^\s*-\s*' } | ForEach-Object { ($_ -replace '^\s*-\s*', '').Trim().Trim('"') })
+    if ($members.Count -ne 1) { return $info }
+    $all = ($cfg -split '(?m)^proxies:')[1] -split '(?m)^proxy-groups:' | Select-Object -First 1
+    $e = [regex]::Match([string]$all, 'name:\s*"?' + [regex]::Escape($members[0]) + '"?[\s\S]*?(?=\n\s*- name:|\z)').Value
+    if (-not $e) { return $info }
+    $info.Mode = if ($e -match '(?m)^\s*dialer-proxy:') { 'chain' } else { 'direct' }
+    $info.Server = [regex]::Match($e, '(?m)^\s*server:\s*"?([^"\s]+)').Groups[1].Value
+    $info.Dialer = [regex]::Match($e, '(?m)^\s*dialer-proxy:\s*"?([^"\r\n]+?)"?\s*$').Groups[1].Value.Trim()
+    return $info
+}
+function Resolve-ServerIPv4([string]$server) {
+    if ($server -match '^\d{1,3}(\.\d{1,3}){3}$') { return @($server) }
+    # Under TUN the system resolver returns fake-ip (198.18.x), which is not
+    # what the core dials. Ask AliDNS (domestic, DIRECT) like the core's
+    # proxy-server-nameserver does.
+    $body = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s --max-time 10 ('https://223.5.5.5/resolve?name=' + $server + '&type=1') 2>$null
+    try { $j = (@($body) -join '') | ConvertFrom-Json } catch { return @() }
+    return @($j.Answer | Where-Object { $_.type -eq 1 -and [string]$_.data -match '^\d{1,3}(\.\d{1,3}){3}$' } | ForEach-Object { [string]$_.data })
+}
+
+# Direct mode has no jump group, so a dead residential is simulated with a
+# temporary outbound Block rule on the residential server address (Block beats
+# the core's Allow rule). The rule is always removed in finally, and any
+# leftover from an interrupted run is removed first.
+function Test-9Direct($exit) {
+    $grp = 'ClashGuardTest'
+    if (-not (Test-Admin)) { Log 'TEST9 SKIP direct mode needs admin'; return $false }
+    Get-NetFirewallRule -Group $grp -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+    $ips = @(Resolve-ServerIPv4 $exit.Server)
+    # Do not log the server or its IP; only how many addresses were blocked.
+    Log ('TEST9 mode=direct ips=' + $ips.Count)
+    if ($ips.Count -eq 0) { Log 'TEST9 SKIP could not resolve the residential server'; return $false }
+    $pass = $false
+    try {
+        New-NetFirewallRule -DisplayName 'ClashGuard Test9 dead residential' -Group $grp -Direction Outbound -Action Block -RemoteAddress $ips -Profile Any -ErrorAction Stop | Out-Null
+        Log 'TEST9 block rule added'
+        Start-Sleep -Seconds 2
+        $c = Get-Curl 'https://claude.ai'
+        $i = Get-Curl 'https://api.ipify.org'
+        $b = Get-Curl 'https://www.baidu.com'
+        $pass = ($c.Code -notmatch '^(200|301|302|403)$') -and ($i.Code -notmatch '^(200|301|302)$') -and ($b.Code -match '^(200|301|302)$')
+        Log ('TEST9 ' + $(if ($pass) { 'PASS' } else { 'FAIL' }) + ' claude=' + $c.Code + ' ipify=' + $i.Code + ' baidu=' + $b.Code)
+    } catch {
+        Log ('TEST9 FAIL could not add block rule: ' + $_.Exception.Message)
+        $pass = $false
+    } finally {
+        Get-NetFirewallRule -Group $grp -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+        $left = @(Get-NetFirewallRule -Group $grp -ErrorAction SilentlyContinue).Count
+        Log ('TEST9 block rule removed left=' + $left)
+        $ok = Wait-Egress 'https://www.google.com/generate_204' 90
+        Log ('TEST9 restored=' + $ok)
+    }
+    return $pass
+}
+
 function Test-9 {
     Log 'TEST9 start'
+    $exit = Get-ExitInfo
+    if ($exit.Mode -eq 'direct') { return (Test-9Direct $exit) }
     if (-not $script:pipeName) { Log 'TEST9 SKIP no pipe'; return $false }
-    # Accept both the Chinese (跳板/死节点) and the English example profile
-    # (Jump/Dead) names, so a fresh machine needs no extra parameters.
+    # Accept the residential's dialer-proxy group plus the Chinese (跳板/死节点)
+    # and the English example profile (Jump/Dead) names, so a fresh machine
+    # needs no extra parameters.
     $r = $null
     $gpath = ''
-    foreach ($g in @($JumpGroup, '跳板', 'Jump') | Select-Object -Unique) {
+    foreach ($g in @($JumpGroup, $exit.Dialer, '跳板', 'Jump') | Where-Object { $_ } | Select-Object -Unique) {
         $try = Invoke-Pipe ('/proxies/' + $g)
         if ($try.Status -match '200') { $r = $try; $gpath = '/proxies/' + $g; break }
     }
@@ -186,6 +260,7 @@ function Test-10 {
 Log 'disruptive start'
 $script:pipeName = ''
 $script:secret = ''
+$script:cfgText = ''
 Get-PipeInfo
 $results = @()
 if ($Only -eq 'all' -or $Only -eq '11') { $results += [pscustomobject]@{ Name = '11'; Pass = (Test-11) } }

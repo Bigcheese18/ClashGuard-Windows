@@ -1,0 +1,119 @@
+# ClashGuard example profile — DIRECT mode: this machine connects straight to
+# the residential SOCKS5, with no jump node in front of it. Use
+# config/guard.example.yaml (chained mode) if your residential provider cannot
+# be reached directly from your network.
+# Replace every placeholder in angle brackets (e.g. <RESIDENTIAL_HOST>) with your own values.
+# Generated from config/guard.example.yaml: keep rule-providers/rules/dns/tun in sync.
+# This file contains NO real credentials, servers or subscription URLs.
+mixed-port: 7897
+allow-lan: false
+mode: rule
+log-level: info
+ipv6: false
+
+proxies:
+  # No dialer-proxy: the core dials the residential server directly.
+  - name: "ResidentialSOCKS5"
+    type: socks5
+    server: "<RESIDENTIAL_HOST>"
+    port: <RESIDENTIAL_PORT>
+    username: "<RESIDENTIAL_USERNAME>"
+    password: "<RESIDENTIAL_PASSWORD>"
+    udp: false
+
+proxy-groups:
+  - name: "Overseas"
+    type: select
+    proxies:
+      - "ResidentialSOCKS5"
+
+# China domain / China IP lists from Loyalsoldier/clash-rules, refreshed daily.
+# Downloaded DIRECT on first start into the ruleset folder of the Clash Verge data dir.
+rule-providers:
+  loyalsoldier-direct:
+    type: http
+    behavior: domain
+    url: "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/direct.txt"
+    path: ./ruleset/loyalsoldier-direct.yaml
+    interval: 86400
+    proxy: DIRECT
+  loyalsoldier-cncidr:
+    type: http
+    behavior: ipcidr
+    url: "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/cncidr.txt"
+    path: ./ruleset/loyalsoldier-cncidr.yaml
+    interval: 86400
+    proxy: DIRECT
+
+rules:
+  - DOMAIN-SUFFIX,claude.ai,Overseas
+  - DOMAIN-SUFFIX,claude.com,Overseas
+  - DOMAIN-SUFFIX,anthropic.com,Overseas
+  - DOMAIN-SUFFIX,claudeusercontent.com,Overseas
+  - DOMAIN-SUFFIX,claudemcpclient.com,Overseas
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,169.254.0.0/16,DIRECT,no-resolve
+  - IP-CIDR,100.64.0.0/10,DIRECT,no-resolve
+  # Local apps that connect to the residential SOCKS5 directly (anti-detect
+  # browsers such as AdsPower, etc.) must reach the residential server
+  # directly, like the core does. Otherwise the final MATCH sends that
+  # connection back into the residential proxy itself and the SOCKS5 handshake
+  # is closed. If your provider gives you a hostname, replace the next line
+  # with DOMAIN,<RESIDENTIAL_HOST>,DIRECT.
+  - IP-CIDR,<RESIDENTIAL_IP>/32,DIRECT,no-resolve
+  - DOMAIN-SUFFIX,bilibili.com,DIRECT
+  - DOMAIN-SUFFIX,bilivideo.com,DIRECT
+  - DOMAIN-SUFFIX,hdslb.com,DIRECT
+  - DOMAIN-SUFFIX,weixin.qq.com,DIRECT
+  - DOMAIN-SUFFIX,wechat.com,DIRECT
+  - DOMAIN-SUFFIX,weixin.com,DIRECT
+  - DOMAIN-SUFFIX,wx.qq.com,DIRECT
+  # Overseas list MUST come before the China lists: the China lists contain some
+  # overseas tracking domains (googletagmanager, doubleclick ...).
+  - GEOSITE,geolocation-!cn,Overseas
+  - RULE-SET,loyalsoldier-direct,DIRECT
+  - RULE-SET,loyalsoldier-cncidr,DIRECT,no-resolve
+  - GEOSITE,cn,DIRECT
+  - GEOIP,CN,DIRECT,no-resolve
+  - MATCH,Overseas
+
+dns:
+  enable: true
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - '*.lan'
+    - '*.local'
+    - '*.arpa'
+    - geosite:private
+    - geosite:cn
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  nameserver:
+    - https://1.1.1.1/dns-query#Overseas
+    - https://8.8.8.8/dns-query#Overseas
+  nameserver-policy:
+    geosite:cn:
+      - https://dns.alidns.com/dns-query
+      - https://doh.pub/dns-query
+  proxy-server-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  direct-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+
+tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  strict-route: true
+  auto-detect-interface: true
+  dns-hijack:
+    - any:53
+  dns-mode: hijack
