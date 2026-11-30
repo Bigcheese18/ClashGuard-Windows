@@ -191,7 +191,7 @@ ClashGuard-Windows/
 | Red ! | Leak detected (overseas site sees a CN IP), or the firewall is not in block mode |
 | Grey — | Not deployed |
 
-- Click for details (firewall, TUN, Clash Verge service, watchdog, CN/overseas exit IP); right-click for: manage nodes, turn protection off/on, roll back to pre-deploy, run tests 1-8, export diagnostics, offline help.
+- Click for details (firewall, TUN, Clash Verge service, watchdog, CN/overseas exit IP); Windows 11 hides new tray icons under "^"; if you cannot find it, run `ClashGuard.exe` again to open the status panel, which has "管理节点" (manage nodes) and "更多功能" (the whole right-click menu). Right-click for: manage nodes, turn protection off/on, roll back to pre-deploy, run tests 1-8, export diagnostics, offline help.
 - The tray itself never runs as admin; off/on/roll back each ask for UAC, and a runner window shows the script log live and a verdict at the end.
 - Problems: "Export diagnostics" puts a zip on the Desktop; attach it to a GitHub issue. It contains no profile; passwords, node addresses and the user name are replaced, public IPs keep only the first two octets.
 - After a successful deploy, `deploy.ps1` puts a `ClashGuard 恢复网络` shortcut on the Desktop. Offline and the tray won't open: double-click it and choose Yes in UAC.

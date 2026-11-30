@@ -320,6 +320,15 @@ namespace ClashGuard
 
         public LocalState Local { get { return _local; } }
 
+        /// <summary>
+        /// The tray's right-click menu, opened under a button in the status panel. Windows 11
+        /// hides new tray icons under "^", so many people only ever see the panel.
+        /// </summary>
+        public void ShowMenu(Control anchor)
+        {
+            _menu.Show(anchor, new Point(0, anchor.Height));
+        }
+
         public void ToggleProtection(IWin32Window owner)
         {
             LocalState l = _local;

@@ -88,6 +88,17 @@ namespace ClashGuard
             buttons.Controls.Add(_diag);
             root.Controls.Add(buttons);
 
+            // Second row: what the tray's right-click menu offers, for people who never find
+            // the tray icon (Windows 11 hides it under "^").
+            var more = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 4, 0, 0) };
+            var nodes = new Button { Text = "管理节点（加跳板 / 换住宅）", AutoSize = true };
+            nodes.Click += (s, e) => _app.ShowNodes();
+            var menu = new Button { Text = "更多功能 ▾", AutoSize = true };
+            menu.Click += (s, e) => _app.ShowMenu(menu);
+            more.Controls.Add(nodes);
+            more.Controls.Add(menu);
+            root.Controls.Add(more);
+
             _help = new LinkLabel { Text = "断网了怎么办？", AutoSize = true, Margin = Ui.Pad(2, 8, 0, 0) };
             _help.LinkClicked += (s, e) => _app.ShowOfflineHelp(this);
             root.Controls.Add(_help);
