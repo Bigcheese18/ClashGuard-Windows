@@ -50,7 +50,7 @@ namespace ClashGuard
             _menu.Items.Add("管理节点（加跳板 / 换住宅）…", null, (s, e) => ShowNodes());
             _menu.Items.Add("立即检查", null, (s, e) => RefreshNow());
             _menu.Items.Add(new ToolStripSeparator());
-            _miOff = new ToolStripMenuItem("关闭断网保护（临时）", null, (s, e) => RunAction(ScriptAction.Off(), null));
+            _miOff = new ToolStripMenuItem("关闭断网保护（临时）", null, (s, e) => TurnOff(null));
             _miOn = new ToolStripMenuItem("开启断网保护", null, (s, e) => TurnOn(null));
             _miRestore = new ToolStripMenuItem("恢复到部署前…", null, (s, e) => ConfirmRestore(null));
             _menu.Items.Add(_miOff);
@@ -333,8 +333,29 @@ namespace ClashGuard
         {
             LocalState l = _local;
             bool on = l != null && l.Deployed && !l.OffFlag && l.FirewallBlock;
-            if (on) RunAction(ScriptAction.Off(), owner);
+            if (on) TurnOff(owner);
             else TurnOn(owner);
+        }
+
+        /// <summary>
+        /// Asks before turning protection off: once UAC is accepted the script cannot be
+        /// stopped midway (it is rewriting the firewall). "No" is the default button.
+        /// </summary>
+        public bool ConfirmOff(IWin32Window owner)
+        {
+            DialogResult r = MessageBox.Show(owner,
+                "确定要关闭断网保护吗？\n\n" +
+                "关闭以后，代理一旦断开，所有程序会直接用你的真实 IP 上网，不会再自动断网。\n\n" +
+                "• 接下来会弹管理员确认（UAC），点「是」后马上开始执行，中途不能停。\n" +
+                "• 关完如果发现点错了，执行窗口里有「重新开启保护」，大约 1-2 分钟恢复。\n\n" +
+                "只是上不了网的话，先试试打开 Clash Verge 等 1 分钟。",
+                "ClashGuard · ⚠ 关闭断网保护", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            return r == DialogResult.Yes;
+        }
+
+        public void TurnOff(IWin32Window owner)
+        {
+            if (ConfirmOff(owner)) RunAction(ScriptAction.Off(), owner);
         }
 
         /// <summary>Re-enable an existing deploy, or start the wizard on a fresh machine.</summary>
@@ -417,6 +438,12 @@ namespace ClashGuard
             }
             _runner = new RunnerForm(a);
             _runner.ExportDiagnostics = () => ExportDiagnostics(_runner);
+            if (a.Key == "off")
+            {
+                // Undo for a misclick: offered once protection is off.
+                _runner.FollowUpText = "点错了？重新开启保护";
+                _runner.FollowUp = () => TurnOn(null);
+            }
             _runner.Finished += r =>
             {
                 RefreshNow();

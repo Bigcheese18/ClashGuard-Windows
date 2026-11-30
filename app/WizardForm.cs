@@ -269,7 +269,7 @@ namespace ClashGuard
             _p0Init = CheckLabel();
             _p0InitBtn = Btn("打开一次 Clash Verge", (s, e) => OpenClashVerge());
             _p0Protect = CheckLabel();
-            _p0OffBtn = Btn("关闭保护", (s, e) => RunAndRefresh(ScriptAction.Off()));
+            _p0OffBtn = Btn("关闭保护", (s, e) => { if (_app == null || _app.ConfirmOff(this)) RunAndRefresh(ScriptAction.Off()); });
             p.Controls.Add(_p0Location);
             p.Controls.Add(Row(_p0Folder));
             p.Controls.Add(_p0Verge);

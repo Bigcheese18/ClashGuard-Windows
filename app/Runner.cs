@@ -75,7 +75,7 @@ namespace ClashGuard
             {
                 Key = "off", Title = "关闭断网保护", Script = Paths.OffScript, Elevated = true, MustNotInterrupt = true,
                 Running = "正在关闭断网保护，恢复原来的防火墙设置…",
-                Success = "已关闭。网络恢复成部署前的防火墙设置，Clash Verge 照常可用。\n注意：现在代理一挂，程序会直接用真实 IP 上网。",
+                Success = "已关闭。网络恢复成部署前的防火墙设置，Clash Verge 照常可用。\n注意：现在代理一挂，程序会直接用真实 IP 上网。点错了的话，点下面的「重新开启保护」。",
                 Failure = "关闭没有完成。脚本出错时会自动把出站放开，先试试能不能上网。",
             };
         }
@@ -155,6 +155,7 @@ namespace ClashGuard
         readonly ListView _tests;
         readonly Button _close;
         readonly Button _diag;
+        readonly Button _followUp;
         readonly Timer _timer;
         readonly StringBuilder _all = new StringBuilder();
         readonly Decoder _decoder = new UTF8Encoding(false).GetDecoder();
@@ -167,6 +168,9 @@ namespace ClashGuard
         public int? ExitCode { get; private set; }
         public event Action<RunnerForm> Finished;
         public Action ExportDiagnostics;
+        /// <summary>Optional next step offered after success (e.g. turn protection back on after "off").</summary>
+        public string FollowUpText;
+        public Action FollowUp;
 
         public RunnerForm(ScriptAction action)
         {
@@ -206,7 +210,15 @@ namespace ClashGuard
             _close.Click += (s, e) => Close();
             _diag = new Button { Text = "导出诊断包", AutoSize = true, Visible = false };
             _diag.Click += (s, e) => { if (ExportDiagnostics != null) ExportDiagnostics(); };
+            _followUp = new Button { AutoSize = true, Visible = false, Font = Ui.Bold };
+            _followUp.Click += (s, e) =>
+            {
+                Action next = FollowUp;
+                Close(); // the tray allows one runner at a time, so close this one first
+                if (next != null) next();
+            };
             buttons.Controls.Add(_close);
+            buttons.Controls.Add(_followUp);
             buttons.Controls.Add(_diag);
 
             Controls.Add(_log);
@@ -381,6 +393,11 @@ namespace ClashGuard
             _status.ForeColor = ok ? Icons.Green : (code == null ? SystemColors.ControlText : Icons.Red);
             _close.Enabled = true;
             _diag.Visible = code != null && !ok;
+            if (ok && FollowUp != null && !string.IsNullOrEmpty(FollowUpText))
+            {
+                _followUp.Text = FollowUpText;
+                _followUp.Visible = true;
+            }
             App.Log("run " + _action.Key + " done code=" + (code.HasValue ? code.Value.ToString() : "none"));
             if (Finished != null) Finished(this);
         }
