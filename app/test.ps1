@@ -87,6 +87,66 @@ foreach ($k in $mustFail.Keys) {
     $r = Invoke-Case $k $mustFail[$k]
     if ($r.Code -eq 0) { Write-Host "FAIL $k : expected an error"; $fail++ } else { Write-Host "PASS $k (rejected: $((Get-Content ($r.Out + '.error.txt') -Raw -Encoding UTF8).Trim()))" }
 }
+
+# Node manager ("管理节点", --edit-profile): edits applied to the profiles generated
+# above and to testdata\cn-profile.yaml (Chinese group names, unquoted, like an
+# AI deploy). Each case checks the masked summary and, when available, the core.
+function Invoke-Edit([string]$name, [string]$in, [string[]]$ops) {
+    $opsFile = Join-Path $work "$name.ops"
+    $out = Join-Path $work "$name.yaml"
+    Set-Content -LiteralPath $opsFile -Value $ops -Encoding UTF8
+    $psi = New-Object System.Diagnostics.ProcessStartInfo($exe, ('--edit-profile "' + $opsFile + '" "' + $in + '" "' + $out + '"'))
+    $psi.UseShellExecute = $false
+    $p = [System.Diagnostics.Process]::Start($psi)
+    if (-not $p.WaitForExit(30000)) { $p.Kill(); return @{ Code = -1; Out = $out } }
+    return @{ Code = $p.ExitCode; Out = $out }
+}
+$chainYaml = Join-Path $work 'chain-hy2-vless-reality.yaml'
+$directYaml = Join-Path $work 'direct-domain.yaml'
+$cnYaml = Join-Path $app 'testdata\cn-profile.yaml'
+$edits = [ordered]@{
+    'edit-add-jump-and-routes' = @($chainYaml,
+        @('add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ', 'add-route=198.51.100.20', 'add-route=res2.example.com', 'add-route=203.0.113.9:1080:a:b'),
+        @('jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),TJ\(trojan\),Dead\(dead\)$', 'routes=192\.x\.x\.5\(exit\),198\.x\.x\.20,\*\.example\.com,203\.x\.x\.9$'))
+    'edit-duplicate-name-gets-suffix' = @($chainYaml, @('add-jump=hysteria2://x@other.example.com:443#VLESS-R'), @('jumps=.*,VLESS-R-2\(hysteria2\),Dead\(dead\)$'))
+    'edit-remove-jump' = @($chainYaml, @('remove-jump=VLESS-R'), @('jumps=HY2 Tokyo\(hysteria2\),Dead\(dead\)$'))
+    'edit-exit-keeps-old-route' = @($chainYaml, @('exit=203.0.113.50:2080:u2:p2'), @('mode=chain', 'exit=203\.x\.x\.50:2080 user=set', 'routes=192\.x\.x\.5,203\.x\.x\.50\(exit\)$'))
+    'edit-direct' = @($directYaml, @('add-route=198.51.100.30', 'exit=198.51.100.31:1080'), @('mode=direct', 'user=none', 'routes=\*\.example\.com,198\.x\.x\.30,198\.x\.x\.31\(exit\)$'))
+    'edit-cn-profile' = @($cnYaml,
+        @('add-jump=ss://YWVzLTI1Ni1nY206c2VjcmV0@198.51.100.7:8388#SS-new', 'add-route=198.51.100.88', 'exit=203.0.113.60:9000:x:y', 'remove-jump=Gold'),
+        @('mode=chain', 'jumps=[^,]+\(vless\),SS-new\(ss\),[^,]+\(dead\)$', 'routes=192\.x\.x\.77,198\.x\.x\.88,203\.x\.x\.60\(exit\)$'))
+}
+$editMustFail = [ordered]@{
+    'edit-last-jump' = @($chainYaml, @('remove-jump=VLESS-R', 'remove-jump=HY2 Tokyo'))
+    'edit-dead-node' = @($chainYaml, @('remove-jump=Dead'))
+    'edit-exit-route' = @($chainYaml, @('remove-route=192.0.2.5'))
+    'edit-lan-route' = @($chainYaml, @('add-route=192.168.1.5'))
+    'edit-same-server' = @($chainYaml, @('add-jump=hysteria2://other@hy.example.com:443#Again'))
+    'edit-direct-jump' = @($directYaml, @('add-jump=hysteria2://x@h.example.com:443#H'))
+}
+foreach ($k in $edits.Keys) {
+    $c = $edits[$k]
+    $r = Invoke-Edit $k $c[0] $c[1]
+    if ($r.Code -ne 0) { Write-Host "FAIL $k : edit exit $($r.Code) $(Get-Content ($r.Out + '.error.txt') -Raw -Encoding UTF8 -ErrorAction SilentlyContinue)"; $fail++; continue }
+    $sum = Get-Content ($r.Out + '.summary.txt') -Encoding UTF8
+    $miss = @($c[2] | Where-Object { -not ($sum -match $_) })
+    if ($miss.Count -gt 0) { Write-Host "FAIL $k : summary does not match $($miss -join ' | ')"; Write-Host ($sum -join "`n"); $fail++; continue }
+    if ($core) {
+        $t = & $core -d $home2 -f $r.Out -t 2>&1 | Out-String
+        if ($t -notmatch 'test is successful') { Write-Host "FAIL $k : core rejected: $(($t -split "`n" | Select-String 'level=(error|fatal)' | Select-Object -Last 1))"; $fail++; continue }
+    }
+    Write-Host "PASS $k"
+}
+$r = Invoke-Edit 'edit-noop' $cnYaml @('check')
+if ($r.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($cnYaml))) {
+    Write-Host 'FAIL edit-noop : output differs from input without any edit'; $fail++
+} else { Write-Host 'PASS edit-noop (byte-identical)' }
+foreach ($k in $editMustFail.Keys) {
+    $c = $editMustFail[$k]
+    $r = Invoke-Edit $k $c[0] $c[1]
+    if ($r.Code -eq 0) { Write-Host "FAIL $k : expected an error"; $fail++ } else { Write-Host "PASS $k (rejected: $((Get-Content ($r.Out + '.error.txt') -Raw -Encoding UTF8).Trim()))" }
+}
+
 if ($fail -gt 0) { Write-Host "$fail failed"; exit 1 }
 Write-Host 'all passed'
 exit 0

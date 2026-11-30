@@ -133,7 +133,9 @@ foreach ($n in $allowNames) { if ($n) { Set-NetFirewallRule -Name $n -Enabled Tr
 $svcFile = Join-Path $guardDir 'firewall-services-original.json'
 if (Test-Path -LiteralPath $svcFile) {
     try {
-        foreach ($s in @(Get-Content -LiteralPath $svcFile -Raw -Encoding UTF8 | ConvertFrom-Json)) {
+        # Assign first: in PS 5.1, @(... | ConvertFrom-Json) wraps the whole array as ONE item.
+        $svcs = Get-Content -LiteralPath $svcFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($s in @($svcs)) {
             if (([int]$s.Status -eq 4 -or [string]$s.Status -eq 'Running') -and (Get-Service -Name $s.Name -ErrorAction SilentlyContinue)) {
                 Start-Service -Name $s.Name -ErrorAction SilentlyContinue
             }

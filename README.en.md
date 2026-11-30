@@ -124,8 +124,10 @@ ClashGuard-Windows/
 ├─ AI_DEPLOY.md / .en.md        Runbook for the AI (steps, success criteria, don'ts)
 ├─ app/                         Tray app ClashGuard.exe (C#, .NET Framework 4.8, built into Win10/11)
 │  ├─ build.ps1                 Build and package into dist\ClashGuard\ plus a zip
-│  ├─ test.ps1                  Regression test: fake links → profile → validated by the mihomo core
+│  ├─ test.ps1                  Regression test: fake links → profile / node-manager edits → validated by the mihomo core
 │  ├─ WizardForm.cs             Deploy wizard (the AI_DEPLOY.md steps, clicked through)
+│  ├─ NodesForm.cs              Node manager: add/remove jumps, switch the residential exit, residential addresses used by anti-detect browsers (protection stays on)
+│  ├─ ProfileEditor.cs          Edits the nodes and residential rules of the current profile in place; every other line is kept
 │  ├─ LinkParser.cs             Parses share links (hysteria2 / vless+REALITY / trojan / ss / vmess) and residential SOCKS5
 │  ├─ ProfileBuilder.cs         Fills the config/ template (rules, DNS, TUN kept as is)
 │  ├─ Probe.cs                  Reads state: firewall, TUN, service, watchdog, CN/overseas exit IP
@@ -177,6 +179,7 @@ ClashGuard-Windows/
 
 - Get it: from GitHub Releases once published; for now build it: `powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1` (needs the .NET SDK); output in `dist\ClashGuard\`.
 - Deploy wizard (tray menu "部署向导"; opens by itself on a fresh machine): checks (installs Clash Verge via winget if missing) → chained or direct → paste jump share links and the residential `host:port:user:pass` → builds the profile and validates it with Clash Verge's core → writes it into Clash Verge → walks you through service + TUN (auto-checks five readiness items) → turns the kill switch on (tests 1-8) → optional disruptive tests 9-11. Every step runs the same repo scripts, so the result matches an AI deploy.
+- Node manager (tray menu "管理节点"): paste a share link to add a jump, remove jumps, paste `host:port:user:pass` to switch the residential exit, and add other residential addresses that anti-detect browsers such as AdsPower connect to (so those connections go through the jump). No file editing and no need to turn protection off: on save it validates with the core, backs up the profile, restarts Clash Verge to load it, then checks egress and the new jumps' latency; if egress fails for 90 seconds it offers a one-click rollback. Only the nodes, the residential and those residential rules change; every other line stays as it was.
 - **Do not run it from the Desktop.** Kingsoft Antivirus (金山毒霸) and similar products box in programs on the Desktop and every script they start (no firewall API, no Clash core pipe). Put the whole folder somewhere like `D:\ClashGuard`; the app warns when it detects this.
 - The shield colour is the status:
 
@@ -188,7 +191,7 @@ ClashGuard-Windows/
 | Red ! | Leak detected (overseas site sees a CN IP), or the firewall is not in block mode |
 | Grey — | Not deployed |
 
-- Click for details (firewall, TUN, Clash Verge service, watchdog, CN/overseas exit IP); right-click for: turn protection off/on, roll back to pre-deploy, run tests 1-8, export diagnostics, offline help.
+- Click for details (firewall, TUN, Clash Verge service, watchdog, CN/overseas exit IP); right-click for: manage nodes, turn protection off/on, roll back to pre-deploy, run tests 1-8, export diagnostics, offline help.
 - The tray itself never runs as admin; off/on/roll back each ask for UAC, and a runner window shows the script log live and a verdict at the end.
 - Problems: "Export diagnostics" puts a zip on the Desktop; attach it to a GitHub issue. It contains no profile; passwords, node addresses and the user name are replaced, public IPs keep only the first two octets.
 - After a successful deploy, `deploy.ps1` puts a `ClashGuard 恢复网络` shortcut on the Desktop. Offline and the tray won't open: double-click it and choose Yes in UAC.

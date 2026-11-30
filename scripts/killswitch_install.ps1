@@ -172,8 +172,8 @@ try {
         foreach ($n in $allowNames) { if ($n) { Set-NetFirewallRule -Name $n -Enabled True -ErrorAction SilentlyContinue } }
         $svcFile = Join-Path $guard 'firewall-services-original.json'
         if (Test-Path -LiteralPath $svcFile) {
-            $svcs = @(Get-Content -LiteralPath $svcFile -Raw -Encoding UTF8 | ConvertFrom-Json)
-            foreach ($s in $svcs) { if (([int]$s.Status -eq 4 -or [string]$s.Status -eq 'Running')) { Start-Service -Name $s.Name -ErrorAction SilentlyContinue } }
+            $svcs = Get-Content -LiteralPath $svcFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($s in @($svcs)) { if (([int]$s.Status -eq 4 -or [string]$s.Status -eq 'Running')) { Start-Service -Name $s.Name -ErrorAction SilentlyContinue } }
         }
     }
     exit 1

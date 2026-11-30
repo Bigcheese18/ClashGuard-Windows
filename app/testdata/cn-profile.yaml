@@ -1,0 +1,59 @@
+# Test fixture for app/test.ps1: shaped like an AI-deployed profile (unquoted
+# Chinese group names 跳板 / 死节点 / 海外出口). Fake addresses and keys only.
+mixed-port: 7897
+mode: rule
+ipv6: false
+
+proxies:
+  - name: Gold
+    type: hysteria2
+    server: 198.51.100.1
+    port: 8443
+    password: abc
+    sni: a.example.com
+    skip-cert-verify: false
+  - name: 陈-REALITY
+    type: vless
+    server: 198.51.100.2
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    network: tcp
+    tls: true
+    servername: www.microsoft.com
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: zHMiucPX2IoJ1sBsU26BgttCd7fV_aVOz71OD_GNvwM
+      short-id: ab12
+    flow: xtls-rprx-vision
+  - name: 住宅SOCKS5
+    type: socks5
+    server: 192.0.2.77
+    port: 8476
+    username: u
+    password: p
+    udp: false
+    dialer-proxy: 跳板
+  - name: 死节点
+    type: socks5
+    server: 127.0.0.1
+    port: 1
+    udp: false
+
+proxy-groups:
+  - name: 跳板
+    type: select
+    proxies:
+      - Gold
+      - 陈-REALITY
+      - 死节点
+  - name: 海外出口
+    type: select
+    proxies:
+      - 住宅SOCKS5
+
+rules:
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,192.0.2.77/32,跳板,no-resolve
+  - DOMAIN-KEYWORD,mirrorakam,DIRECT
+  - GEOIP,CN,DIRECT,no-resolve
+  - MATCH,海外出口

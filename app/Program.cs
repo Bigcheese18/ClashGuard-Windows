@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -17,6 +18,16 @@ namespace ClashGuard
             // ClashGuard.exe --make-profile <input.txt> <out.yaml>: build a profile without installing it.
             // input.txt lines: mode=chain|direct, jump=<share link> (0-2), residential=<host:port:user:pass>
             if (args.Length >= 3 && args[0] == "--make-profile") return MakeProfile(args[1], args[2]);
+
+            // ClashGuard.exe --edit-profile <ops.txt> <in.yaml> <out.yaml>: run the node manager's edits
+            // without touching Clash Verge. ops.txt lines: add-jump=<link>, remove-jump=<name>,
+            // exit=<host:port:user:pass>, add-route=<host>, remove-route=<host>. Writes <out>.summary.txt
+            // (no credentials, addresses masked) or <out>.error.txt.
+            if (args.Length >= 4 && args[0] == "--edit-profile") return EditProfile(args[1], args[2], args[3]);
+
+            // ClashGuard.exe --preview-nodes <profile.yaml> [<out.png> [ops.txt]]: the node manager
+            // without the tray; never writes. With a png path it renders one screenshot and exits.
+            if (args.Length >= 2 && args[0] == "--preview-nodes") return PreviewNodes(args);
 
             // ClashGuard.exe --diagnostics <dir>: write the diagnostics zip into <dir> and exit.
             if (args.Length >= 2 && args[0] == "--diagnostics")
@@ -116,6 +127,77 @@ namespace ClashGuard
                 try { File.WriteAllText(output + ".error.txt", e.Message); } catch { }
                 return 1;
             }
+        }
+
+        static int EditProfile(string opsFile, string input, string output)
+        {
+            try
+            {
+                var ed = ProfileEditor.Load(input);
+                foreach (string raw in File.ReadAllLines(opsFile))
+                {
+                    string line = raw.Trim();
+                    int eq = line.IndexOf('=');
+                    if (line.Length == 0 || line.StartsWith("#") || eq < 0) continue;
+                    string k = line.Substring(0, eq).Trim(), v = line.Substring(eq + 1).Trim();
+                    if (k == "add-jump") ed.AddJump(LinkParser.ParseJump(v));
+                    else if (k == "remove-jump") ed.RemoveJump(v);
+                    else if (k == "exit") ed.ReplaceExit(LinkParser.ParseResidential(v));
+                    else if (k == "add-route") ed.AddRoute(v);
+                    else if (k == "remove-route") ed.RemoveRoute(v);
+                    else if (k != "check") throw new FormatException("unknown op " + k);
+                }
+                if (ed.Problem != null) throw new InvalidOperationException(ed.Problem);
+                File.WriteAllBytes(output, ed.ToBytes());
+                var sb = new System.Text.StringBuilder();
+                sb.AppendLine("mode=" + (ed.Chain ? "chain" : "direct"));
+                sb.AppendLine("exitGroup=" + ed.ExitGroup + " exitName=" + ed.ExitName);
+                sb.AppendLine("exit=" + Mask(ed.ExitHost) + ":" + ed.ExitPort + " user=" + (string.IsNullOrEmpty(ed.ExitUser) ? "none" : "set"));
+                sb.AppendLine("jumpGroup=" + ed.JumpGroup + (ed.JumpProblem != null ? " problem=" + ed.JumpProblem : ""));
+                sb.AppendLine("jumps=" + string.Join(",", ed.Jumps.Select(j => j.Name + "(" + (j.Dead ? "dead" : j.Type) + ")")));
+                sb.AppendLine("routes=" + string.Join(",", ed.Routes.Select(r => Mask(r.Host) + (r.IsExit ? "(exit)" : ""))));
+                sb.AppendLine("changes=" + ed.Changes.Count);
+                File.WriteAllText(output + ".summary.txt", sb.ToString(), new System.Text.UTF8Encoding(false));
+                return 0;
+            }
+            catch (Exception e)
+            {
+                try { File.WriteAllText(output + ".error.txt", e.Message, new System.Text.UTF8Encoding(false)); } catch { }
+                return 1;
+            }
+        }
+
+        static string Mask(string host)
+        {
+            if (string.IsNullOrEmpty(host)) return "";
+            if (ProfileEditor.IsIPv4(host)) { string[] p = host.Split('.'); return p[0] + ".x.x." + p[3]; }
+            int d = host.IndexOf('.');
+            return d > 0 ? "*" + host.Substring(d) : "*";
+        }
+
+        static int PreviewNodes(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            NodesForm f = NodesForm.Preview(args[1]);
+            if (args.Length < 3)
+            {
+                Application.Run(f);
+                return 0;
+            }
+            f.StartPosition = FormStartPosition.Manual;
+            f.Location = new System.Drawing.Point(-20000, -20000);
+            f.Show();
+            Application.DoEvents();
+            if (args.Length >= 4) f.PreviewEdits(File.ReadAllLines(args[3]));
+            Application.DoEvents();
+            using (var bmp = new System.Drawing.Bitmap(f.Width, f.Height))
+            {
+                f.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, f.Width, f.Height));
+                bmp.Save(args[2], System.Drawing.Imaging.ImageFormat.Png);
+            }
+            f.Close();
+            return 0;
         }
 
         static int SelfTest(string outFile)

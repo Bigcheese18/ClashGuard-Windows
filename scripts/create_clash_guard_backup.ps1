@@ -122,7 +122,8 @@ if (Test-Path -LiteralPath $allowFile) {
 $svcFile = Join-Path $guardDir 'firewall-services-original.json'
 if (Test-Path -LiteralPath $svcFile) {
     try {
-        foreach ($s in @(Get-Content -LiteralPath $svcFile -Raw -Encoding UTF8 | ConvertFrom-Json)) {
+        $svcs = Get-Content -LiteralPath $svcFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($s in @($svcs)) {
             if ([int]$s.Status -eq 4 -or [string]$s.Status -eq 'Running') { Start-Service -Name $s.Name -ErrorAction SilentlyContinue }
         }
         Log 'dynamic-allow services restored'

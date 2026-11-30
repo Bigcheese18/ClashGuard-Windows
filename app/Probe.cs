@@ -143,6 +143,39 @@ namespace ClashGuard
             return t.InvokeMember(name, BindingFlags.GetProperty, null, o, args);
         }
 
+        /// <summary>
+        /// Calls <paramref name="visit"/> for each rule of an INetFwRules collection,
+        /// releasing every rule and the enumerator. Do not foreach over the collection:
+        /// that never releases the enumerator, which holds a native copy of all rules
+        /// (about 3.5 MB per call; gigabytes a day at the 10-second status refresh).
+        /// Exceptions from <paramref name="visit"/> skip that rule.
+        /// </summary>
+        public static void EachRule(object rules, Action<object> visit)
+        {
+            object enumerator = null;
+            try
+            {
+                enumerator = rules.GetType().InvokeMember("_NewEnum", BindingFlags.GetProperty, null, rules, null);
+                var adapter = enumerator as ICustomAdapter;
+                if (adapter != null) enumerator = adapter.GetUnderlyingObject();
+                var ev = (System.Runtime.InteropServices.ComTypes.IEnumVARIANT)enumerator;
+                var buf = new object[1];
+                while (ev.Next(1, buf, IntPtr.Zero) == 0)
+                {
+                    object r = buf[0];
+                    buf[0] = null;
+                    if (r == null) continue;
+                    try { visit(r); }
+                    catch { }
+                    finally { Marshal.ReleaseComObject(r); }
+                }
+            }
+            finally
+            {
+                if (enumerator != null && Marshal.IsComObject(enumerator)) Marshal.ReleaseComObject(enumerator);
+            }
+        }
+
         static void ReadFirewall(LocalState s)
         {
             Type t = Type.GetTypeFromProgID("HNetCfg.FwPolicy2");
@@ -166,19 +199,19 @@ namespace ClashGuard
                 s.FirewallDetail = sb.ToString();
 
                 int guard = 0, other = 0;
-                dynamic rules = GetProp(t, pol, "Rules");
-                foreach (dynamic r in rules)
+                object rules = GetProp(t, pol, "Rules");
+                try
                 {
-                    try
+                    EachRule(rules, r =>
                     {
-                        string g = r.Grouping as string;
+                        Type rt = r.GetType();
+                        string g = GetProp(rt, r, "Grouping") as string;
                         if (g == "ClashGuard") guard++;
-                        else if ((int)r.Direction == 2 && (int)r.Action == 1 && (bool)r.Enabled && g != "ClashGuardRepair") other++;
-                    }
-                    catch { }
-                    finally { if (r != null) Marshal.ReleaseComObject(r); }
+                        else if (Convert.ToInt32(GetProp(rt, r, "Direction")) == 2 && Convert.ToInt32(GetProp(rt, r, "Action")) == 1 &&
+                                 Convert.ToBoolean(GetProp(rt, r, "Enabled")) && g != "ClashGuardRepair") other++;
+                    });
                 }
-                Marshal.ReleaseComObject(rules);
+                finally { Marshal.ReleaseComObject(rules); }
                 s.GuardRules = guard;
                 s.OtherOutboundAllow = other;
             }

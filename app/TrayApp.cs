@@ -46,7 +46,8 @@ namespace ClashGuard
             _menu.Items.Add(_miHeadline);
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add("打开状态面板", null, (s, e) => ShowStatus());
-            _menu.Items.Add("部署向导（第一次用 / 换节点）…", null, (s, e) => ShowWizard());
+            _menu.Items.Add("部署向导（第一次用 / 重新部署）…", null, (s, e) => ShowWizard());
+            _menu.Items.Add("管理节点（加跳板 / 换住宅）…", null, (s, e) => ShowNodes());
             _menu.Items.Add("立即检查", null, (s, e) => RefreshNow());
             _menu.Items.Add(new ToolStripSeparator());
             _miOff = new ToolStripMenuItem("关闭断网保护（临时）", null, (s, e) => RunAction(ScriptAction.Off(), null));
@@ -347,6 +348,27 @@ namespace ClashGuard
             }
             if (_wizard.WindowState == FormWindowState.Minimized) _wizard.WindowState = FormWindowState.Normal;
             _wizard.Activate();
+        }
+
+        NodesForm _nodes;
+
+        public void ShowNodes()
+        {
+            if (_nodes == null || _nodes.IsDisposed)
+            {
+                string err;
+                string path = ProfileEditor.CurrentProfilePath(out err);
+                if (path == null)
+                {
+                    MessageBox.Show(err, "ClashGuard · 管理节点", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                _nodes = new NodesForm(this, path);
+                _nodes.FormClosed += (s, e) => { _nodes = null; RefreshNow(); };
+                _nodes.Show();
+            }
+            if (_nodes.WindowState == FormWindowState.Minimized) _nodes.WindowState = FormWindowState.Normal;
+            _nodes.Activate();
         }
 
         void ConfirmRestore(IWin32Window owner)

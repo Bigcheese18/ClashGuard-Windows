@@ -289,11 +289,12 @@ namespace ClashGuard
                 sb.AppendLine();
                 var guard = new List<string>();
                 var other = new List<string>();
-                dynamic rules = GetProp(t, pol, "Rules");
-                foreach (dynamic r in rules)
+                object rules = GetProp(t, pol, "Rules");
+                try
                 {
-                    try
+                    Probe.EachRule(rules, o =>
                     {
+                        dynamic r = o;
                         string g = r.Grouping as string;
                         if (g == "ClashGuard" || g == "ClashGuardRepair")
                         {
@@ -305,11 +306,9 @@ namespace ClashGuard
                         {
                             other.Add((string)r.Name + " | app=" + (r.ApplicationName ?? "-"));
                         }
-                    }
-                    catch { }
-                    finally { if (r != null) Marshal.ReleaseComObject(r); }
+                    });
                 }
-                Marshal.ReleaseComObject(rules);
+                finally { Marshal.ReleaseComObject(rules); }
                 sb.AppendLine("== ClashGuard 规则 (" + guard.Count + ") ==");
                 foreach (string s in guard.OrderBy(x => x)) sb.AppendLine(s);
                 sb.AppendLine();

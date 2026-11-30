@@ -306,7 +306,7 @@ namespace ClashGuard
             bool on = deployed && !l.OffFlag && l.FirewallBlock;
             SetCheck(_p0Protect, l == null ? (bool?)null : !on,
                 l == null ? "正在检查断网保护状态…" :
-                on ? "断网保护正在运行。要换节点或重新部署，先关闭保护（向导最后会重新开启）" :
+                on ? "断网保护正在运行。要重新部署，先关闭保护（向导最后会重新开启）。只是加跳板、换住宅的话，用托盘菜单「管理节点」，不用关保护" :
                 deployed ? "以前部署过，保护现在是关闭的，可以重新配置" : "还没部署过");
             _p0OffBtn.Parent.Visible = on;
 

@@ -100,8 +100,9 @@ Log ('pre-existing rules re-enabled: ' + $allowNames.Count)
 $svcFile = Join-Path $guard 'firewall-services-original.json'
 if (Test-Path -LiteralPath $svcFile) {
     try {
-        $svcs = @(Get-Content -LiteralPath $svcFile -Raw -Encoding UTF8 | ConvertFrom-Json)
-        foreach ($s in $svcs) {
+        # Assign first: in PS 5.1, @(... | ConvertFrom-Json) wraps the whole array as ONE item.
+        $svcs = Get-Content -LiteralPath $svcFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($s in @($svcs)) {
             # Status serializes as an int (Running=4) in JSON; accept both forms.
             if (([int]$s.Status -eq 4 -or [string]$s.Status -eq 'Running') -and (Get-Service -Name $s.Name -ErrorAction SilentlyContinue)) {
                 Start-Service -Name $s.Name -ErrorAction SilentlyContinue

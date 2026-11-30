@@ -1,0 +1,741 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace ClashGuard
+{
+    /// <summary>One "- ..." entry of a top-level YAML list (proxies or proxy-groups).</summary>
+    sealed class YamlItem
+    {
+        public int Start, End, ContentEnd, Indent;
+        public bool Flow;
+        public readonly Dictionary<string, string> Keys = new Dictionary<string, string>(StringComparer.Ordinal);
+        // proxy-groups only: the "proxies:" member list
+        public readonly List<string> Members = new List<string>();
+        public readonly List<int> MemberLines = new List<int>();
+        public int MembersFlowLine = -1;
+
+        public string Get(string k) { string v; return Keys.TryGetValue(k, out v) ? v : ""; }
+        public string Name { get { return Get("name"); } }
+        public int Port
+        {
+            get { int p; int.TryParse(Get("port"), NumberStyles.Integer, CultureInfo.InvariantCulture, out p); return p; }
+        }
+    }
+
+    sealed class JumpEntry
+    {
+        public string Name = "", Type = "", Server = "";
+        public int Port;
+        public bool Dead, IsProxy;
+
+        public override string ToString()
+        {
+            if (Dead) return Name + "    （验收测试 9 用的死节点，不会被选用，不能删）";
+            if (!IsProxy) return Name + "    （是一个组）";
+            return Name + "    " + Type + " · " + Server + ":" + Port.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    sealed class RouteEntry
+    {
+        public int Line;
+        public string Host = "";
+        public bool IsExit;
+
+        public override string ToString() { return Host + (IsExit ? "    （当前住宅出口，不能删）" : ""); }
+    }
+
+    /// <summary>
+    /// Edits the Clash Verge profile in use, in place: the jump nodes, the
+    /// residential exit, and the rules that send other residential servers (the
+    /// ones anti-detect browsers such as AdsPower connect to directly) through the
+    /// jump. Every other line (rules, DNS, TUN, comments) stays byte-for-byte as it
+    /// was. It reads the block-style YAML that ClashGuard, AI deploys and Clash
+    /// Verge write, and refuses anything it does not recognise instead of guessing.
+    /// </summary>
+    sealed class ProfileEditor
+    {
+        public readonly string FilePath;
+        readonly byte[] _originalBytes;
+        readonly string _newline;
+        readonly bool _bom;
+        readonly List<string> _lines;
+        public readonly List<string> Changes = new List<string>();
+
+        // Analysis, refreshed after every edit.
+        public string Problem { get; private set; }
+        public string JumpProblem { get; private set; }
+        public bool Chain { get; private set; }
+        public string ExitGroup { get; private set; }
+        public string JumpGroup { get; private set; }
+        public string RouteTarget { get; private set; }
+        public string ExitName { get; private set; }
+        public string ExitHost { get; private set; }
+        public int ExitPort { get; private set; }
+        public string ExitUser { get; private set; }
+        public readonly List<JumpEntry> Jumps = new List<JumpEntry>();
+        public readonly List<RouteEntry> Routes = new List<RouteEntry>();
+
+        YamlItem _res;
+        List<YamlItem> _proxies, _groups;
+        readonly List<int> _ruleLines = new List<int>();
+        readonly List<string> _rules = new List<string>();
+        int _rulesKey;
+
+        public bool Dirty { get { return Changes.Count > 0; } }
+
+        public ProfileEditor(string path, byte[] bytes)
+        {
+            FilePath = path;
+            _originalBytes = bytes;
+            _bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+            string text = new UTF8Encoding(false).GetString(bytes, _bom ? 3 : 0, bytes.Length - (_bom ? 3 : 0));
+            _newline = text.Contains("\r\n") ? "\r\n" : "\n";
+            _lines = text.Replace("\r\n", "\n").Split('\n').ToList();
+            Analyze();
+        }
+
+        public static ProfileEditor Load(string path) { return new ProfileEditor(path, File.ReadAllBytes(path)); }
+
+        public string ToText() { return string.Join(_newline, _lines); }
+
+        public byte[] ToBytes()
+        {
+            byte[] body = new UTF8Encoding(false).GetBytes(ToText());
+            if (!_bom) return body;
+            var all = new byte[body.Length + 3];
+            all[0] = 0xEF; all[1] = 0xBB; all[2] = 0xBF;
+            Buffer.BlockCopy(body, 0, all, 3, body.Length);
+            return all;
+        }
+
+        public byte[] OriginalBytes { get { return _originalBytes; } }
+
+        /// <summary>True when the file on disk is no longer what this editor loaded.</summary>
+        public bool ChangedOnDisk()
+        {
+            try { return !File.ReadAllBytes(FilePath).SequenceEqual(_originalBytes); }
+            catch { return true; }
+        }
+
+        // ------------------------------------------------------------ edits
+
+        public void AddJump(JumpNode n)
+        {
+            RequireJumps();
+            foreach (JumpEntry j in Jumps)
+            {
+                if (j.IsProxy && !j.Dead && string.Equals(j.Server, n.Host, StringComparison.OrdinalIgnoreCase) &&
+                    j.Port == n.Port && string.Equals(j.Type, n.Protocol, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("这个跳板已经在列表里了（「" + j.Name + "」）");
+            }
+            var used = new HashSet<string>(AllNames(), StringComparer.OrdinalIgnoreCase);
+            foreach (string r in new[] { "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL" }) used.Add(r);
+            string baseName = Regex.Replace(n.Name ?? "", @"\s+", " ").Trim();
+            if (baseName.Length == 0) baseName = "跳板";
+            if (baseName.Length > 40) baseName = baseName.Substring(0, 40).Trim();
+            string name = baseName;
+            for (int k = 2; used.Contains(name); k++) name = baseName + "-" + k;
+            n.Name = name;
+
+            int indent = _proxies.Count > 0 ? _proxies[0].Indent : 2;
+            List<string> block = n.ToYaml().TrimEnd('\n').Split('\n')
+                .Select(l => new string(' ', indent) + l.Substring(2)).ToList();
+            _lines.InsertRange(JumpInsertPoint(), block);
+            Analyze();
+            AddMember(Group(JumpGroup), name);
+            Analyze();
+            Changes.Add("加跳板「" + name + "」（" + n.Summary + "）");
+        }
+
+        public void RemoveJump(string name)
+        {
+            RequireJumps();
+            JumpEntry e = Jumps.FirstOrDefault(j => j.Name == name);
+            if (e == null) throw new InvalidOperationException("跳板组里没有「" + name + "」");
+            if (e.Dead) throw new InvalidOperationException("「" + name + "」是验收测试 9 用的死节点，不能删");
+            if (Jumps.Count(j => !j.Dead) <= 1) throw new InvalidOperationException("至少要留一个跳板");
+            if (_rules.Any(r => RuleTarget(r) == name))
+                throw new InvalidOperationException("有规则直接指向「" + name + "」，这种配置请在 Clash Verge 里手动改");
+            YamlItem p = e.IsProxy ? Proxy(name) : null;
+            if (p != null && _proxies.Any(x => x != p && x.Get("dialer-proxy") == name))
+                throw new InvalidOperationException("有节点把「" + name + "」当作 dialer-proxy，这种配置请在 Clash Verge 里手动改");
+
+            var deletes = new List<int>();
+            foreach (YamlItem g in _groups)
+            {
+                if (!g.Members.Contains(name)) continue;
+                if (g.Members.Count == 1) throw new InvalidOperationException("组「" + g.Name + "」里只剩「" + name + "」，删了这个组就空了");
+                if (g.MembersFlowLine >= 0) RewriteFlowMembers(g.MembersFlowLine, g.Members.Where(m => m != name).ToList());
+                else for (int i = 0; i < g.Members.Count; i++) if (g.Members[i] == name) deletes.Add(g.MemberLines[i]);
+            }
+            if (p != null) for (int i = p.Start; i < p.ContentEnd; i++) deletes.Add(i);
+            foreach (int i in deletes.Distinct().OrderByDescending(x => x)) _lines.RemoveAt(i);
+            Analyze();
+            Changes.Add("删跳板「" + name + "」");
+        }
+
+        /// <summary>
+        /// Points the residential exit at another SOCKS5. Keeps its name and its
+        /// dialer-proxy, so the exit group, the chain and the tests stay the same.
+        /// The old address keeps its route rule (a browser may still use it).
+        /// </summary>
+        public void ReplaceExit(Residential r)
+        {
+            RequireOk();
+            if (string.Equals(r.Host, ExitHost, StringComparison.OrdinalIgnoreCase) && r.Port == ExitPort &&
+                r.Username == (ExitUser ?? "") && r.Password == _res.Get("password"))
+                throw new InvalidOperationException("和现在的住宅出口一模一样");
+            YamlItem p = _res;
+            string pad = new string(' ', p.Indent), pad2 = new string(' ', p.Indent + 2);
+            var block = new List<string>
+            {
+                pad + "- name: " + Yaml.Q(p.Name),
+                pad2 + "type: socks5",
+                pad2 + "server: " + Yaml.Q(r.Host),
+                pad2 + "port: " + r.Port.ToString(CultureInfo.InvariantCulture),
+            };
+            if (r.Username.Length > 0)
+            {
+                block.Add(pad2 + "username: " + Yaml.Q(r.Username));
+                block.Add(pad2 + "password: " + Yaml.Q(r.Password));
+            }
+            block.Add(pad2 + "udp: " + (p.Get("udp") == "true" ? "true" : "false"));
+            if (p.Get("dialer-proxy").Length > 0) block.Add(pad2 + "dialer-proxy: " + Yaml.Q(p.Get("dialer-proxy")));
+            _lines.RemoveRange(p.Start, p.ContentEnd - p.Start);
+            _lines.InsertRange(p.Start, block);
+            Analyze();
+            if (!Routes.Any(x => SameHost(x.Host, r.Host)))
+            {
+                InsertRoute(r.Host);
+                Analyze();
+            }
+            Changes.Add("住宅出口换成 " + r.Host + ":" + r.Port.ToString(CultureInfo.InvariantCulture));
+        }
+
+        public string AddRoute(string input)
+        {
+            RequireOk();
+            string host = RouteHost(input);
+            if (Routes.Any(x => SameHost(x.Host, host))) throw new InvalidOperationException(host + " 已经在列表里了");
+            InsertRoute(host);
+            Analyze();
+            Changes.Add("加住宅地址 " + host);
+            return host;
+        }
+
+        public void RemoveRoute(string host)
+        {
+            RequireOk();
+            RouteEntry r = Routes.FirstOrDefault(x => SameHost(x.Host, host));
+            if (r == null) throw new InvalidOperationException("列表里没有 " + host);
+            if (r.IsExit) throw new InvalidOperationException("这是当前住宅出口的地址，不能删（换了住宅出口以后，旧地址就可以删了）");
+            _lines.RemoveAt(r.Line);
+            Analyze();
+            Changes.Add("删住宅地址 " + host);
+        }
+
+        /// <summary>Strings the regenerated Clash Verge runtime config must contain once this profile is live.</summary>
+        public List<string> Needles()
+        {
+            var n = new List<string>();
+            if (ExitHost != null) n.Add(ExitHost);
+            n.AddRange(Jumps.Where(j => !j.Dead).Select(j => j.Name));
+            n.AddRange(Routes.Select(r => r.Host));
+            return n;
+        }
+
+        // ------------------------------------------------------------ edit helpers
+
+        void RequireOk()
+        {
+            if (Problem != null) throw new InvalidOperationException(Problem);
+        }
+
+        void RequireJumps()
+        {
+            RequireOk();
+            if (!Chain) throw new InvalidOperationException("当前是直连模式（本机直接连住宅），没有跳板");
+            if (JumpProblem != null) throw new InvalidOperationException(JumpProblem);
+        }
+
+        IEnumerable<string> AllNames()
+        {
+            return _proxies.Select(p => p.Name).Concat(_groups.Select(g => g.Name)).Where(s => s.Length > 0);
+        }
+
+        YamlItem Proxy(string name) { return _proxies.FirstOrDefault(p => p.Name == name); }
+        YamlItem Group(string name) { return _groups.FirstOrDefault(g => g.Name == name); }
+
+        int JumpInsertPoint()
+        {
+            YamlItem last = null;
+            foreach (YamlItem p in _proxies)
+                if (Jumps.Any(j => j.Name == p.Name && !j.Dead)) last = p;
+            if (last != null) return last.ContentEnd;
+            return _res.Start;
+        }
+
+        void AddMember(YamlItem g, string name)
+        {
+            int dead = g.Members.FindIndex(m => Jumps.Any(j => j.Dead && j.Name == m));
+            if (g.MembersFlowLine >= 0)
+            {
+                var list = new List<string>(g.Members);
+                if (dead >= 0) list.Insert(dead, name); else list.Add(name);
+                RewriteFlowMembers(g.MembersFlowLine, list);
+                return;
+            }
+            if (g.MemberLines.Count == 0) throw new InvalidOperationException("跳板组「" + g.Name + "」没有节点列表");
+            string prefix = Regex.Match(_lines[g.MemberLines[0]], @"^\s*-\s*").Value;
+            int at = dead >= 0 ? g.MemberLines[dead] : g.MemberLines[g.MemberLines.Count - 1] + 1;
+            _lines.Insert(at, prefix + Yaml.Q(name));
+        }
+
+        void RewriteFlowMembers(int line, List<string> members)
+        {
+            string l = _lines[line];
+            Match m = Regex.Match(l, @"(^|[\s{,])proxies\s*:\s*\[");
+            if (!m.Success) throw new InvalidOperationException("节点列表格式认不出来");
+            int open = m.Index + m.Length - 1;
+            int close = MatchingBracket(l, open);
+            if (close < 0) throw new InvalidOperationException("节点列表格式认不出来");
+            _lines[line] = l.Substring(0, open) + "[" + string.Join(", ", members.Select(Yaml.Q)) + "]" + l.Substring(close + 1);
+        }
+
+        void InsertRoute(string host)
+        {
+            string rule = IsIPv4(host)
+                ? "IP-CIDR," + host + "/32," + RouteTarget + ",no-resolve"
+                : "DOMAIN," + host + "," + RouteTarget;
+            if (rule.Contains("#") || rule.Contains(": ")) rule = Yaml.Q(rule);
+            string prefix = _ruleLines.Count > 0 ? Regex.Match(_lines[_ruleLines[0]], @"^\s*-\s*").Value : "  - ";
+            int at = Routes.Count > 0 ? Routes.Max(r => r.Line) + 1 : (_ruleLines.Count > 0 ? _ruleLines[0] : _rulesKey + 1);
+            _lines.Insert(at, prefix + rule);
+        }
+
+        static string RuleTarget(string rule)
+        {
+            string[] parts = rule.Split(',');
+            string kind = parts[0].Trim().ToUpperInvariant();
+            if (kind == "AND" || kind == "OR" || kind == "NOT" || kind == "SUB-RULE") return null;
+            if (kind == "MATCH") return parts.Length > 1 ? parts[1].Trim() : null;
+            return parts.Length > 2 ? parts[2].Trim() : null;
+        }
+
+        static bool SameHost(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+
+        public static bool IsIPv4(string s)
+        {
+            IPAddress a;
+            return Regex.IsMatch(s ?? "", @"^\d{1,3}(\.\d{1,3}){3}$") && IPAddress.TryParse(s, out a);
+        }
+
+        /// <summary>The server address out of "host", "host:port", "host:port:user:pass" or "socks5://...".</summary>
+        public static string RouteHost(string input)
+        {
+            string s = (input ?? "").Trim();
+            if (s.Length == 0) throw new InvalidOperationException("是空的");
+            string host;
+            if (s.Contains(":") || s.Contains("@"))
+            {
+                try { host = LinkParser.ParseResidential(s).Host; }
+                catch (FormatException e) { throw new InvalidOperationException(e.Message); }
+            }
+            else host = s;
+            host = host.Trim().TrimEnd('.').ToLowerInvariant();
+            if (IsIPv4(host))
+            {
+                byte[] b = IPAddress.Parse(host).GetAddressBytes();
+                bool lan = b[0] == 0 || b[0] == 10 || b[0] == 127 || (b[0] == 169 && b[1] == 254) ||
+                           (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168) ||
+                           (b[0] == 100 && b[1] >= 64 && b[1] <= 127) || b[0] >= 224;
+                if (lan) throw new InvalidOperationException(host + " 是内网或保留地址，不是住宅服务器");
+                return host;
+            }
+            if (!Regex.IsMatch(host, @"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"))
+                throw new InvalidOperationException("地址不对：要 IPv4 地址或域名");
+            return host;
+        }
+
+        // ------------------------------------------------------------ parsing
+
+        void Analyze()
+        {
+            Problem = null; JumpProblem = null; Chain = false;
+            ExitGroup = JumpGroup = RouteTarget = ExitName = ExitHost = ExitUser = null;
+            ExitPort = 0;
+            Jumps.Clear(); Routes.Clear(); _ruleLines.Clear(); _rules.Clear();
+            _res = null;
+            _proxies = _groups = null;
+
+            int pk = FindTop("proxies"), gk = FindTop("proxy-groups");
+            _rulesKey = FindTop("rules");
+            if (pk < 0 || gk < 0 || _rulesKey < 0)
+            {
+                Problem = "配置里找不到 proxies / proxy-groups / rules 这三段（或者写成了单行格式）";
+                return;
+            }
+            _proxies = Items(pk, SectionEnd(pk), false);
+            _groups = Items(gk, SectionEnd(gk), true);
+            if (_proxies == null || _groups == null)
+            {
+                _proxies = _proxies ?? new List<YamlItem>();
+                _groups = _groups ?? new List<YamlItem>();
+                Problem = "proxies / proxy-groups 的缩进格式认不出来";
+                return;
+            }
+            int re = SectionEnd(_rulesKey);
+            for (int i = _rulesKey + 1; i < re; i++)
+            {
+                string l = _lines[i];
+                if (Blank(l)) continue;
+                int ind = IndentOf(l);
+                if (!IsDash(l, ind)) { Problem = "rules 段的格式认不出来"; return; }
+                _ruleLines.Add(i);
+                _rules.Add(Scalar(l.Substring(ind + 1)));
+            }
+            if (_rules.Count == 0) { Problem = "rules 段是空的"; return; }
+
+            Match mm = Regex.Match(_rules[_rules.Count - 1], @"^MATCH\s*,\s*(.+?)\s*$");
+            if (!mm.Success) { Problem = "最后一条规则不是 MATCH，不是 ClashGuard 的配置结构"; return; }
+            ExitGroup = mm.Groups[1].Value;
+            YamlItem eg = Group(ExitGroup);
+            if (eg == null || eg.Members.Count != 1)
+            {
+                Problem = "海外出口组「" + ExitGroup + "」里应该正好有一个住宅节点，不是 ClashGuard 的配置结构";
+                return;
+            }
+            _res = Proxy(eg.Members[0]);
+            if (_res == null || !string.Equals(_res.Get("type"), "socks5", StringComparison.OrdinalIgnoreCase))
+            {
+                Problem = "海外出口「" + eg.Members[0] + "」不是一个 SOCKS5 住宅节点";
+                return;
+            }
+            ExitName = _res.Name;
+            ExitHost = _res.Get("server");
+            ExitPort = _res.Port;
+            ExitUser = _res.Get("username");
+            string dialer = _res.Get("dialer-proxy");
+            Chain = dialer.Length > 0 && !string.Equals(dialer, "DIRECT", StringComparison.OrdinalIgnoreCase);
+            RouteTarget = Chain ? dialer : "DIRECT";
+
+            if (Chain)
+            {
+                YamlItem jg = Group(dialer);
+                if (jg == null) JumpProblem = "住宅的 dialer-proxy 指向单个节点「" + dialer + "」而不是一个组，这里没法加减跳板";
+                else
+                {
+                    JumpGroup = dialer;
+                    foreach (string m in jg.Members)
+                    {
+                        YamlItem p = Proxy(m);
+                        var e = new JumpEntry { Name = m, IsProxy = p != null };
+                        if (p != null) { e.Type = p.Get("type"); e.Server = p.Get("server"); e.Port = p.Port; }
+                        e.Dead = (p != null && p.Get("server") == "127.0.0.1" && p.Port == 1) || m == "Dead" || m == "死节点";
+                        Jumps.Add(e);
+                    }
+                }
+            }
+
+            for (int i = 0; i < _rules.Count; i++)
+            {
+                string[] parts = _rules[i].Split(',');
+                if (parts.Length < 3 || parts[2].Trim() != RouteTarget) continue;
+                string kind = parts[0].Trim().ToUpperInvariant(), val = parts[1].Trim();
+                string host = null;
+                if (kind == "IP-CIDR" && val.EndsWith("/32", StringComparison.Ordinal)) host = val.Substring(0, val.Length - 3);
+                else if (kind == "DOMAIN") host = val;
+                if (host == null) continue;
+                Routes.Add(new RouteEntry { Line = _ruleLines[i], Host = host, IsExit = SameHost(host, ExitHost) });
+            }
+        }
+
+        static int IndentOf(string l)
+        {
+            int i = 0;
+            while (i < l.Length && l[i] == ' ') i++;
+            return i;
+        }
+
+        static bool Blank(string l)
+        {
+            string t = l.Trim();
+            return t.Length == 0 || t.StartsWith("#", StringComparison.Ordinal);
+        }
+
+        static bool IsDash(string l, int ind)
+        {
+            return ind < l.Length && l[ind] == '-' && (ind + 1 == l.Length || l[ind + 1] == ' ');
+        }
+
+        int FindTop(string key)
+        {
+            var re = new Regex("^" + Regex.Escape(key) + @":\s*(#.*)?$");
+            for (int i = 0; i < _lines.Count; i++) if (re.IsMatch(_lines[i])) return i;
+            return -1;
+        }
+
+        int SectionEnd(int key)
+        {
+            for (int i = key + 1; i < _lines.Count; i++)
+            {
+                string l = _lines[i];
+                if (l.Length > 0 && l[0] != ' ' && l[0] != '#' && l[0] != '-') return i;
+            }
+            return _lines.Count;
+        }
+
+        List<YamlItem> Items(int key, int end, bool groups)
+        {
+            var items = new List<YamlItem>();
+            int indent = -1;
+            for (int i = key + 1; i < end; i++)
+            {
+                string l = _lines[i];
+                if (Blank(l)) continue;
+                if (l.Contains("\t")) return null;
+                int ind = IndentOf(l);
+                bool dash = IsDash(l, ind);
+                if (indent < 0)
+                {
+                    if (!dash) return null;
+                    indent = ind;
+                }
+                if (ind < indent || (ind == indent && !dash)) return null;
+                if (dash && ind == indent)
+                {
+                    if (items.Count > 0) items[items.Count - 1].End = i;
+                    items.Add(new YamlItem { Start = i, Indent = ind });
+                }
+            }
+            if (items.Count > 0) items[items.Count - 1].End = end;
+            foreach (YamlItem it in items)
+            {
+                it.ContentEnd = it.Start + 1;
+                for (int i = it.Start + 1; i < it.End; i++) if (!Blank(_lines[i])) it.ContentEnd = i + 1;
+                ParseItem(it, groups);
+            }
+            return items;
+        }
+
+        void ParseItem(YamlItem it, bool groups)
+        {
+            string first = _lines[it.Start];
+            int ci = it.Indent + 1;
+            while (ci < first.Length && first[ci] == ' ') ci++;
+            string rest = first.Substring(ci);
+            if (rest.StartsWith("{", StringComparison.Ordinal))
+            {
+                it.Flow = true;
+                int close = MatchingBracket(rest, 0);
+                if (close < 0) return;
+                foreach (string part in SplitFlow(rest.Substring(1, close - 1)))
+                {
+                    Match m = Regex.Match(part, @"^([^:\s]+)\s*:\s*(.*)$", RegexOptions.Singleline);
+                    if (!m.Success) continue;
+                    string k = Scalar(m.Groups[1].Value), v = m.Groups[2].Value.Trim();
+                    if (groups && k == "proxies" && v.StartsWith("[", StringComparison.Ordinal))
+                    {
+                        it.MembersFlowLine = it.Start;
+                        it.Members.AddRange(FlowList(v));
+                    }
+                    else it.Keys[k] = Scalar(v);
+                }
+                return;
+            }
+            int from = it.Start;
+            if (rest.Trim().Length == 0)
+            {
+                // "-" alone on its line, keys below it.
+                from = -1;
+                for (int i = it.Start + 1; i < it.ContentEnd; i++)
+                {
+                    if (Blank(_lines[i])) continue;
+                    ci = IndentOf(_lines[i]);
+                    from = i;
+                    break;
+                }
+                if (from < 0) return;
+            }
+            else KeyLine(it, rest, it.Start, ci, groups);
+            for (int i = from == it.Start ? it.Start + 1 : from; i < it.ContentEnd; i++)
+            {
+                string l = _lines[i];
+                if (Blank(l)) continue;
+                if (IndentOf(l) == ci && !IsDash(l, ci)) KeyLine(it, l.Substring(ci), i, ci, groups);
+            }
+        }
+
+        void KeyLine(YamlItem it, string s, int line, int ci, bool groups)
+        {
+            Match m = Regex.Match(s, @"^(""[^""]*""|'[^']*'|[^\s:#""'][^:#]*?)\s*:(?:\s+(.*))?$");
+            if (!m.Success) return;
+            string key = Scalar(m.Groups[1].Value);
+            string raw = m.Groups[2].Value;
+            if (groups && key == "proxies")
+            {
+                string v = raw.Trim();
+                if (v.StartsWith("[", StringComparison.Ordinal))
+                {
+                    it.MembersFlowLine = line;
+                    it.Members.AddRange(FlowList(v));
+                    return;
+                }
+                for (int j = line + 1; j < it.ContentEnd; j++)
+                {
+                    string l = _lines[j];
+                    if (Blank(l)) continue;
+                    int ind = IndentOf(l);
+                    if (!IsDash(l, ind) || ind < ci) break;
+                    it.Members.Add(Scalar(l.Substring(ind + 1)));
+                    it.MemberLines.Add(j);
+                }
+                return;
+            }
+            it.Keys[key] = Scalar(raw);
+        }
+
+        static List<string> FlowList(string v)
+        {
+            int close = MatchingBracket(v, 0);
+            if (close < 0) return new List<string>();
+            return SplitFlow(v.Substring(1, close - 1)).Select(Scalar).Where(s => s.Length > 0).ToList();
+        }
+
+        static int MatchingBracket(string s, int open)
+        {
+            int depth = 0;
+            char q = '\0';
+            for (int i = open; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (q != '\0')
+                {
+                    if (q == '"' && c == '\\') { i++; continue; }
+                    if (c == q) q = '\0';
+                    continue;
+                }
+                if (c == '"' || c == '\'') { q = c; continue; }
+                if (c == '[' || c == '{') depth++;
+                else if (c == ']' || c == '}')
+                {
+                    depth--;
+                    if (depth == 0) return i;
+                }
+            }
+            return -1;
+        }
+
+        static List<string> SplitFlow(string inner)
+        {
+            var parts = new List<string>();
+            var sb = new StringBuilder();
+            int depth = 0;
+            char q = '\0';
+            for (int i = 0; i < inner.Length; i++)
+            {
+                char c = inner[i];
+                if (q != '\0')
+                {
+                    sb.Append(c);
+                    if (q == '"' && c == '\\' && i + 1 < inner.Length) { sb.Append(inner[++i]); continue; }
+                    if (c == q) q = '\0';
+                    continue;
+                }
+                if (c == '"' || c == '\'') { q = c; sb.Append(c); continue; }
+                if (c == '[' || c == '{') depth++;
+                if (c == ']' || c == '}') depth--;
+                if (c == ',' && depth == 0) { parts.Add(sb.ToString().Trim()); sb.Clear(); continue; }
+                sb.Append(c);
+            }
+            if (sb.ToString().Trim().Length > 0) parts.Add(sb.ToString().Trim());
+            return parts;
+        }
+
+        /// <summary>A YAML scalar as text: unquotes "..." / '...', drops a trailing " # comment".</summary>
+        public static string Scalar(string raw)
+        {
+            string v = (raw ?? "").Trim();
+            if (v.StartsWith("\"", StringComparison.Ordinal))
+            {
+                var sb = new StringBuilder();
+                for (int i = 1; i < v.Length; i++)
+                {
+                    char c = v[i];
+                    if (c == '"') return sb.ToString();
+                    if (c != '\\' || i + 1 >= v.Length) { sb.Append(c); continue; }
+                    char n = v[++i];
+                    int hex = n == 'x' ? 2 : n == 'u' ? 4 : 0;
+                    if (hex > 0 && i + hex < v.Length)
+                    {
+                        int code;
+                        if (int.TryParse(v.Substring(i + 1, hex), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out code))
+                        {
+                            sb.Append((char)code);
+                            i += hex;
+                            continue;
+                        }
+                    }
+                    sb.Append(n == 'n' ? '\n' : n == 't' ? '\t' : n);
+                }
+                return sb.ToString();
+            }
+            if (v.StartsWith("'", StringComparison.Ordinal))
+            {
+                var sb = new StringBuilder();
+                for (int i = 1; i < v.Length; i++)
+                {
+                    if (v[i] != '\'') { sb.Append(v[i]); continue; }
+                    if (i + 1 < v.Length && v[i + 1] == '\'') { sb.Append('\''); i++; continue; }
+                    return sb.ToString();
+                }
+                return sb.ToString();
+            }
+            int h = v.IndexOf(" #", StringComparison.Ordinal);
+            if (h >= 0) v = v.Substring(0, h);
+            return v.Trim();
+        }
+
+        // ------------------------------------------------------------ locating the profile
+
+        /// <summary>The profile Clash Verge is using (profiles.yaml "current"), or null with a reason.</summary>
+        public static string CurrentProfilePath(out string error)
+        {
+            error = null;
+            string py = Path.Combine(Paths.VergeDataDir, "profiles.yaml");
+            if (!File.Exists(py)) { error = "没找到 Clash Verge 的配置列表（profiles.yaml）。先用部署向导装好配置。"; return null; }
+            string current = null, uid = null, file = null, type = null, foundFile = null, foundType = null;
+            bool found = false;
+            foreach (string raw in File.ReadAllLines(py, Encoding.UTF8).Concat(new[] { "- uid: " }))
+            {
+                Match m;
+                if ((m = Regex.Match(raw, @"^current:\s*(.*)$")).Success) { current = Scalar(m.Groups[1].Value); continue; }
+                if ((m = Regex.Match(raw, @"^\s*-\s*uid:\s*(.*)$")).Success)
+                {
+                    if (!found && uid != null && uid == current) { found = true; foundFile = file; foundType = type; }
+                    uid = Scalar(m.Groups[1].Value); file = null; type = null;
+                    continue;
+                }
+                if ((m = Regex.Match(raw, @"^\s+file:\s*(.*)$")).Success) file = Scalar(m.Groups[1].Value);
+                else if ((m = Regex.Match(raw, @"^\s+type:\s*(.*)$")).Success) type = Scalar(m.Groups[1].Value);
+            }
+            if (string.IsNullOrEmpty(current)) { error = "Clash Verge 里没有选中的配置。先用部署向导装好配置。"; return null; }
+            if (!found || string.IsNullOrEmpty(foundFile)) { error = "在 profiles.yaml 里找不到当前配置「" + current + "」。"; return null; }
+            if (foundType != "local")
+            {
+                error = "Clash Verge 当前用的是订阅配置「" + current + "」，更新订阅时会把改动覆盖掉。这里只改本地配置（部署向导或 AI 部署装的那个）。";
+                return null;
+            }
+            string path = Path.Combine(Paths.VergeDataDir, "profiles", foundFile);
+            if (!File.Exists(path)) { error = "配置文件不见了：" + foundFile; return null; }
+            return path;
+        }
+    }
+}
