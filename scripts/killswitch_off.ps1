@@ -7,9 +7,19 @@ function Log($m) {
     "$ts $m" | Out-File $log -Append -Encoding utf8
     Write-Host $m
 }
-function Fail($m) {
-    Log "FAIL: $m"
-    exit 1
+# A value never set locally reads back as NotConfigured (Enabled=2, action=0), and
+# Set-NetFirewallProfile rejects NotConfigured outside a GPO. Use what Windows
+# enforces for it (firewall on, inbound Block, outbound Allow), both when setting
+# and when comparing; otherwise a correct restore reads back as a mismatch.
+function Resolve-FwProfile($p) {
+    $en = [int]$p.Enabled; if ($en -eq 2) { $en = 1 }
+    $in = [int]$p.DefaultInboundAction; if ($in -eq 0) { $in = 4 }
+    $out = [int]$p.DefaultOutboundAction; if ($out -eq 0) { $out = 2 }
+    [pscustomobject]@{ Name = [string]$p.Name; Enabled = $en; In = $in; Out = $out }
+}
+function Format-FwProfile($r) {
+    $act = @{ 2 = 'Allow'; 4 = 'Block' }
+    '' + [bool]$r.Enabled + '/' + $act[$r.Out] + '/' + $act[$r.In]
 }
 
 Log 'killswitch off start'
@@ -45,16 +55,13 @@ if (Test-Path -LiteralPath $allowFile) {
     } catch { $allowNames = @() }
 }
 
-# 3. Restore profiles FIRST. Pass raw JSON values: [bool] cannot bind to GpoBoolean.
+# 3. Restore profiles FIRST. Pass ints: [bool] cannot bind to GpoBoolean.
+#    A mismatch throws so the catch below still opens outbound.
 try {
     if ($orig) {
-        foreach ($p in $orig) {
-            # NotConfigured (0) is GPO-only; omit it on local profiles.
-            if ([int]$p.DefaultInboundAction -eq 0) {
-                Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -ErrorAction Stop
-            } else {
-                Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -DefaultInboundAction $p.DefaultInboundAction -ErrorAction Stop
-            }
+        $want = @($orig | ForEach-Object { Resolve-FwProfile $_ })
+        foreach ($w in $want) {
+            Set-NetFirewallProfile -Profile $w.Name -Enabled $w.Enabled -DefaultOutboundAction $w.Out -DefaultInboundAction $w.In -ErrorAction Stop
         }
     } else {
         Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False `
@@ -62,16 +69,15 @@ try {
     }
     foreach ($p in Get-NetFirewallProfile) {
         if ($orig) {
-            $want = $orig | Where-Object { $_.Name -eq $p.Name }
-            if ($want) {
-                if ([int]$p.Enabled -ne [int]$want.Enabled -or
-                    [int]$p.DefaultOutboundAction -ne [int]$want.DefaultOutboundAction -or
-                    [int]$p.DefaultInboundAction -ne [int]$want.DefaultInboundAction) {
-                    Fail ("profile " + $p.Name + " did not restore: " + $p.Enabled + "/" + $p.DefaultOutboundAction + "/" + $p.DefaultInboundAction)
+            $w = $want | Where-Object { $_.Name -eq $p.Name }
+            if ($w) {
+                $a = Resolve-FwProfile $p
+                if ($a.Enabled -ne $w.Enabled -or $a.Out -ne $w.Out -or $a.In -ne $w.In) {
+                    throw ("profile " + $p.Name + " did not restore: is " + (Format-FwProfile $a) + ", want " + (Format-FwProfile $w) + " (Enabled/Outbound/Inbound)")
                 }
             }
         } elseif ([string]$p.Enabled -ne 'False' -or [string]$p.DefaultOutboundAction -ne 'Allow') {
-            Fail ("profile " + $p.Name + " baseline not applied: " + $p.Enabled + "/" + $p.DefaultOutboundAction)
+            throw ("profile " + $p.Name + " baseline not applied: " + $p.Enabled + "/" + $p.DefaultOutboundAction)
         }
     }
     Log 'profiles restored'

@@ -124,14 +124,14 @@ Get-ScheduledTask | Where-Object TaskName -match '^ClashGuard' | ForEach-Object 
   Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue
 }
 
-# 2) 恢复 profile；NotConfigured(0) 只适用于 GPO，本地 profile 要跳过这个字段
+# 2) 恢复 profile；NotConfigured 只适用于 GPO，本地 profile 按 Windows 实际生效值写回
+#    （Enabled=True、入站 Block、出站 Allow）
 $orig = Import-Csv '<BACKUP_DIR>\firewall-profiles.csv'
 foreach ($p in $orig) {
-  if ([int]$p.DefaultInboundAction -eq 0) {
-    Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction
-  } else {
-    Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -DefaultInboundAction $p.DefaultInboundAction
-  }
+  $en  = if ($p.Enabled -eq 'NotConfigured') { 'True' } else { $p.Enabled }
+  $in  = if ($p.DefaultInboundAction -eq 'NotConfigured') { 'Block' } else { $p.DefaultInboundAction }
+  $out = if ($p.DefaultOutboundAction -eq 'NotConfigured') { 'Allow' } else { $p.DefaultOutboundAction }
+  Set-NetFirewallProfile -Profile $p.Name -Enabled $en -DefaultOutboundAction $out -DefaultInboundAction $in
 }
 
 # 3) 恢复已有 Allow，并确认能上网
@@ -167,7 +167,7 @@ Register-ScheduledTask -TaskName 'ClashGuardRepair' -Action $action -Trigger $t2
 
 1. `Set-NetFirewallProfile -Enabled` 在 PowerShell 5.1 里必须写裸 `True`/`False`；传 `[bool]$x` 会抛 GpoBoolean 转换错误，而且是在删完规则之后抛——直接断网。
 2. 关闭时一定**先恢复 profile，再删规则**；反过来会在“默认 Block + 零放行规则”的状态下断网。
-3. `DefaultInboundAction=NotConfigured(0)` 只适用于 GPO；本地 profile 要跳过这个字段，否则整条 `Set-NetFirewallProfile` 可能失败，防火墙仍停在 Block。
+3. `NotConfigured`（Enabled=2、Action=0）只适用于 GPO，直接写回本地 profile 可能让整条 `Set-NetFirewallProfile` 失败，防火墙仍停在 Block。要按 Windows 实际生效值写回（Enabled=True、入站 Block、出站 Allow），恢复后校验也按这个等价值比较；否则原来是 NotConfigured 的入站读回来是 Block，会把正常的恢复误判成失败。
 
 ## 8. 加跳板 / 换住宅 IP
 

@@ -15,6 +15,20 @@ function Fail($m) {
     Log "FAIL: $m"
     exit 1
 }
+# A value never set locally reads back as NotConfigured (Enabled=2, action=0), and
+# Set-NetFirewallProfile rejects NotConfigured outside a GPO. Use what Windows
+# enforces for it (firewall on, inbound Block, outbound Allow), both when setting
+# and when comparing; otherwise a correct restore reads back as a mismatch.
+function Resolve-FwProfile($p) {
+    $en = [int]$p.Enabled; if ($en -eq 2) { $en = 1 }
+    $in = [int]$p.DefaultInboundAction; if ($in -eq 0) { $in = 4 }
+    $out = [int]$p.DefaultOutboundAction; if ($out -eq 0) { $out = 2 }
+    [pscustomobject]@{ Name = [string]$p.Name; Enabled = $en; In = $in; Out = $out }
+}
+function Format-FwProfile($r) {
+    $act = @{ 2 = 'Allow'; 4 = 'Block' }
+    '' + [bool]$r.Enabled + '/' + $act[$r.Out] + '/' + $act[$r.In]
+}
 function Find-ExeDir([string]$exe, [string[]]$candidates) {
     $n = [IO.Path]::GetFileNameWithoutExtension($exe)
     $p = Get-Process -Name $n -ErrorAction SilentlyContinue | Where-Object { $_.Path } | Select-Object -First 1
@@ -104,12 +118,9 @@ if (Test-Path -LiteralPath $origFile) {
     try { $orig = Get-Content -LiteralPath $origFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $orig = $null }
 }
 if ($orig) {
-    foreach ($p in $orig) {
-        if ([int]$p.DefaultInboundAction -eq 0) {
-            Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -ErrorAction Stop
-        } else {
-            Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -DefaultInboundAction $p.DefaultInboundAction -ErrorAction Stop
-        }
+    $want = @($orig | ForEach-Object { Resolve-FwProfile $_ })
+    foreach ($w in $want) {
+        Set-NetFirewallProfile -Profile $w.Name -Enabled $w.Enabled -DefaultOutboundAction $w.Out -DefaultInboundAction $w.In -ErrorAction Stop
     }
 } else {
     Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -ErrorAction Stop
@@ -132,12 +143,11 @@ if (Test-Path -LiteralPath $svcFile) {
 }
 foreach ($p in Get-NetFirewallProfile) {
     if ($orig) {
-        $want = $orig | Where-Object { $_.Name -eq $p.Name }
-        if ($want) {
-            if ([int]$p.Enabled -ne [int]$want.Enabled -or
-                [int]$p.DefaultOutboundAction -ne [int]$want.DefaultOutboundAction -or
-                [int]$p.DefaultInboundAction -ne [int]$want.DefaultInboundAction) {
-                Fail ("firewall profile " + $p.Name + " did not restore")
+        $w = $want | Where-Object { $_.Name -eq $p.Name }
+        if ($w) {
+            $a = Resolve-FwProfile $p
+            if ($a.Enabled -ne $w.Enabled -or $a.Out -ne $w.Out -or $a.In -ne $w.In) {
+                Fail ("firewall profile " + $p.Name + " did not restore: is " + (Format-FwProfile $a) + ", want " + (Format-FwProfile $w) + " (Enabled/Outbound/Inbound)")
             }
         }
     } elseif ([string]$p.Enabled -ne 'False' -or [string]$p.DefaultOutboundAction -ne 'Allow') {

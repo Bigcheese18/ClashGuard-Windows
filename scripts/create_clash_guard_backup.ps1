@@ -86,13 +86,13 @@ Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 2
 
 # 2. Restore firewall profiles BEFORE removing guard rules, so egress is never
-#    blocked by an ordering mistake. NotConfigured (0) is GPO-only: omit it.
+#    blocked by an ordering mistake. NotConfigured (Enabled=2, action=0) is GPO-only:
+#    write what Windows enforces for it instead (on, inbound Block, outbound Allow).
 foreach ($p in $state.firewall) {
-    if ([int]$p.DefaultInboundAction -eq 0) {
-        Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -ErrorAction SilentlyContinue
-    } else {
-        Set-NetFirewallProfile -Profile $p.Name -Enabled $p.Enabled -DefaultOutboundAction $p.DefaultOutboundAction -DefaultInboundAction $p.DefaultInboundAction -ErrorAction SilentlyContinue
-    }
+    $en = [int]$p.Enabled; if ($en -eq 2) { $en = 1 }
+    $in = [int]$p.DefaultInboundAction; if ($in -eq 0) { $in = 4 }
+    $out = [int]$p.DefaultOutboundAction; if ($out -eq 0) { $out = 2 }
+    Set-NetFirewallProfile -Profile $p.Name -Enabled $en -DefaultOutboundAction $out -DefaultInboundAction $in -ErrorAction SilentlyContinue
 }
 $probe = if ($hasV2) { 'https://www.google.com/generate_204' } else { 'https://www.baidu.com' }
 $early = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 $probe
