@@ -104,6 +104,11 @@ function Invoke-Edit([string]$name, [string]$in, [string[]]$ops) {
 $chainYaml = Join-Path $work 'chain-hy2-vless-reality.yaml'
 $directYaml = Join-Path $work 'direct-domain.yaml'
 $cnYaml = Join-Path $app 'testdata\cn-profile.yaml'
+# A chain profile where one of the user's own rules targets the jump group: switching to direct must refuse.
+$customYaml = Join-Path $work 'chain-custom-rule.yaml'
+if (Test-Path $chainYaml) {
+    [IO.File]::WriteAllText($customYaml, ((Get-Content $chainYaml -Raw -Encoding UTF8) -replace "(?m)^rules:\n", "rules:`n  - DOMAIN-SUFFIX,example.org,Jump`n"), (New-Object Text.UTF8Encoding($false)))
+}
 $edits = [ordered]@{
     'edit-add-jump-and-routes' = @($chainYaml,
         @('add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ', 'add-route=198.51.100.20', 'add-route=res2.example.com', 'add-route=203.0.113.9:1080:a:b'),
@@ -115,6 +120,14 @@ $edits = [ordered]@{
     'edit-cn-profile' = @($cnYaml,
         @('add-jump=ss://YWVzLTI1Ni1nY206c2VjcmV0@198.51.100.7:8388#SS-new', 'add-route=198.51.100.88', 'exit=203.0.113.60:9000:x:y', 'remove-jump=Gold'),
         @('mode=chain', 'jumps=[^,]+\(vless\),SS-new\(ss\),[^,]+\(dead\)$', 'routes=192\.x\.x\.77,198\.x\.x\.88,203\.x\.x\.60\(exit\)$'))
+    # Switching modes keeps the exit and every residential route, and matches the other template's layout.
+    'edit-chain-to-direct' = @($chainYaml, @('add-route=198.51.100.20', 'to-direct=1'),
+        @('mode=direct', 'jumpGroup=$', 'jumps=$', 'routes=192\.x\.x\.5\(exit\),198\.x\.x\.20$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas$'))
+    'edit-direct-to-chain' = @($directYaml, @('add-route=198.51.100.30', 'to-chain=hysteria2://a@hy.example.com:443#HY2 | trojan://p@tj.example.com:443#TJ'),
+        @('mode=chain', 'jumpGroup=Jump$', 'jumps=HY2\(hysteria2\),TJ\(trojan\),Dead\(dead\)$', 'routes=\*\.example\.com\(exit\),198\.x\.x\.30$',
+          'proxies=HY2,TJ,ResidentialSOCKS5,Dead$', 'groups=Jump,Overseas$'))
+    'edit-cn-to-direct-and-back' = @($cnYaml, @('to-direct=1', 'to-chain=ss://YWVzLTI1Ni1nY206c2VjcmV0@198.51.100.7:8388#SS-new', 'add-jump=hysteria2://x@hy2.example.com:443#H2'),
+        @('mode=chain', 'jumpGroup=\u8DF3\u677F$', 'jumps=SS-new\(ss\),H2\(hysteria2\),\u6B7B\u8282\u70B9\(dead\)$', 'routes=192\.x\.x\.77\(exit\)$', 'groups=\u8DF3\u677F,\u6D77\u5916\u51FA\u53E3$'))
 }
 $editMustFail = [ordered]@{
     'edit-last-jump' = @($chainYaml, @('remove-jump=VLESS-R', 'remove-jump=HY2 Tokyo'))
@@ -123,6 +136,9 @@ $editMustFail = [ordered]@{
     'edit-lan-route' = @($chainYaml, @('add-route=192.168.1.5'))
     'edit-same-server' = @($chainYaml, @('add-jump=hysteria2://other@hy.example.com:443#Again'))
     'edit-direct-jump' = @($directYaml, @('add-jump=hysteria2://x@h.example.com:443#H'))
+    'edit-direct-to-direct' = @($directYaml, @('to-direct=1'))
+    'edit-chain-to-chain' = @($chainYaml, @('to-chain=hysteria2://x@h.example.com:443#H'))
+    'edit-to-direct-custom-rule' = @($customYaml, @('to-direct=1'))
 }
 foreach ($k in $edits.Keys) {
     $c = $edits[$k]

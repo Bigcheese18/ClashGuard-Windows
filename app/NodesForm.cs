@@ -30,11 +30,11 @@ namespace ClashGuard
 
         readonly Label _lbInfo, _lbStatus;
         readonly FlowLayoutPanel _body;
-        readonly Control _jumpSection, _jumpNone;
+        readonly Control _jumpListRow;
         readonly ListBox _lstJumps, _lstRoutes;
         readonly TextBox _tbJump, _tbExit, _tbRoute;
-        readonly Label _hintJump, _hintExit, _hintRoute, _lbExit, _lbRouteHelp, _lbJumpHelp;
-        readonly Button _btnRemoveJump, _btnAddJump, _btnExit, _btnRemoveRoute, _btnAddRoute, _btnSave, _btnUndo, _btnClose;
+        readonly Label _hintJump, _hintExit, _hintRoute, _lbExit, _lbRouteHelp, _lbJumpHelp, _lbJumpAdd;
+        readonly Button _btnRemoveJump, _btnToDirect, _btnAddJump, _btnExit, _btnRemoveRoute, _btnAddRoute, _btnSave, _btnUndo, _btnClose;
 
         public NodesForm(TrayApp app, string profilePath)
         {
@@ -57,13 +57,13 @@ namespace ClashGuard
             };
             header.Controls.Add(_lbInfo);
 
-            _body = new FlowLayoutPanel
+            _body = new RepaintingFlowPanel
             {
                 Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true,
                 Padding = Ui.Pad(18, 8, 18, 6),
             };
 
-            // jumps
+            // jumps (chain mode), or the way to switch to chain (direct mode)
             var jump = Section();
             jump.Controls.Add(Heading("跳板节点"));
             _lbJumpHelp = Para("", true);
@@ -71,17 +71,17 @@ namespace ClashGuard
             _lstJumps = List();
             jump.Controls.Add(_lstJumps);
             _btnRemoveJump = Btn("删除选中的跳板", (s, e) => RemoveJump());
-            jump.Controls.Add(Row(_btnRemoveJump));
-            jump.Controls.Add(Para("添加：粘贴分享链接（hysteria2://、vless://、trojan://、ss://、vmess://）"));
+            _btnToDirect = Btn("不用跳板，改成直连…", (s, e) => ToDirect());
+            _jumpListRow = Row(_btnRemoveJump, _btnToDirect);
+            jump.Controls.Add(_jumpListRow);
+            _lbJumpAdd = Para("");
+            jump.Controls.Add(_lbJumpAdd);
             _tbJump = Input();
             _btnAddJump = Btn("添加", (s, e) => AddJump());
             jump.Controls.Add(Row(_tbJump, _btnAddJump));
             _hintJump = Hint();
             jump.Controls.Add(_hintJump);
-            _jumpSection = jump;
-            _jumpNone = Para("当前是直连模式（本机直接连住宅），没有跳板。想改成链式代理，用部署向导重新部署。", true);
             _body.Controls.Add(jump);
-            _body.Controls.Add(_jumpNone);
 
             // exit
             var exit = Section();
@@ -233,18 +233,29 @@ namespace ClashGuard
             _body.Enabled = ok;
 
             bool chain = ok && _ed.Chain;
-            _jumpSection.Visible = !ok || chain;
-            _jumpNone.Visible = ok && !chain;
+            bool direct = ok && !_ed.Chain;
+            _lstJumps.Visible = !direct;
+            _jumpListRow.Visible = !direct;
 
             _lstJumps.BeginUpdate();
             _lstJumps.Items.Clear();
             if (chain) foreach (JumpEntry j in _ed.Jumps) _lstJumps.Items.Add(j);
             _lstJumps.EndUpdate();
-            if (chain)
+            if (direct)
             {
-                _lbJumpHelp.Text = _ed.JumpProblem ?? "海外流量先到跳板，再从住宅出去。用哪个跳板，在 Clash Verge「代理」页的「" +
+                _lbJumpHelp.Text = "现在是直连：本机直接连住宅，没有跳板。\n想改成链式代理（本机 → 跳板 → 住宅：住宅服务商看不到你的真实 IP，本地网络也只看到你在连跳板），" +
+                    "在下面粘贴一个跳板的分享链接，点「改成链式代理」，再点「保存并生效」。以后还可以继续加跳板。";
+                _lbJumpHelp.ForeColor = SystemColors.GrayText;
+                _lbJumpAdd.Text = "跳板分享链接（hysteria2://、vless://、trojan://、ss://、vmess://）";
+                _btnAddJump.Text = "改成链式代理";
+            }
+            else
+            {
+                _lbJumpHelp.Text = !ok ? "" : _ed.JumpProblem ?? "海外流量先到跳板，再从住宅出去。用哪个跳板，在 Clash Verge「代理」页的「" +
                     _ed.JumpGroup + "」组里选；新加的跳板保存后可以在那里切换。";
-                _lbJumpHelp.ForeColor = _ed.JumpProblem != null ? Icons.Red : SystemColors.GrayText;
+                _lbJumpHelp.ForeColor = ok && _ed.JumpProblem != null ? Icons.Red : SystemColors.GrayText;
+                _lbJumpAdd.Text = "添加：粘贴分享链接（hysteria2://、vless://、trojan://、ss://、vmess://）";
+                _btnAddJump.Text = "添加";
             }
 
             _lbExit.Text = ok
@@ -270,6 +281,9 @@ namespace ClashGuard
                 _lbStatus.Text = ok ? "没有改动。" : "";
             }
             UpdateButtons();
+            // Sections change height here; repaint the whole body so no stale copy of a moved section stays on screen.
+            _body.PerformLayout();
+            _body.Invalidate(true);
         }
 
         void UpdateButtons()
@@ -279,8 +293,9 @@ namespace ClashGuard
             var j = _lstJumps.SelectedItem as JumpEntry;
             var r = _lstRoutes.SelectedItem as RouteEntry;
             _btnRemoveJump.Enabled = jumps && j != null && !j.Dead;
-            _btnAddJump.Enabled = jumps;
-            _tbJump.Enabled = jumps;
+            _btnToDirect.Enabled = jumps;
+            _btnAddJump.Enabled = jumps || (ok && !_ed.Chain);
+            _tbJump.Enabled = _btnAddJump.Enabled;
             _btnExit.Enabled = ok;
             _btnRemoveRoute.Enabled = ok && r != null && !r.IsExit;
             _btnAddRoute.Enabled = ok;
@@ -309,10 +324,14 @@ namespace ClashGuard
             try
             {
                 JumpNode n = LinkParser.ParseJump(_tbJump.Text);
-                _ed.AddJump(n);
+                bool toChain = !_ed.Chain;
+                if (toChain) _ed.SwitchToChain(new[] { n });
+                else _ed.AddJump(n);
                 _addedJumps.Add(n.Name);
                 _tbJump.Clear();
-                SetHint(_hintJump, true, "已加入「" + n.Name + "」，点下面的「保存并生效」才会写进配置");
+                SetHint(_hintJump, true, toChain
+                    ? "会改成链式代理，经跳板「" + n.Name + "」连住宅。点下面的「保存并生效」才会写进配置"
+                    : "已加入「" + n.Name + "」，点下面的「保存并生效」才会写进配置");
             }
             catch (FormatException e) { SetHint(_hintJump, false, "认不出来：" + e.Message); }
             catch (Exception e) { SetHint(_hintJump, false, e.Message); }
@@ -328,6 +347,28 @@ namespace ClashGuard
                 _ed.RemoveJump(j.Name);
                 _addedJumps.Remove(j.Name);
                 SetHint(_hintJump, true, "已删除「" + j.Name + "」，点「保存并生效」才会写进配置");
+            }
+            catch (Exception e) { SetHint(_hintJump, false, e.Message); }
+            Render();
+        }
+
+        void ToDirect()
+        {
+            if (!_btnToDirect.Enabled) return;
+            DialogResult r = MessageBox.Show(this,
+                "改成直连：本机直接连住宅 SOCKS5，不再经过跳板。\n\n" +
+                "• 住宅服务商要支持从你这里的网络直接连，否则保存后外网不通（会提示你恢复）\n" +
+                "• SOCKS5 不加密：账号密码和访问的域名会明文经过本地网络\n" +
+                "• 住宅服务商能看到你的真实 IP；跨境直连也更容易被干扰、断流\n" +
+                "• 跳板节点会从配置里删掉，以后改回链式代理要重新粘贴跳板链接（旧配置会自动备份）\n\n" +
+                "断网保护全程开着，不会漏出真实 IP。确定改成直连吗？",
+                "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (r != DialogResult.Yes) return;
+            try
+            {
+                _ed.SwitchToDirect();
+                _addedJumps.Clear();
+                SetHint(_hintJump, true, "会改成直连，点下面的「保存并生效」才会写进配置");
             }
             catch (Exception e) { SetHint(_hintJump, false, e.Message); }
             Render();
@@ -612,6 +653,28 @@ namespace ClashGuard
 
         // ------------------------------------------------------------ preview
 
+        /// <summary>
+        /// The scrolling body. Scrolling (wheel or bar) moves child windows by copying
+        /// pixels, and a section that moved while the body re-laid out could leave a
+        /// stale copy behind; repaint everything after a scroll.
+        /// </summary>
+        sealed class RepaintingFlowPanel : FlowLayoutPanel
+        {
+            public RepaintingFlowPanel() { DoubleBuffered = true; ResizeRedraw = true; }
+
+            protected override void OnScroll(ScrollEventArgs se)
+            {
+                base.OnScroll(se);
+                Invalidate(true);
+            }
+
+            protected override void OnMouseWheel(MouseEventArgs e)
+            {
+                base.OnMouseWheel(e);
+                Invalidate(true);
+            }
+        }
+
         /// <summary>ClashGuard.exe --preview-nodes &lt;profile&gt; [png]: no tray, never writes.</summary>
         public static NodesForm Preview(string profile) { return new NodesForm(null, profile); }
 
@@ -623,7 +686,8 @@ namespace ClashGuard
                 int eq = op.IndexOf('=');
                 if (eq < 0) continue;
                 string k = op.Substring(0, eq).Trim(), v = op.Substring(eq + 1).Trim();
-                if (k == "add-jump") { _tbJump.Text = v; AddJump(); }
+                if (k == "add-jump" || k == "to-chain") { _tbJump.Text = v; AddJump(); }
+                else if (k == "to-direct") { _ed.SwitchToDirect(); SetHint(_hintJump, true, "会改成直连，点下面的「保存并生效」才会写进配置"); Render(); }
                 else if (k == "exit") { _tbExit.Text = v; ReplaceExit(); }
                 else if (k == "add-route") { _tbRoute.Text = v; AddRoute(); }
                 else if (k == "type-jump") _tbJump.Text = v;

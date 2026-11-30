@@ -21,7 +21,8 @@ namespace ClashGuard
 
             // ClashGuard.exe --edit-profile <ops.txt> <in.yaml> <out.yaml>: run the node manager's edits
             // without touching Clash Verge. ops.txt lines: add-jump=<link>, remove-jump=<name>,
-            // exit=<host:port:user:pass>, add-route=<host>, remove-route=<host>. Writes <out>.summary.txt
+            // exit=<host:port:user:pass>, add-route=<host>, remove-route=<host>, to-direct=1,
+            // to-chain=<link>[ | <link>...]. Writes <out>.summary.txt
             // (no credentials, addresses masked) or <out>.error.txt.
             if (args.Length >= 4 && args[0] == "--edit-profile") return EditProfile(args[1], args[2], args[3]);
 
@@ -145,6 +146,8 @@ namespace ClashGuard
                     else if (k == "exit") ed.ReplaceExit(LinkParser.ParseResidential(v));
                     else if (k == "add-route") ed.AddRoute(v);
                     else if (k == "remove-route") ed.RemoveRoute(v);
+                    else if (k == "to-direct") ed.SwitchToDirect();
+                    else if (k == "to-chain") ed.SwitchToChain(v.Split(new[] { " | " }, StringSplitOptions.RemoveEmptyEntries).Select(LinkParser.ParseJump).ToList());
                     else if (k != "check") throw new FormatException("unknown op " + k);
                 }
                 if (ed.Problem != null) throw new InvalidOperationException(ed.Problem);
@@ -156,6 +159,8 @@ namespace ClashGuard
                 sb.AppendLine("jumpGroup=" + ed.JumpGroup + (ed.JumpProblem != null ? " problem=" + ed.JumpProblem : ""));
                 sb.AppendLine("jumps=" + string.Join(",", ed.Jumps.Select(j => j.Name + "(" + (j.Dead ? "dead" : j.Type) + ")")));
                 sb.AppendLine("routes=" + string.Join(",", ed.Routes.Select(r => Mask(r.Host) + (r.IsExit ? "(exit)" : ""))));
+                sb.AppendLine("proxies=" + string.Join(",", ed.ProxyNames));
+                sb.AppendLine("groups=" + string.Join(",", ed.GroupNames));
                 sb.AppendLine("changes=" + ed.Changes.Count);
                 File.WriteAllText(output + ".summary.txt", sb.ToString(), new System.Text.UTF8Encoding(false));
                 return 0;

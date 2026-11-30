@@ -89,6 +89,8 @@ namespace ClashGuard
         int _rulesKey;
 
         public bool Dirty { get { return Changes.Count > 0; } }
+        public IEnumerable<string> ProxyNames { get { return (_proxies ?? new List<YamlItem>()).Select(p => p.Name); } }
+        public IEnumerable<string> GroupNames { get { return (_groups ?? new List<YamlItem>()).Select(g => g.Name); } }
 
         public ProfileEditor(string path, byte[] bytes)
         {
@@ -160,7 +162,7 @@ namespace ClashGuard
             JumpEntry e = Jumps.FirstOrDefault(j => j.Name == name);
             if (e == null) throw new InvalidOperationException("跳板组里没有「" + name + "」");
             if (e.Dead) throw new InvalidOperationException("「" + name + "」是验收测试 9 用的死节点，不能删");
-            if (Jumps.Count(j => !j.Dead) <= 1) throw new InvalidOperationException("至少要留一个跳板");
+            if (Jumps.Count(j => !j.Dead) <= 1) throw new InvalidOperationException("至少要留一个跳板（不想用跳板了，点「改成直连」）");
             if (_rules.Any(r => RuleTarget(r) == name))
                 throw new InvalidOperationException("有规则直接指向「" + name + "」，这种配置请在 Clash Verge 里手动改");
             YamlItem p = e.IsProxy ? Proxy(name) : null;
@@ -241,6 +243,121 @@ namespace ClashGuard
             Changes.Add("删住宅地址 " + host);
         }
 
+        /// <summary>
+        /// Chain → direct, giving the layout of config\guard.direct.example.yaml: the
+        /// residential exit loses its dialer-proxy, the residential route rules go
+        /// DIRECT, and the jump group with its nodes and the dead node is removed (a
+        /// node something else still uses stays). Refuses when anything other than
+        /// the exit and those route rules uses the jump group.
+        /// </summary>
+        public void SwitchToDirect()
+        {
+            RequireJumps();
+            string g = JumpGroup;
+            YamlItem jg = Group(g);
+            var routeLines = new HashSet<int>(Routes.Select(r => r.Line));
+            for (int i = 0; i < _rules.Count; i++)
+                if (RuleTarget(_rules[i]) == g && !routeLines.Contains(_ruleLines[i]))
+                    throw new InvalidOperationException("规则「" + _rules[i] + "」指向跳板组「" + g + "」，这种配置请在 Clash Verge 里手动改");
+            YamlItem other = _groups.FirstOrDefault(x => x != jg && x.Members.Contains(g));
+            if (other != null) throw new InvalidOperationException("组「" + other.Name + "」里用到了跳板组「" + g + "」，这种配置请在 Clash Verge 里手动改");
+            YamlItem dialing = _proxies.FirstOrDefault(p => p != _res && p.Get("dialer-proxy") == g);
+            if (dialing != null) throw new InvalidOperationException("节点「" + dialing.Name + "」也经过跳板组「" + g + "」，这种配置请在 Clash Verge 里手动改");
+            if (UsedOutsideSections(g)) throw new InvalidOperationException("DNS 或规则集里用到了跳板组「" + g + "」，这种配置请在 Clash Verge 里手动改");
+            int dl = KeyLineIndex(_res, "dialer-proxy");
+            if (_res.Flow || dl <= _res.Start) throw new InvalidOperationException("住宅节点的写法认不出来，这种配置请在 Clash Verge 里手动改");
+
+            var removed = new List<string>();
+            Mutate(() =>
+            {
+                var deletes = new List<int> { dl };
+                for (int i = jg.Start; i < jg.ContentEnd; i++) deletes.Add(i);
+                foreach (string m in jg.Members.Distinct())
+                {
+                    YamlItem p = Proxy(m);
+                    if (p == null || p == _res || UsedElsewhere(m, jg)) continue;
+                    for (int i = p.Start; i < p.ContentEnd; i++) deletes.Add(i);
+                    if (!Jumps.Any(j => j.Name == m && j.Dead)) removed.Add(m);
+                }
+                foreach (RouteEntry r in Routes) RetargetRule(r.Line, "DIRECT");
+                foreach (int i in deletes.Distinct().OrderByDescending(x => x)) _lines.RemoveAt(i);
+                Analyze();
+                if (Problem != null || Chain) throw new InvalidOperationException("改成直连失败：" + (Problem ?? "住宅还在经过跳板"));
+            });
+            Changes.Add("改成直连（本机直接连住宅，不经过跳板）" + (removed.Count > 0 ? "，删掉跳板「" + string.Join("」「", removed) + "」" : ""));
+        }
+
+        /// <summary>
+        /// Direct → chain, giving the layout of config\guard.example.yaml: the jump
+        /// nodes go before the residential exit and a dead node after it, a select
+        /// group with them is added first in proxy-groups, the exit gets a
+        /// dialer-proxy to that group, and the residential route rules go through it.
+        /// </summary>
+        public void SwitchToChain(IList<JumpNode> nodes)
+        {
+            RequireOk();
+            if (Chain) throw new InvalidOperationException("已经是链式代理了");
+            if (nodes == null || nodes.Count == 0) throw new InvalidOperationException("至少要一个跳板节点");
+            int dl = KeyLineIndex(_res, "dialer-proxy");
+            if (_res.Flow || dl == _res.Start) throw new InvalidOperationException("住宅节点的写法认不出来，这种配置请在 Clash Verge 里手动改");
+            if (_groups.Count == 0) throw new InvalidOperationException("配置里没有 proxy-groups");
+
+            // Chinese names when the deploy used them (跳板 / 死节点), template names otherwise.
+            bool cn = Regex.IsMatch(ExitGroup + ExitName, @"[^\x00-\x7F]");
+            var used = new HashSet<string>(AllNames(), StringComparer.OrdinalIgnoreCase);
+            foreach (string r in new[] { "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL" }) used.Add(r);
+            string group = UniqueName(cn ? "跳板" : "Jump", used);
+            string dead = UniqueName(cn ? "死节点" : "Dead", used);
+            foreach (JumpNode n in nodes)
+            {
+                string b = Regex.Replace(n.Name ?? "", @"\s+", " ").Trim();
+                if (b.Length > 40) b = b.Substring(0, 40).Trim();
+                n.Name = UniqueName(b.Length > 0 ? b : "跳板", used);
+            }
+
+            string first = _lines[_res.Start];
+            int ki = _res.Indent + 1;
+            while (ki < first.Length && first[ki] == ' ') ki++;
+            string pad = new string(' ', _res.Indent), pad2 = new string(' ', ki);
+            string dialerLine = pad2 + "dialer-proxy: " + Yaml.Q(group);
+            int gi = _groups[0].Indent;
+            string gpad = new string(' ', gi), gpad2 = new string(' ', gi + 2);
+
+            Mutate(() =>
+            {
+                foreach (RouteEntry r in Routes) RetargetRule(r.Line, group);
+                if (dl > 0) _lines[dl] = dialerLine;
+
+                var inserts = new List<KeyValuePair<int, List<string>>>();
+                var groupBlock = new List<string> { gpad + "- name: " + Yaml.Q(group), gpad2 + "type: select", gpad2 + "proxies:" };
+                foreach (JumpNode n in nodes) groupBlock.Add(gpad2 + "  - " + Yaml.Q(n.Name));
+                groupBlock.Add(gpad2 + "  - " + Yaml.Q(dead));
+                inserts.Add(new KeyValuePair<int, List<string>>(_groups[0].Start, groupBlock));
+
+                var after = new List<string>();
+                if (dl < 0) after.Add(dialerLine);
+                after.Add(pad + "- name: " + Yaml.Q(dead));
+                after.Add(pad2 + "type: socks5");
+                after.Add(pad2 + "server: 127.0.0.1");
+                after.Add(pad2 + "port: 1");
+                after.Add(pad2 + "udp: false");
+                inserts.Add(new KeyValuePair<int, List<string>>(_res.ContentEnd, after));
+
+                var jumps = new List<string>();
+                foreach (JumpNode n in nodes)
+                    jumps.AddRange(n.ToYaml().TrimEnd('\n').Split('\n').Select(l => pad + l.Substring(2)));
+                inserts.Add(new KeyValuePair<int, List<string>>(_res.Start, jumps));
+
+                // Bottom-up, so earlier positions stay valid.
+                foreach (var ins in inserts.OrderByDescending(x => x.Key)) _lines.InsertRange(ins.Key, ins.Value);
+                Analyze();
+                if (Problem != null || !Chain || JumpGroup != group || JumpProblem != null)
+                    throw new InvalidOperationException("改成链式代理失败：" + (Problem ?? JumpProblem ?? "跳板组没对上"));
+            });
+            Changes.Add("改成链式代理（本机 → 跳板 → 住宅），跳板「" + string.Join("」「", nodes.Select(n => n.Name)) + "」（" +
+                        string.Join("；", nodes.Select(n => n.Summary)) + "）");
+        }
+
         /// <summary>Strings the regenerated Clash Verge runtime config must contain once this profile is live.</summary>
         public List<string> Needles()
         {
@@ -268,6 +385,95 @@ namespace ClashGuard
         IEnumerable<string> AllNames()
         {
             return _proxies.Select(p => p.Name).Concat(_groups.Select(g => g.Name)).Where(s => s.Length > 0);
+        }
+
+        /// <summary>Runs an edit on the lines; on any exception puts every line back and re-analyzes.</summary>
+        void Mutate(Action edit)
+        {
+            var saved = new List<string>(_lines);
+            try { edit(); }
+            catch
+            {
+                _lines.Clear();
+                _lines.AddRange(saved);
+                Analyze();
+                throw;
+            }
+        }
+
+        static string UniqueName(string name, HashSet<string> used)
+        {
+            string n = name;
+            for (int k = 2; used.Contains(n); k++) n = name + "-" + k;
+            used.Add(n);
+            return n;
+        }
+
+        /// <summary>The line of a top-level key of a block-style item, or -1.</summary>
+        int KeyLineIndex(YamlItem it, string key)
+        {
+            var re = new Regex(@"^(-\s+)?[""']?" + Regex.Escape(key) + @"[""']?\s*:");
+            int ki = -1;
+            for (int i = it.Start; i < it.ContentEnd; i++)
+            {
+                string l = _lines[i];
+                if (Blank(l)) continue;
+                int ind = IndentOf(l);
+                if (i == it.Start)
+                {
+                    ki = it.Indent + 1;
+                    while (ki < l.Length && l[ki] == ' ') ki++;
+                    if (re.IsMatch(l.Substring(ind))) return i;
+                    continue;
+                }
+                if (ind == ki && re.IsMatch(l.Substring(ind))) return i;
+            }
+            return -1;
+        }
+
+        /// <summary>True when a name is used anywhere but as a member of <paramref name="except"/>.</summary>
+        bool UsedElsewhere(string name, YamlItem except)
+        {
+            if (_groups.Any(g => g != except && (g.Name == name || g.Members.Contains(name)))) return true;
+            if (_proxies.Any(p => p.Get("dialer-proxy") == name)) return true;
+            if (_rules.Any(r => RuleTarget(r) == name)) return true;
+            return UsedOutsideSections(name);
+        }
+
+        /// <summary>DNS "url#proxy" or a rule-provider "proxy: name" outside proxies / groups / rules.</summary>
+        bool UsedOutsideSections(string name)
+        {
+            int pk = FindTop("proxies"), gk = FindTop("proxy-groups");
+            var skip = new List<KeyValuePair<int, int>>
+            {
+                new KeyValuePair<int, int>(pk, SectionEnd(pk)),
+                new KeyValuePair<int, int>(gk, SectionEnd(gk)),
+                new KeyValuePair<int, int>(_rulesKey, SectionEnd(_rulesKey)),
+            };
+            string n = Regex.Escape(name);
+            var hash = new Regex("#" + n + @"[""']?\s*(#.*)?$");
+            var proxy = new Regex(@"^\s*(-\s+)?[""']?proxy[""']?\s*:\s*[""']?" + n + @"[""']?\s*(#.*)?$");
+            for (int i = 0; i < _lines.Count; i++)
+            {
+                if (skip.Any(s => i >= s.Key && i < s.Value)) continue;
+                string l = _lines[i];
+                if (l.TrimStart().StartsWith("#", StringComparison.Ordinal)) continue;
+                if (hash.IsMatch(l) || proxy.IsMatch(l)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Rewrites the target (third field) of a "- TYPE,value,target[,opts]" rule line.</summary>
+        void RetargetRule(int line, string target)
+        {
+            string l = _lines[line];
+            string prefix = Regex.Match(l, @"^\s*-\s*").Value;
+            string[] parts = Scalar(l.Substring(prefix.Length)).Split(',');
+            if (parts.Length < 3) throw new InvalidOperationException("规则格式认不出来：" + l.Trim());
+            parts[2] = target;
+            string rule = string.Join(",", parts);
+            if (rule.Contains("#") || rule.Contains(": ")) rule = Yaml.Q(rule);
+            _lines[line] = prefix + rule;
         }
 
         YamlItem Proxy(string name) { return _proxies.FirstOrDefault(p => p.Name == name); }
