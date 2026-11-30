@@ -96,7 +96,7 @@ if ($autoValue) {
 }
 $autoTask = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -match 'Clash Verge' -and $_.State -eq 'Ready' }).Count -gt 0
 $auto = $autoRun -or $autoTask
-$mode = $cfg -match '(?m)^mode:\s*rule\s*$'
+$ruleMode = $cfg -match '(?m)^mode:\s*rule\s*$'
 $topIpv6 = $cfg -match '(?m)^ipv6:\s*false\s*$'
 $dnsIpv6 = $cfg -match '(?ms)^dns:\s*$.*?^\s+ipv6:\s*false\s*$'
 $tunEnable = $cfg -match '(?ms)^tun:\s*$.*?^\s+enable:\s*true\s*$'
@@ -104,8 +104,8 @@ $strict = $cfg -match 'strict-route:\s*true'
 $stack = $cfg -match 'stack:\s*mixed'
 $hijack = $cfg -match 'dns-mode:\s*hijack'
 $t1 = ($vy -match 'enable_tun_mode:\s*true') -and ($vy -match 'enable_auto_launch:\s*true') -and $auto -and
-      $mode -and $topIpv6 -and $dnsIpv6 -and $tunEnable -and $strict -and $stack -and $hijack
-Add-Result 1 $t1 ("mode=$mode auto=$auto ipv6=$topIpv6 dnsIpv6=$dnsIpv6 tun=$tunEnable strict=$strict stack=$stack hijack=$hijack")
+      $ruleMode -and $topIpv6 -and $dnsIpv6 -and $tunEnable -and $strict -and $stack -and $hijack
+Add-Result 1 $t1 ("mode=$ruleMode auto=$auto ipv6=$topIpv6 dnsIpv6=$dnsIpv6 tun=$tunEnable strict=$strict stack=$stack hijack=$hijack")
 
 # Test 2: last rule is MATCH -> one group; that group holds exactly one proxy and
 # no DIRECT; that proxy is a SOCKS5. Chained mode: it is routed through a jump
