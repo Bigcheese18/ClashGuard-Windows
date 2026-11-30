@@ -41,7 +41,7 @@
 
 ## 一句话部署（发给 AI）
 
-> 不想装 AI 助手？用托盘程序 `ClashGuard.exe` 里的**部署向导**，粘贴节点链接、点几下就行，见[日常使用](#日常使用检查关闭回滚)。
+> 不想装 AI 助手？从 [Releases](https://github.com/Bigcheese18/ClashGuard-Windows/releases/latest) 下载 zip，用托盘程序 `ClashGuard.exe` 里的**部署向导**，粘贴节点链接、点几下就行，见[日常使用](#日常使用检查关闭回滚)。
 
 在新电脑上装一个能执行 PowerShell 的 AI 编程助手（Claude Code / Codex / Cursor 等），把下面这段话**填好尖括号**后发给它：
 
@@ -177,7 +177,7 @@ ClashGuard-Windows/
 
 **最省事：托盘程序 `ClashGuard.exe`。** 日常查看和开关都在这里；第一次用时它会打开**部署向导**，不用 AI 也能部署。
 
-- 获取：发布后从 GitHub Releases 下载 zip；现在可以自己编译：`powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1`（需要 .NET SDK），产物在 `dist\ClashGuard\`。
+- 获取：从 [GitHub Releases](https://github.com/Bigcheese18/ClashGuard-Windows/releases/latest) 下载 `ClashGuard-v*.zip`，解压到 `D:\ClashGuard` 这类非桌面目录（金山毒霸等会限制桌面上的未知程序），双击 `ClashGuard.exe`。exe 没有代码签名，SmartScreen 提示时点「更多信息 → 仍要运行」。也可以自己编译：`powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1`（需要 .NET SDK），产物在 `dist\ClashGuard\`。
 - 部署向导（托盘右键「部署向导」，新电脑上第一次运行会自动打开）：检查环境（没装 Clash Verge 可以用 winget 装）→ 选链式代理/直连 → 粘贴跳板分享链接和住宅 `host:port:用户名:密码` → 生成配置并用 Clash Verge 的内核校验 → 写入 Clash Verge → 引导你装服务、开 TUN（自动检测五项就绪）→ 开启断网保护（验收 1-8）→ 可选跑破坏性验收 9-11。每一步都调用仓库里的同一套脚本，和发给 AI 部署结果一致。
 - 管理节点（托盘右键「管理节点」）：粘贴分享链接加跳板、删跳板，粘贴 `host:port:用户名:密码` 换住宅出口，添加 AdsPower 等指纹浏览器里用的其他住宅地址（让浏览器连它时先走跳板）。不用改文件、不用关保护：保存时先用内核校验，备份原配置，自动重启 Clash Verge 加载，再检查外网和新跳板的延迟；90 秒内外网不通会提示一键恢复。只改节点、住宅和这几条住宅规则，其他配置一行不动。
 - **别放在桌面上运行。** 金山毒霸等杀软会限制桌面上的程序以及它启动的脚本（读不到防火墙、连不上 Clash 内核）。把整个文件夹放到 `D:\ClashGuard` 这类位置；程序检测到被限制时会提示。

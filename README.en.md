@@ -41,7 +41,7 @@ The diagram shows the default **chained** mode (residential reached through a ju
 
 ## One-sentence deploy (send to an AI)
 
-> No AI assistant? Use the **deploy wizard** in the tray app `ClashGuard.exe`: paste your node links and click through. See [Daily use](#daily-use-check-turn-off-roll-back).
+> No AI assistant? Download the zip from [Releases](https://github.com/Bigcheese18/ClashGuard-Windows/releases/latest) and use the **deploy wizard** in the tray app `ClashGuard.exe`: paste your node links and click through. See [Daily use](#daily-use-check-turn-off-roll-back).
 
 Install any AI coding agent that can run PowerShell (Claude Code / Codex / Cursor ...) on the new machine, **fill in the brackets**, and send:
 
@@ -177,7 +177,7 @@ ClashGuard-Windows/
 
 **Easiest: the tray app `ClashGuard.exe`.** Day-to-day status and on/off live here; on first use it opens a **deploy wizard**, so no AI agent is needed.
 
-- Get it: from GitHub Releases once published; for now build it: `powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1` (needs the .NET SDK); output in `dist\ClashGuard\`.
+- Get it: download `ClashGuard-v*.zip` from [GitHub Releases](https://github.com/Bigcheese18/ClashGuard-Windows/releases/latest), extract it somewhere off the Desktop (e.g. `D:\ClashGuard`; Kingsoft and similar antivirus box in unknown programs on the Desktop), and run `ClashGuard.exe`. The exe is not code-signed; if SmartScreen warns, click "More info → Run anyway". Or build it yourself: `powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1` (needs the .NET SDK); output in `dist\ClashGuard\`.
 - Deploy wizard (tray menu "部署向导"; opens by itself on a fresh machine): checks (installs Clash Verge via winget if missing) → chained or direct → paste jump share links and the residential `host:port:user:pass` → builds the profile and validates it with Clash Verge's core → writes it into Clash Verge → walks you through service + TUN (auto-checks five readiness items) → turns the kill switch on (tests 1-8) → optional disruptive tests 9-11. Every step runs the same repo scripts, so the result matches an AI deploy.
 - Node manager (tray menu "管理节点"): paste a share link to add a jump, remove jumps, paste `host:port:user:pass` to switch the residential exit, and add other residential addresses that anti-detect browsers such as AdsPower connect to (so those connections go through the jump). No file editing and no need to turn protection off: on save it validates with the core, backs up the profile, restarts Clash Verge to load it, then checks egress and the new jumps' latency; if egress fails for 90 seconds it offers a one-click rollback. Only the nodes, the residential and those residential rules change; every other line stays as it was.
 - **Do not run it from the Desktop.** Kingsoft Antivirus (金山毒霸) and similar products box in programs on the Desktop and every script they start (no firewall API, no Clash core pipe). Put the whole folder somewhere like `D:\ClashGuard`; the app warns when it detects this.
