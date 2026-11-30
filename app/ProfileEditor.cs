@@ -28,17 +28,28 @@ namespace ClashGuard
         }
     }
 
+    /// <summary>
+    /// One member of the jump group: a jump node, the dead node, or DIRECT (the
+    /// "直连" option: the residential is dialled straight from this machine).
+    /// Which one is in use is runtime state (the core's selection).
+    /// </summary>
     sealed class JumpEntry
     {
+        public const string DirectName = "DIRECT";
+
         public string Name = "", Type = "", Server = "";
         public int Port;
-        public bool Dead, IsProxy;
+        public bool Dead, IsProxy, Direct, InUse;
+        // The 直连 option shown in the list before it is in the profile.
+        public bool NotInProfile;
 
         public override string ToString()
         {
-            if (Dead) return Name + "    （验收测试 9 用的死节点，不会被选用，不能删）";
-            if (!IsProxy) return Name + "    （是一个组）";
-            return Name + "    " + Type + " · " + Server + ":" + Port.ToString(CultureInfo.InvariantCulture);
+            string s = Dead ? Name + "    （验收测试 9 用的死节点，不会被选用，不能删）"
+                     : Direct ? "直连（DIRECT）    不经过跳板，本机直接连住宅" + (NotInProfile ? "（选中点「用这个」会先把它加进配置）" : "")
+                     : !IsProxy ? Name + "    （是一个组）"
+                     : Name + "    " + Type + " · " + Server + ":" + Port.ToString(CultureInfo.InvariantCulture);
+            return (InUse ? "● " : "    ") + s + (InUse ? "    （正在用）" : "");
         }
     }
 
@@ -107,6 +118,8 @@ namespace ClashGuard
         int _rulesKey;
 
         public bool Dirty { get { return Changes.Count > 0; } }
+        /// <summary>Chain layout whose jump group also offers DIRECT (直连), so going direct keeps the jumps.</summary>
+        public bool HasDirectOption { get { return Jumps.Any(j => j.Direct); } }
         public IEnumerable<string> ProxyNames { get { return (_proxies ?? new List<YamlItem>()).Select(p => p.Name); } }
         public IEnumerable<string> GroupNames { get { return (_groups ?? new List<YamlItem>()).Select(g => g.Name); } }
 
@@ -170,9 +183,30 @@ namespace ClashGuard
             _lines.InsertRange(JumpInsertPoint(), block);
             Analyze();
             YamlItem jg = Group(JumpGroup);
-            AddMember(jg, name, jg.Members.FindIndex(m => Jumps.Any(j => j.Dead && j.Name == m)));
+            // After the other jumps, before 直连 and the dead node (so neither becomes the default).
+            AddMember(jg, name, jg.Members.FindIndex(m => Jumps.Any(j => (j.Dead || j.Direct) && j.Name == m)));
             Analyze();
             Changes.Add("加跳板「" + name + "」（" + n.Summary + "）");
+        }
+
+        /// <summary>
+        /// Adds DIRECT to the jump group, before the dead node. Selecting it dials the
+        /// residential straight from this machine (直连) while every jump node stays in
+        /// the profile, so going back is one more selection.
+        /// </summary>
+        public void AddDirectOption()
+        {
+            RequireJumps();
+            if (HasDirectOption) throw new InvalidOperationException("跳板组里已经有「直连」了");
+            YamlItem jg = Group(JumpGroup);
+            Mutate(() =>
+            {
+                AddMember(jg, JumpEntry.DirectName, jg.Members.FindIndex(m => Jumps.Any(j => j.Dead && j.Name == m)));
+                Analyze();
+                if (Problem != null || JumpProblem != null || !HasDirectOption)
+                    throw new InvalidOperationException("加「直连」失败：" + (Problem ?? JumpProblem ?? "跳板组没对上"));
+            });
+            Changes.Add("跳板组加上「直连」（选它就不经过跳板，本机直接连住宅；跳板都留着）");
         }
 
         public void RemoveJump(string name)
@@ -181,7 +215,23 @@ namespace ClashGuard
             JumpEntry e = Jumps.FirstOrDefault(j => j.Name == name);
             if (e == null) throw new InvalidOperationException("跳板组里没有「" + name + "」");
             if (e.Dead) throw new InvalidOperationException("「" + name + "」是验收测试 9 用的死节点，不能删");
-            if (Jumps.Count(j => !j.Dead) <= 1) throw new InvalidOperationException("至少要留一个跳板（不想用跳板了，点「改成直连」）");
+            if (e.Direct)
+            {
+                // Only the jump group's member goes; DIRECT itself is built in and used by rules.
+                YamlItem g0 = Group(JumpGroup);
+                Mutate(() =>
+                {
+                    if (g0.MembersFlowLine >= 0) RewriteFlowMembers(g0.MembersFlowLine, g0.Members.Where(m => m != name).ToList());
+                    else _lines.RemoveAt(g0.MemberLines[g0.Members.IndexOf(name)]);
+                    Analyze();
+                    if (Problem != null || JumpProblem != null || HasDirectOption)
+                        throw new InvalidOperationException("去掉「直连」失败：" + (Problem ?? JumpProblem ?? "还在跳板组里"));
+                });
+                Changes.Add("跳板组去掉「直连」");
+                return;
+            }
+            if (Jumps.Count(j => !j.Dead && !j.Direct) <= 1)
+                throw new InvalidOperationException("至少要留一个跳板（不想经过跳板，选中「直连」点「用这个」，跳板会留着）");
             if (_rules.Any(r => RuleTarget(r) == name))
                 throw new InvalidOperationException("有规则直接指向「" + name + "」，这种配置请在 Clash Verge 里手动改");
             YamlItem p = e.IsProxy ? Proxy(name) : null;
@@ -432,6 +482,7 @@ namespace ClashGuard
 
                 var groupBlock = new List<string> { gpad + "- name: " + Yaml.Q(group), gpad2 + "type: select", gpad2 + "proxies:" };
                 foreach (JumpNode n in nodes) groupBlock.Add(gpad2 + "  - " + Yaml.Q(n.Name));
+                groupBlock.Add(gpad2 + "  - " + Yaml.Q(JumpEntry.DirectName)); // 直连, so going direct again keeps the jumps
                 groupBlock.Add(gpad2 + "  - " + Yaml.Q(dead));
                 add(_groups[0].Start, groupBlock);
 
@@ -458,11 +509,11 @@ namespace ClashGuard
                 // Bottom-up, so earlier positions stay valid.
                 foreach (var ins in inserts.Reverse()) _lines.InsertRange(ins.Key, ins.Value);
                 Analyze();
-                if (Problem != null || !Chain || JumpGroup != group || JumpProblem != null)
+                if (Problem != null || !Chain || JumpGroup != group || JumpProblem != null || !HasDirectOption)
                     throw new InvalidOperationException("改成链式代理失败：" + (Problem ?? JumpProblem ?? "跳板组没对上"));
             });
             Changes.Add("改成链式代理（本机 → 跳板 → 住宅），跳板「" + string.Join("」「", nodes.Select(n => n.Name)) + "」（" +
-                        string.Join("；", nodes.Select(n => n.Summary)) + "）");
+                        string.Join("；", nodes.Select(n => n.Summary)) + "）；跳板组里也有「直连」可以选");
         }
 
         /// <summary>Strings the regenerated Clash Verge runtime config must contain once this profile is live.</summary>
@@ -470,7 +521,7 @@ namespace ClashGuard
         {
             var n = new List<string>();
             foreach (ExitEntry x in Exits) { n.Add(x.Name); n.Add(x.Host); }
-            n.AddRange(Jumps.Where(j => !j.Dead).Select(j => j.Name));
+            n.AddRange(Jumps.Where(j => !j.Dead && !j.Direct).Select(j => j.Name));
             n.AddRange(Routes.Select(r => r.Host));
             return n;
         }
@@ -822,6 +873,7 @@ namespace ClashGuard
                         var e = new JumpEntry { Name = m, IsProxy = p != null };
                         if (p != null) { e.Type = p.Get("type"); e.Server = p.Get("server"); e.Port = p.Port; }
                         e.Dead = (p != null && p.Get("server") == "127.0.0.1" && p.Port == 1) || m == "Dead" || m == "死节点";
+                        e.Direct = p == null && m == JumpEntry.DirectName;
                         Jumps.Add(e);
                     }
                 }

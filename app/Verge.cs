@@ -174,7 +174,10 @@ namespace ClashGuard
         /// reconnect through the newly selected one instead of keeping the old IP.
         /// Returns how many were closed, or -1 when the API is unreachable.
         /// </summary>
-        public static int CloseConnectionsVia(string proxy)
+        public static int CloseConnectionsVia(string proxy) { return CloseConnectionsVia(new[] { proxy }); }
+
+        /// <summary>Closes the open connections whose chain has any of <paramref name="proxies"/>; -1 when the API is unreachable.</summary>
+        public static int CloseConnectionsVia(ICollection<string> proxies)
         {
             int status;
             Dictionary<string, object> j = Get("/connections", 8000, out status);
@@ -186,7 +189,7 @@ namespace ClashGuard
                 var c = o as Dictionary<string, object>;
                 object chains, id;
                 if (c == null || !c.TryGetValue("chains", out chains) || !c.TryGetValue("id", out id)) continue;
-                if (!((chains as object[]) ?? new object[0]).Any(x => Convert.ToString(x) == proxy)) continue;
+                if (!((chains as object[]) ?? new object[0]).Any(x => proxies.Contains(Convert.ToString(x)))) continue;
                 Call("DELETE", "/connections/" + Uri.EscapeDataString(Convert.ToString(id)), null, 3000, out status);
                 n++;
             }
@@ -255,7 +258,7 @@ namespace ClashGuard
                 File.Copy(backup, path, true);
                 throw new InvalidOperationException("profiles.yaml 改完对不上，已恢复原样");
             }
-            if (!test) App.Log("profiles.yaml: dropped the recorded selection of the exit group (backup " + Path.GetFileName(backup) + ")");
+            if (!test) App.Log("profiles.yaml: dropped a group's recorded selection (backup " + Path.GetFileName(backup) + ")");
             return true;
         }
 

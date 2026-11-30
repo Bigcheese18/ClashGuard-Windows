@@ -171,7 +171,7 @@ Register-ScheduledTask -TaskName 'ClashGuardRepair' -Action $action -Trigger $t2
 
 ## 8. 加跳板 / 换住宅 IP
 
-下面是链式代理模式的写法。直连模式没有跳板：8.3 不适用；8.4 里新住宅不写 `dialer-proxy`，给 AdsPower 用的那条规则指向 `DIRECT` 而不是 `跳板`。想在直连和链式代理之间切换，最省事的是托盘「管理节点」：直连时粘贴一个跳板链接点「改成链式代理」，链式代理时点「不用跳板，改成直连」，保存时会校验、备份、重启 Clash Verge 并检查外网。手动改的话：直连 → 链式代理，按 `config/guard.example.yaml` 加跳板节点、`Jump` 组（含 `Dead`），给住宅加 `dialer-proxy`，住宅地址规则从 `DIRECT` 改成 `Jump`；反过来就是删掉这些。
+下面是链式代理模式的写法。直连模式没有跳板：8.3 不适用；8.4 里新住宅不写 `dialer-proxy`，给 AdsPower 用的那条规则指向 `DIRECT` 而不是 `跳板`。想在直连和链式代理之间切换，最省事的是托盘「管理节点」：链式代理的跳板组里可以有一项 `DIRECT`（界面上叫「直连」），选中它点「用这个」就不经过跳板、本机直接连住宅，跳板节点都留着，选回某个跳板点「用这个」就切回链式代理，不用重启也不用重新粘贴链接（在 Clash Verge「代理」页的跳板组里选也一样）；跳板组里还没有 `DIRECT` 时，第一次选「直连」会先把它加进配置，保存时会校验、备份、重启 Clash Verge 并检查外网。直连模式部署的配置没有跳板组，粘贴一个跳板链接点「改成链式代理」即可。手动改的话：直连 → 链式代理，按 `config/guard.example.yaml` 加跳板节点、`Jump` 组（含 `Dead`），给住宅加 `dialer-proxy`，住宅地址规则从 `DIRECT` 改成 `Jump`；反过来就是删掉这些。
 
 `guard` 是本地 profile，没有远程订阅更新，直接改它不会被冲掉。两种改法：
 

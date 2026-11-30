@@ -11,7 +11,8 @@ using System.Windows.Forms;
 namespace ClashGuard
 {
     /// <summary>
-    /// Add / remove jump nodes, keep one or more residential exits and pick the one
+    /// Add / remove jump nodes and pick the one in use (or 直连: no jump, the jumps
+    /// stay listed), keep one or more residential exits and pick the one
     /// in use, and list the other
     /// residential addresses that anti-detect browsers connect to, without editing
     /// YAML and without turning protection off. Save = validate with the core →
@@ -27,6 +28,8 @@ namespace ClashGuard
         readonly string _path;
         ProfileEditor _ed;
         bool _busy;
+        // The status line shows the pending changes (so it may be reset to "没有改动。").
+        bool _pendingShown;
         readonly List<string> _addedJumps = new List<string>();
         readonly List<string> _addedExits = new List<string>();
 
@@ -34,6 +37,11 @@ namespace ClashGuard
         string _liveNow;
         List<string> _liveExits;
         int _liveState, _liveGen; // 0 reading, 1 known, 2 core unreachable
+        // The jump group likewise (which jump, or DIRECT, is in use); null when unknown.
+        string _liveJumpNow;
+        List<string> _liveJumps;
+        // A jump-group member to select once the pending changes are saved and loaded.
+        string _switchJumpAfterSave;
 
         readonly Label _lbInfo, _lbStatus;
         readonly FlowLayoutPanel _body;
@@ -41,7 +49,7 @@ namespace ClashGuard
         readonly ListBox _lstJumps, _lstExits, _lstRoutes;
         readonly TextBox _tbJump, _tbExit, _tbRoute;
         readonly Label _hintJump, _hintExit, _hintRoute, _lbExitHelp, _lbRouteHelp, _lbJumpHelp, _lbJumpAdd;
-        readonly Button _btnRemoveJump, _btnToDirect, _btnAddJump, _btnUseExit, _btnRemoveExit, _btnAddExit, _btnExit,
+        readonly Button _btnUseJump, _btnRemoveJump, _btnAddJump, _btnUseExit, _btnRemoveExit, _btnAddExit, _btnExit,
                         _btnRemoveRoute, _btnAddRoute, _btnSave, _btnUndo, _btnClose;
 
         public NodesForm(TrayApp app, string profilePath)
@@ -81,9 +89,10 @@ namespace ClashGuard
             jump.Controls.Add(_lbJumpHelp);
             _lstJumps = List();
             jump.Controls.Add(_lstJumps);
-            _btnRemoveJump = Btn("删除选中的跳板", (s, e) => RemoveJump());
-            _btnToDirect = Btn("不用跳板，改成直连…", (s, e) => ToDirect());
-            _jumpListRow = Row(_btnRemoveJump, _btnToDirect);
+            _btnUseJump = Btn("用这个", (s, e) => UseJump(true));
+            _btnUseJump.Font = Ui.Bold;
+            _btnRemoveJump = Btn("删除选中的", (s, e) => RemoveJump());
+            _jumpListRow = Row(_btnUseJump, _btnRemoveJump);
             jump.Controls.Add(_jumpListRow);
             _lbJumpAdd = Para("");
             jump.Controls.Add(_lbJumpAdd);
@@ -226,6 +235,7 @@ namespace ClashGuard
         {
             _addedJumps.Clear();
             _addedExits.Clear();
+            _switchJumpAfterSave = null;
             try { _ed = ProfileEditor.Load(_path); }
             catch (Exception e)
             {
@@ -239,27 +249,34 @@ namespace ClashGuard
             QueryLive();
         }
 
-        /// <summary>Asks the running core which residential the exit group is using, then re-renders.</summary>
+        /// <summary>Asks the running core which residential and which jump are in use, then re-renders.</summary>
         void QueryLive()
         {
             if (_preview || _ed == null || _ed.Problem != null) return;
             string group = _ed.ExitGroup;
+            string jumpGroup = _ed.Chain && _ed.JumpProblem == null ? _ed.JumpGroup : null;
             int gen = ++_liveGen;
             _liveState = 0;
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                List<string> all;
+                List<string> all, jumps = null;
                 string now = Verge.GroupNow(group, out all);
+                string jumpNow = jumpGroup != null && all != null ? Verge.GroupNow(jumpGroup, out jumps) : null;
                 OnUi(() =>
                 {
                     if (gen != _liveGen) return;
                     _liveNow = now;
                     _liveExits = all;
+                    _liveJumpNow = jumps != null ? jumpNow : null;
+                    _liveJumps = jumps;
                     _liveState = all != null ? 1 : 2;
                     Render();
                 });
             });
         }
+
+        /// <summary>True when the running core's jump group is on 直连 (DIRECT).</summary>
+        bool LiveDirect { get { return _liveState == 1 && _liveJumpNow == JumpEntry.DirectName; } }
 
         void Render()
         {
@@ -268,7 +285,8 @@ namespace ClashGuard
             {
                 _lbInfo.Text = _ed.Problem != null
                     ? "这个配置没法在这里改：" + _ed.Problem + "\n（" + Path.GetFileName(_path) + "）"
-                    : "配置：" + Path.GetFileName(_path) + " · " + (_ed.Chain ? "链式代理" : "直连") +
+                    : "配置：" + Path.GetFileName(_path) + " · " +
+                      (!_ed.Chain ? "直连" : LiveDirect ? "直连（跳板组选的是「直连」，跳板都留着）" : "链式代理") +
                       "。改完点「保存并生效」：先用内核校验，再让 Clash Verge 自动重启加载；断网保护全程开着，不用关。";
                 _lbInfo.ForeColor = _ed.Problem != null ? Icons.Red : SystemColors.GrayText;
             }
@@ -279,22 +297,40 @@ namespace ClashGuard
             _lstJumps.Visible = !direct;
             _jumpListRow.Visible = !direct;
 
+            bool jumpsOk = chain && _ed.JumpProblem == null;
+            int jsel = _lstJumps.SelectedIndex;
             _lstJumps.BeginUpdate();
             _lstJumps.Items.Clear();
-            if (chain) foreach (JumpEntry j in _ed.Jumps) _lstJumps.Items.Add(j);
+            if (chain)
+            {
+                foreach (JumpEntry j in _ed.Jumps)
+                {
+                    j.InUse = _liveState == 1 && _liveJumpNow != null && j.Name == _liveJumpNow;
+                    // Not in the profile yet: offer 直连 anyway, before the dead node (where it will go).
+                    if (jumpsOk && j.Dead && !_ed.HasDirectOption) _lstJumps.Items.Add(new JumpEntry { Name = JumpEntry.DirectName, Direct = true, NotInProfile = true });
+                    _lstJumps.Items.Add(j);
+                }
+                if (jumpsOk && !_ed.HasDirectOption && !_ed.Jumps.Any(j => j.Dead))
+                    _lstJumps.Items.Add(new JumpEntry { Name = JumpEntry.DirectName, Direct = true, NotInProfile = true });
+            }
+            if (jsel >= 0 && jsel < _lstJumps.Items.Count) _lstJumps.SelectedIndex = jsel;
             _lstJumps.EndUpdate();
             if (direct)
             {
                 _lbJumpHelp.Text = "现在是直连：本机直接连住宅，没有跳板。\n想改成链式代理（本机 → 跳板 → 住宅：住宅服务商看不到你的真实 IP，本地网络也只看到你在连跳板），" +
-                    "在下面粘贴一个跳板的分享链接，点「改成链式代理」，再点「保存并生效」。以后还可以继续加跳板。";
+                    "在下面粘贴一个跳板的分享链接，点「改成链式代理」，再点「保存并生效」。以后还可以继续加跳板；跳板组里会带一个「直连」，" +
+                    "以后在跳板和直连之间切换，选中点「用这个」就行，不用再粘贴链接。";
                 _lbJumpHelp.ForeColor = SystemColors.GrayText;
                 _lbJumpAdd.Text = "跳板分享链接（hysteria2://、vless://、trojan://、ss://、vmess://）";
                 _btnAddJump.Text = "改成链式代理";
             }
             else
             {
-                _lbJumpHelp.Text = !ok ? "" : _ed.JumpProblem ?? "海外流量先到跳板，再从住宅出去。用哪个跳板，在 Clash Verge「代理」页的「" +
-                    _ed.JumpGroup + "」组里选；新加的跳板保存后可以在那里切换。";
+                string jlive = _liveState == 0 ? "（正在读取哪个在用…）"
+                             : _liveState == 2 || _liveJumpNow == null ? "（连不上 Clash 内核，看不出哪个在用）"
+                             : ok && !_ed.Jumps.Any(j => j.InUse) ? "（「" + _liveJumpNow + "」在用，它不在这个列表里：配置可能还没保存）" : "";
+                _lbJumpHelp.Text = !ok ? "" : _ed.JumpProblem ?? "海外流量先到标着「正在用」的跳板，再从住宅出去；选「直连」就不经过跳板，本机直接连住宅（跳板都留着）。" +
+                    "选中一个点「用这个」立刻切过去（不用保存，也不用重启）；在 Clash Verge「代理」页的「" + _ed.JumpGroup + "」组里选也一样。" + jlive;
                 _lbJumpHelp.ForeColor = ok && _ed.JumpProblem != null ? Icons.Red : SystemColors.GrayText;
                 _lbJumpAdd.Text = "添加：粘贴分享链接（hysteria2://、vless://、trojan://、ss://、vmess://）";
                 _btnAddJump.Text = "添加";
@@ -325,18 +361,22 @@ namespace ClashGuard
             if (ok) foreach (RouteEntry r in _ed.Routes) _lstRoutes.Items.Add(r);
             _lstRoutes.EndUpdate();
             _lbRouteHelp.Text = chain
-                ? "在 AdsPower 等浏览器里直接填了住宅代理的，要把那个住宅的地址加在这里：浏览器连它时会先经过跳板。不加的话，那个浏览器的代理连不上。换住宅出口后，旧地址会留在这里，不用了再删。"
+                ? "在 AdsPower 等浏览器里直接填了住宅代理的，要把那个住宅的地址加在这里：浏览器连它时会先经过跳板（跳板组选了「直连」就直接连）。不加的话，那个浏览器的代理连不上。换住宅出口后，旧地址会留在这里，不用了再删。"
                 : "在 AdsPower 等浏览器里直接填了住宅代理的，要把那个住宅的地址加在这里：浏览器会直接连它，而不是绕进系统的住宅出口。";
 
             if (_ed != null && _ed.Dirty)
             {
                 _lbStatus.ForeColor = SystemColors.ControlText;
-                _lbStatus.Text = "待保存（还没写进配置）：\n• " + string.Join("\n• ", _ed.Changes);
+                _lbStatus.Text = "待保存（还没写进配置）：\n• " + string.Join("\n• ", _ed.Changes) +
+                    (_switchJumpAfterSave != null ? "\n• 保存后切到" + JumpLabel(_switchJumpAfterSave) : "");
+                _pendingShown = true;
             }
-            else if (!_busy)
+            else if (!_busy && (_pendingShown || _lbStatus.Text.Length == 0))
             {
+                // Only replaces the pending list; the result of a save or switch stays until the next edit.
                 _lbStatus.ForeColor = SystemColors.GrayText;
                 _lbStatus.Text = ok ? "没有改动。" : "";
+                _pendingShown = false;
             }
             UpdateButtons();
             // Sections change height here; repaint the whole body so no stale copy of a moved section stays on screen.
@@ -351,8 +391,8 @@ namespace ClashGuard
             var j = _lstJumps.SelectedItem as JumpEntry;
             var x = _lstExits.SelectedItem as ExitEntry;
             var r = _lstRoutes.SelectedItem as RouteEntry;
-            _btnRemoveJump.Enabled = jumps && j != null && !j.Dead;
-            _btnToDirect.Enabled = jumps;
+            _btnUseJump.Enabled = jumps && j != null && !j.Dead && !j.InUse && j.Name != _switchJumpAfterSave;
+            _btnRemoveJump.Enabled = jumps && j != null && !j.Dead && !j.NotInProfile;
             _btnAddJump.Enabled = jumps || (ok && !_ed.Chain);
             _tbJump.Enabled = _btnAddJump.Enabled;
             _btnUseExit.Enabled = ok && x != null && !x.InUse;
@@ -392,8 +432,8 @@ namespace ClashGuard
                 _addedJumps.Add(n.Name);
                 _tbJump.Clear();
                 SetHint(_hintJump, true, toChain
-                    ? "会改成链式代理，经跳板「" + n.Name + "」连住宅。点下面的「保存并生效」才会写进配置"
-                    : "已加入「" + n.Name + "」，点下面的「保存并生效」才会写进配置");
+                    ? "会改成链式代理，经跳板「" + n.Name + "」连住宅（跳板组里也会有「直连」可以选）。点下面的「保存并生效」才会写进配置"
+                    : "已加入「" + n.Name + "」，点下面的「保存并生效」才会写进配置。想马上用它：选中它点「用这个」，保存后自动切过去");
             }
             catch (FormatException e) { SetHint(_hintJump, false, "认不出来：" + e.Message); }
             catch (Exception e) { SetHint(_hintJump, false, e.Message); }
@@ -403,37 +443,80 @@ namespace ClashGuard
         void RemoveJump()
         {
             var j = _lstJumps.SelectedItem as JumpEntry;
-            if (j == null) return;
+            if (j == null || !_btnRemoveJump.Enabled) return;
             try
             {
                 _ed.RemoveJump(j.Name);
                 _addedJumps.Remove(j.Name);
-                SetHint(_hintJump, true, "已删除「" + j.Name + "」，点「保存并生效」才会写进配置");
+                if (_switchJumpAfterSave == j.Name) _switchJumpAfterSave = null;
+                JumpEntry next = _ed.Jumps.FirstOrDefault(x => !x.Dead);
+                SetHint(_hintJump, true, (j.Direct ? "已去掉「直连」" : "已删除「" + j.Name + "」") + "，点「保存并生效」才会写进配置" +
+                    (j.InUse && next != null && _switchJumpAfterSave == null ? "。它是正在用的，保存后会改用" + JumpLabel(next.Name) : ""));
             }
             catch (Exception e) { SetHint(_hintJump, false, e.Message); }
             Render();
         }
 
-        void ToDirect()
+        /// <summary>A jump-group member for messages: 跳板「X」, or 「直连」 for DIRECT.</summary>
+        static string JumpLabel(string name)
         {
-            if (!_btnToDirect.Enabled) return;
-            DialogResult r = MessageBox.Show(this,
+            return name == JumpEntry.DirectName ? "「直连」（不经过跳板）" : "跳板「" + name + "」";
+        }
+
+        bool ConfirmDirect()
+        {
+            return MessageBox.Show(this,
                 "改成直连：本机直接连住宅 SOCKS5，不再经过跳板。\n\n" +
-                "• 住宅服务商要支持从你这里的网络直接连，否则保存后外网不通（会提示你恢复）\n" +
+                "• 住宅服务商要支持从你这里的网络直接连，否则外网不通（选中一个跳板点「用这个」就切回去）\n" +
                 "• SOCKS5 不加密：账号密码和访问的域名会明文经过本地网络\n" +
                 "• 住宅服务商能看到你的真实 IP；跨境直连也更容易被干扰、断流\n" +
-                "• 跳板节点会从配置里删掉，以后改回链式代理要重新粘贴跳板链接（旧配置会自动备份）\n\n" +
+                "• 跳板节点都留在列表里，随时可以切回去，不用重新粘贴链接\n\n" +
                 "断网保护全程开着，不会漏出真实 IP。确定改成直连吗？",
-                "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-            if (r != DialogResult.Yes) return;
-            try
+                "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+
+        /// <summary>
+        /// Switches the jump group to the selected member (a jump node, or 直连) in the
+        /// running core, like the exits. 直连 that is not in the profile yet, or a switch
+        /// while there are unsaved changes, is queued and done after 保存并生效.
+        /// </summary>
+        void UseJump(bool confirm)
+        {
+            var j = _lstJumps.SelectedItem as JumpEntry;
+            if (j == null || !_btnUseJump.Enabled) return;
+            if (j.Direct && confirm && !ConfirmDirect()) return;
+            if (j.NotInProfile)
             {
-                _ed.SwitchToDirect();
-                _addedJumps.Clear();
-                SetHint(_hintJump, true, "会改成直连，点下面的「保存并生效」才会写进配置");
+                try
+                {
+                    _ed.AddDirectOption();
+                    _switchJumpAfterSave = JumpEntry.DirectName;
+                    SetHint(_hintJump, true, "会在跳板组里加上「直连」（跳板都留着）。点下面的「保存并生效」写进配置，保存后自动切到直连");
+                }
+                catch (Exception e) { SetHint(_hintJump, false, e.Message); }
+                Render();
+                return;
             }
-            catch (Exception e) { SetHint(_hintJump, false, e.Message); }
-            Render();
+            if (_ed.Dirty)
+            {
+                _switchJumpAfterSave = j.Name;
+                SetHint(_hintJump, true, "有改动还没保存：点下面的「保存并生效」，保存后自动切到" + JumpLabel(j.Name));
+                Render();
+                return;
+            }
+            if (_preview) { MessageBox.Show(this, "预览模式不切换。", "ClashGuard"); return; }
+            if (_liveState != 1 || _liveJumps == null) { SetHint(_hintJump, false, "连不上 Clash 内核，现在切换不了（Clash Verge 开着吗？）"); QueryLive(); return; }
+            if (!_liveJumps.Contains(j.Name)) { SetHint(_hintJump, false, "「" + j.Name + "」还没加载进 Clash：Clash Verge 可能还在用旧配置，重启它再试"); return; }
+            SetHint(_hintJump, null, "");
+            var close = new List<string>(_ed.Exits.Select(x => x.Name)) { _ed.JumpGroup };
+            if (j.Direct)
+                SwitchLive(_ed.JumpGroup, j.Name, close, "jump", "正在改成直连…",
+                    "已改成直连：不经过跳板，本机直接连住宅（跳板都还在列表里，选中一个点「用这个」就切回去）。",
+                    "海外出口暂时没测出来：住宅服务商可能不支持从你的网络直接连。断网保护开着，不会漏出真实 IP；不通的话选中一个跳板点「用这个」切回去。");
+            else
+                SwitchLive(_ed.JumpGroup, j.Name, close, "jump", "正在切换到跳板「" + j.Name + "」…",
+                    "已切换到跳板「" + j.Name + "」。",
+                    "海外出口暂时没测出来：这个跳板可能连不上（节点没开、过期或链接有误）。断网保护开着，不会漏出真实 IP；不通的话切回原来那个。");
         }
 
         void PreviewExit()
@@ -517,10 +600,21 @@ namespace ClashGuard
             if (_ed.Dirty) { SetHint(_hintExit, false, "有改动还没保存。先点「保存并生效」或「撤销改动」，再切换住宅出口"); return; }
             if (_liveState != 1) { SetHint(_hintExit, false, "连不上 Clash 内核，现在切换不了（Clash Verge 开着吗？）"); QueryLive(); return; }
             if (!_liveExits.Contains(x.Name)) { SetHint(_hintExit, false, "「" + x.Name + "」还没加载进 Clash：刚加的要先点「保存并生效」"); return; }
-            string group = _ed.ExitGroup, name = x.Name;
             SetHint(_hintExit, null, "");
+            SwitchLive(_ed.ExitGroup, x.Name, null, "exit", "正在切换到「" + x.Name + "」…", "已切换到住宅出口「" + x.Name + "」。",
+                "海外出口暂时没测出来：这个住宅可能连不上（账号密码不对、过期，或不支持经跳板连）。断网保护开着，不会漏出真实 IP；不通的话切回原来那个。");
+        }
+
+        /// <summary>
+        /// Selects <paramref name="name"/> in the select group <paramref name="group"/> of the
+        /// running core, closes the connections still on the old path (through the old member,
+        /// or through any of <paramref name="closeVia"/>), makes sure Clash Verge will not put
+        /// the old one back when it starts, and reports the new exit IP.
+        /// </summary>
+        void SwitchLive(string group, string name, ICollection<string> closeVia, string what, string working, string done, string unreachable)
+        {
             SetBusy(true);
-            Status("正在切换到「" + name + "」…");
+            Status(working);
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 List<string> all;
@@ -531,19 +625,19 @@ namespace ClashGuard
                     OnUi(() => { SetBusy(false); Status("没有切换：" + err, false); QueryLive(); });
                     return;
                 }
-                App.Log("nodes: exit switched");
-                int closed = old != null && old != name ? Math.Max(0, Verge.CloseConnectionsVia(old)) : 0;
+                App.Log("nodes: " + what + " switched");
+                int closed = old != null && old != name ? Math.Max(0, Verge.CloseConnectionsVia(closeVia ?? new[] { old })) : 0;
 
                 // Clash Verge selects the node it recorded for this group again whenever it
                 // starts; when that record disagrees, drop it (Clash Verge stopped meanwhile).
                 bool unknown;
                 string rec = Verge.RecordedSelection(group, out unknown);
                 string note = "";
-                string redo = "Clash Verge 重启后可能换回原来的住宅；到时在它的「代理」页把「" + group + "」选成「" + name + "」。";
+                string redo = "Clash Verge 重启后可能换回原来那个；到时在它的「代理」页把「" + group + "」选成「" + name + "」。";
                 if (unknown) note = "\n注意：Clash Verge 的 profiles.yaml 格式认不出来，" + redo;
                 else if (rec != null && rec != name)
                 {
-                    OnUi(() => Status("已切换。Clash Verge 还记着原来那个住宅，正在让它忘掉（会重启一下 Clash Verge，断网保护不受影响）…"));
+                    OnUi(() => Status("已切换。Clash Verge 还记着原来那个，正在让它忘掉（会重启一下 Clash Verge，断网保护不受影响）…"));
                     bool forgot = false;
                     string rerr = Verge.Restart(() => forgot = Verge.ForgetRecordedSelection(group));
                     if (rerr != null) note = "\n" + rerr;
@@ -564,9 +658,9 @@ namespace ClashGuard
                 bool good = xs != null && xs.Overseas != null && xs.Overseas.Ok && !Probe.IsLeak(xs);
                 string ip = xs != null && xs.Overseas != null && xs.Overseas.Ok
                     ? "海外出口：" + xs.Overseas.Country + " " + xs.Overseas.Ip + (Probe.IsLeak(xs) ? "  ✗ 看起来是国内 IP，请检查！" : "")
-                    : "海外出口暂时没测出来：这个住宅可能连不上（账号密码不对、过期，或不支持经跳板连）。断网保护开着，不会漏出真实 IP；不通的话切回原来那个。";
-                string msg = "已切换到住宅出口「" + name + "」。" + ip +
-                    (closed > 0 ? "\n经过原来那个住宅的 " + closed + " 个连接已断开，网页刷新一下就走新的 IP。" : "") + note;
+                    : unreachable;
+                string msg = done + ip +
+                    (closed > 0 ? "\n原来线路上的 " + closed + " 个连接已断开，网页刷新一下就走新的线路。" : "") + note;
                 OnUi(() =>
                 {
                     SetBusy(false);
@@ -622,6 +716,7 @@ namespace ClashGuard
 
         void Status(string text, bool? ok = null)
         {
+            _pendingShown = false;
             _lbStatus.Text = text;
             _lbStatus.ForeColor = ok == true ? Icons.Green : ok == false ? Icons.Red : SystemColors.ControlText;
         }
@@ -662,6 +757,8 @@ namespace ClashGuard
             List<string> expectMembers = _ed.Chain ? _ed.Jumps.Select(j => j.Name).ToList() : null;
             string exitGroup = _ed.ExitGroup;
             List<string> exits = _ed.Exits.Select(x => x.Name).ToList();
+            string jumpGroup = _ed.Chain && _ed.JumpProblem == null ? _ed.JumpGroup : null;
+            string switchJump = jumpGroup != null && _ed.Jumps.Any(j => j.Name == _switchJumpAfterSave && !j.Dead) ? _switchJumpAfterSave : null;
             var expect = new Dictionary<string, List<string>> { { exitGroup, exits } };
             if (expectMembers != null) expect[_ed.JumpGroup] = expectMembers;
             bool exitChanged = _ed.Changes.Any(c => c.StartsWith("住宅出口", StringComparison.Ordinal));
@@ -672,6 +769,7 @@ namespace ClashGuard
             {
                 List<string> tmp;
                 string prevNow = Verge.GroupNow(exitGroup, out tmp);
+                string prevJump = jumpGroup != null ? Verge.GroupNow(jumpGroup, out tmp) : null;
 
                 // 1. Validate a copy with the core; nothing on disk changes if it fails.
                 string pending = Path.Combine(Paths.DataDir, "nodes-pending.yaml");
@@ -704,7 +802,17 @@ namespace ClashGuard
                 }
                 App.Log("nodes: profile written (" + changeCount + " changes), restarting Clash Verge");
                 OnUi(() => Status((skipped != null ? "（没做内核校验：" + skipped + "）\n" : "内核校验通过，已写入。") + "正在重启 Clash Verge 加载新配置…"));
-                string restartErr = Verge.Restart();
+                // A queued jump switch: drop Clash Verge's record of the jump group while it is
+                // stopped, when it names another member (it would put that one back on every start).
+                Action whileStopped = null;
+                if (switchJump != null)
+                    whileStopped = () =>
+                    {
+                        bool unknown;
+                        string rec = Verge.RecordedSelection(jumpGroup, out unknown);
+                        if (rec != null && rec != switchJump) Verge.ForgetRecordedSelection(jumpGroup);
+                    };
+                string restartErr = Verge.Restart(whileStopped);
                 if (restartErr != null)
                 {
                     OnUi(() => Done(false, "配置已写入（旧配置备份在 " + Path.GetFileName(backup) + "），但是：" + restartErr));
@@ -738,6 +846,25 @@ namespace ClashGuard
                         ? "延迟 " + ms.Value + " ms ✓  要用它：在列表里选中，点「用这个」"
                         : "测速没通过：" + why + "（账号密码可能不对、住宅已过期，或不支持经跳板连）"));
                 }
+                // The queued jump switch (a jump, or 直连); otherwise keep the jump in use.
+                bool switched = false;
+                if (switchJump != null)
+                {
+                    string serr = Verge.Select(jumpGroup, switchJump);
+                    if (serr != null) sb.Append("\n没能切到" + JumpLabel(switchJump) + "：" + serr + "。选中它点「用这个」再试一次");
+                    else
+                    {
+                        App.Log("nodes: jump switched after save");
+                        Verge.CloseConnectionsVia(new List<string>(exits) { jumpGroup });
+                        sb.Append("\n已切到" + JumpLabel(switchJump) + (switchJump == JumpEntry.DirectName ? "，跳板都还在列表里，选中一个点「用这个」就切回去" : ""));
+                        switched = exitChanged = true;
+                    }
+                }
+                else if (prevJump != null)
+                {
+                    string nowJump = Verge.GroupNow(jumpGroup, out tmp);
+                    if (nowJump != null && nowJump != prevJump && tmp.Contains(prevJump)) Verge.Select(jumpGroup, prevJump);
+                }
                 // Keep the residential in use. If it was deleted, the core falls back to the first one: say so.
                 string nowAfter = Verge.GroupNow(exitGroup, out tmp);
                 if (prevNow != null && nowAfter != null && nowAfter != prevNow)
@@ -749,19 +876,24 @@ namespace ClashGuard
                         exitChanged = true;
                     }
                 }
+                bool good = true;
                 if (exitChanged)
                 {
                     try
                     {
                         ExitState x = Probe.Exits();
-                        sb.Append(x.Overseas != null && x.Overseas.Ok
+                        bool seen = x.Overseas != null && x.Overseas.Ok;
+                        sb.Append(seen
                             ? "\n海外出口：" + x.Overseas.Country + " " + x.Overseas.Ip + (Probe.IsLeak(x) ? "  ✗ 看起来是国内 IP，请检查！" : "")
+                            : switched && switchJump == JumpEntry.DirectName
+                            ? "\n海外出口暂时没测出来：住宅服务商可能不支持从你的网络直接连。断网保护开着，不会漏出真实 IP；不通的话选中一个跳板点「用这个」切回去。"
                             : "\n海外出口暂时没测出来，托盘图标稍后会更新。");
+                        if (switched && (!seen || Probe.IsLeak(x))) good = false;
                     }
                     catch { }
                 }
                 string report = sb.ToString();
-                OnUi(() => Done(true, report));
+                OnUi(() => Done(good, report));
             });
         }
 
@@ -904,6 +1036,25 @@ namespace ClashGuard
                 string k = op.Substring(0, eq).Trim(), v = op.Substring(eq + 1).Trim();
                 if (k == "add-jump" || k == "to-chain") { _tbJump.Text = v; AddJump(); }
                 else if (k == "to-direct") { _ed.SwitchToDirect(); SetHint(_hintJump, true, "会改成直连，点下面的「保存并生效」才会写进配置"); Render(); }
+                else if (k == "jump-now")
+                {
+                    // Pretend the core uses this jump-group member (screenshots only).
+                    _liveJumpNow = v;
+                    _liveJumps = _ed.Jumps.Select(j => j.Name).ToList();
+                    if (_liveState != 1) { _liveNow = _ed.ExitName; _liveExits = _ed.Exits.Select(x => x.Name).ToList(); _liveState = 1; }
+                    Render();
+                }
+                else if (k == "use-jump")
+                {
+                    for (int i = 0; i < _lstJumps.Items.Count; i++)
+                        if (((JumpEntry)_lstJumps.Items[i]).Name == v) _lstJumps.SelectedIndex = i;
+                    UseJump(false);
+                }
+                else if (k == "select-jump")
+                {
+                    for (int i = 0; i < _lstJumps.Items.Count; i++)
+                        if (((JumpEntry)_lstJumps.Items[i]).Name == v) _lstJumps.SelectedIndex = i;
+                }
                 else if (k == "exit") { _tbExit.Text = v; ReplaceExit(); }
                 else if (k == "add-exit") { _tbExit.Text = v; AddExit(); }
                 else if (k == "select-exit") { SelectExit(v); }

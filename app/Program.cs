@@ -23,7 +23,8 @@ namespace ClashGuard
             // without touching Clash Verge. ops.txt lines: add-jump=<link>, remove-jump=<name>,
             // exit=<host:port:user:pass> (replaces the first exit), add-exit=<residential>,
             // remove-exit=<name>, replace-exit=<name> | <residential>, add-route=<host>,
-            // remove-route=<host>, to-direct=1, to-chain=<link>[ | <link>...]. Writes <out>.summary.txt
+            // remove-route=<host>, direct-option=1 (adds 直连 to the jump group), to-direct=1 (drops the
+            // jumps), to-chain=<link>[ | <link>...]. Writes <out>.summary.txt
             // (no credentials, addresses masked) or <out>.error.txt.
             if (args.Length >= 4 && args[0] == "--edit-profile") return EditProfile(args[1], args[2], args[3]);
 
@@ -160,6 +161,7 @@ namespace ClashGuard
                     }
                     else if (k == "add-route") ed.AddRoute(v);
                     else if (k == "remove-route") ed.RemoveRoute(v);
+                    else if (k == "direct-option") ed.AddDirectOption();
                     else if (k == "to-direct") ed.SwitchToDirect();
                     else if (k == "to-chain") ed.SwitchToChain(v.Split(new[] { " | " }, StringSplitOptions.RemoveEmptyEntries).Select(LinkParser.ParseJump).ToList());
                     else if (k != "check") throw new FormatException("unknown op " + k);
@@ -172,7 +174,7 @@ namespace ClashGuard
                 sb.AppendLine("exit=" + Mask(ed.ExitHost) + ":" + ed.ExitPort + " user=" + (string.IsNullOrEmpty(ed.ExitUser) ? "none" : "set"));
                 sb.AppendLine("exits=" + string.Join(",", ed.Exits.Select(x => x.Name + "(" + Mask(x.Host) + ":" + x.Port + ")")));
                 sb.AppendLine("jumpGroup=" + ed.JumpGroup + (ed.JumpProblem != null ? " problem=" + ed.JumpProblem : ""));
-                sb.AppendLine("jumps=" + string.Join(",", ed.Jumps.Select(j => j.Name + "(" + (j.Dead ? "dead" : j.Type) + ")")));
+                sb.AppendLine("jumps=" + string.Join(",", ed.Jumps.Select(j => j.Name + "(" + (j.Dead ? "dead" : j.Direct ? "direct" : j.Type) + ")")));
                 sb.AppendLine("routes=" + string.Join(",", ed.Routes.Select(r => Mask(r.Host) + (r.IsExit ? "(exit)" : ""))));
                 sb.AppendLine("proxies=" + string.Join(",", ed.ProxyNames));
                 sb.AppendLine("groups=" + string.Join(",", ed.GroupNames));
