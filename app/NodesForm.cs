@@ -40,7 +40,8 @@ namespace ClashGuard
         // The jump group likewise (which jump is in use); null when unknown.
         string _liveJumpNow;
         List<string> _liveJumps;
-        // Members to select once the pending changes are saved and loaded.
+        // The jump and the exit-group member picked to use. Like every change they wait for
+        // 保存并生效 (after the profile changes, if any, are saved and loaded).
         string _switchJumpAfterSave, _switchExitAfterSave;
         // Jump nodes an earlier dev build put in the exit group one by one, converted on load.
         List<string> _migrated;
@@ -50,7 +51,7 @@ namespace ClashGuard
         readonly Control _jumpListRow;
         readonly ListBox _lstJumps, _lstExits, _lstRoutes;
         readonly TextBox _tbJump, _tbExit, _tbRoute;
-        readonly Label _lbPath, _hintMode, _hintJump, _hintExit, _hintRoute, _lbRouteHelp, _lbJumpHelp, _lbJumpAdd;
+        readonly Label _lbPath, _lbAfter, _hintMode, _hintJump, _hintExit, _hintRoute, _lbRouteHelp, _lbJumpHelp, _lbJumpAdd;
         readonly RadioButton _rbVia, _rbOnly;
         readonly Button _btnUseJump, _btnRemoveJump, _btnAddJump, _btnUseExit, _btnRemoveExit, _btnAddExit, _btnExit,
                         _btnRemoveRoute, _btnAddRoute, _btnSave, _btnUndo, _btnClose;
@@ -91,6 +92,11 @@ namespace ClashGuard
             _lbPath = Para("");
             _lbPath.Font = Ui.Bold;
             mode.Controls.Add(_lbPath);
+            _lbAfter = Para("");
+            _lbAfter.Font = Ui.Bold;
+            _lbAfter.ForeColor = Icons.Brand;
+            _lbAfter.Visible = false;
+            mode.Controls.Add(_lbAfter);
             _rbVia = Radio("经过住宅：本机 → 跳板 → 住宅 → 网站", (s, e) => UseMode(false, true));
             _rbOnly = Radio("只用跳板：本机 → 跳板 → 网站", (s, e) => UseMode(true, true));
             mode.Controls.Add(_rbVia);
@@ -319,6 +325,9 @@ namespace ClashGuard
                         _switchExitAfterSave = _ed.JumpGroup;
                         if (jumpNow != now) _switchJumpAfterSave = now;
                     }
+                    // A pick the core already uses is nothing to do.
+                    if (now != null && _switchExitAfterSave == now) _switchExitAfterSave = null;
+                    if (_liveJumpNow != null && _switchJumpAfterSave == _liveJumpNow) _switchJumpAfterSave = null;
                     Render();
                 });
             });
@@ -330,13 +339,45 @@ namespace ClashGuard
             return member != null && _ed != null && _ed.Chain && (member == _ed.JumpGroup || _ed.Jumps.Any(j => j.Name == member));
         }
 
-        /// <summary>The core is using 只用跳板 right now.</summary>
-        bool LiveJumpOnly { get { return _liveState == 1 && IsJumpOnly(_liveNow); } }
-
         /// <summary>An exit-group member for messages.</summary>
         string ExitLabel(string name)
         {
             return IsJumpOnly(name) ? "「只用跳板」" : "住宅「" + name + "」";
+        }
+
+        /// <summary>A jump or exit picked, waiting for 保存并生效.</summary>
+        bool PendingSwitch { get { return _switchJumpAfterSave != null || _switchExitAfterSave != null; } }
+
+        /// <summary>Anything for 保存并生效 to do.</summary>
+        bool Pending { get { return _ed != null && (_ed.Dirty || PendingSwitch); } }
+
+        /// <summary>What 保存并生效 will do, one line each.</summary>
+        List<string> PendingItems()
+        {
+            var items = _ed != null ? new List<string>(_ed.Changes) : new List<string>();
+            if (_switchJumpAfterSave != null) items.Add("切到" + JumpLabel(_switchJumpAfterSave));
+            if (_switchExitAfterSave != null) items.Add("切到" + ExitLabel(_switchExitAfterSave));
+            return items;
+        }
+
+        /// <summary>A way out as a path: through <paramref name="jump"/> (null: unknown) to the exit-group member.</summary>
+        string Route(string exit, string jump)
+        {
+            string j = jump != null ? "跳板「" + jump + "」" : "跳板";
+            if (!_ed.Chain) return "本机 → 住宅「" + exit + "」 → 网站";
+            if (exit == _ed.JumpGroup) return "本机 → " + j + " → 网站";
+            if (IsJumpOnly(exit)) return "本机 → 跳板「" + exit + "」 → 网站";
+            return "本机 → " + j + " → 住宅「" + exit + "」 → 网站";
+        }
+
+        /// <summary>The way out after 保存并生效, when a switch is picked; else "".</summary>
+        string AfterText()
+        {
+            if (!PendingSwitch || _ed == null || _ed.Problem != null) return "";
+            string exit = _switchExitAfterSave ?? (_liveState == 1 ? _liveNow : null);
+            string jump = _switchJumpAfterSave ?? _liveJumpNow;
+            if (exit == null) return "保存后：切到" + JumpLabel(jump);
+            return "保存后：" + Route(exit, jump);
         }
 
         /// <summary>The way out the core uses now, as a path.</summary>
@@ -371,11 +412,15 @@ namespace ClashGuard
             _jumpListRow.Visible = !direct;
 
             bool jumpsOk = chain && _ed.JumpProblem == null;
-            bool only = LiveJumpOnly;
             _lbPath.Text = PathText();
+            _lbAfter.Text = AfterText();
+            _lbAfter.Visible = _lbAfter.Text.Length > 0;
+            // The radios show the pick (in use, or waiting for 保存并生效).
+            string pick = _switchExitAfterSave ?? (_liveState == 1 ? _liveNow : null);
+            bool only = IsJumpOnly(pick);
             _rbVia.Visible = _rbOnly.Visible = jumpsOk;
             _rbOnly.Checked = only;
-            _rbVia.Checked = _liveState == 1 && !only && ok && _ed.Exits.Any(x => x.Name == _liveNow);
+            _rbVia.Checked = !only && ok && pick != null && _ed.Exits.Any(x => x.Name == pick);
             int jsel = _lstJumps.SelectedIndex;
             _lstJumps.BeginUpdate();
             _lstJumps.Items.Clear();
@@ -383,6 +428,7 @@ namespace ClashGuard
                 foreach (JumpEntry j in _ed.Jumps)
                 {
                     j.InUse = _liveState == 1 && _liveJumpNow != null && j.Name == _liveJumpNow;
+                    j.Pending = j.Name == _switchJumpAfterSave;
                     _lstJumps.Items.Add(j);
                 }
             if (jsel >= 0 && jsel < _lstJumps.Items.Count) _lstJumps.SelectedIndex = jsel;
@@ -411,6 +457,7 @@ namespace ClashGuard
                 foreach (ExitEntry x in _ed.Exits)
                 {
                     x.InUse = _liveState == 1 && x.Name == _liveNow;
+                    x.Pending = x.Name == _switchExitAfterSave;
                     _lstExits.Items.Add(x);
                 }
             if (sel >= 0 && sel < _lstExits.Items.Count) _lstExits.SelectedIndex = sel;
@@ -423,19 +470,17 @@ namespace ClashGuard
             _lstRoutes.EndUpdate();
             _lbRouteHelp.Text = "AdsPower 等浏览器里直接填了住宅代理的，把那个住宅的地址加在这里。";
 
-            if (_ed != null && _ed.Dirty)
+            if (Pending)
             {
                 _lbStatus.ForeColor = SystemColors.ControlText;
-                _lbStatus.Text = "待保存（还没写进配置）：\n• " + string.Join("\n• ", _ed.Changes) +
-                    (_switchJumpAfterSave != null ? "\n• 保存后切到" + JumpLabel(_switchJumpAfterSave) : "") +
-                    (_switchExitAfterSave != null ? "\n• 保存后切到" + ExitLabel(_switchExitAfterSave) : "");
+                _lbStatus.Text = "还没生效，点「保存并生效」：\n• " + string.Join("\n• ", PendingItems());
                 _pendingShown = true;
             }
             else if (!_busy && (_pendingShown || _lbStatus.Text.Length == 0))
             {
                 // Only replaces the pending list; the result of a save or switch stays until the next edit.
                 _lbStatus.ForeColor = SystemColors.GrayText;
-                _lbStatus.Text = ok ? "没有要保存的改动。切换线路、跳板、住宅点一下就生效；只有加删节点才要「保存并生效」。" : "";
+                _lbStatus.Text = ok ? "没有要保存的改动。" : "";
                 _pendingShown = false;
             }
             UpdateButtons();
@@ -451,19 +496,20 @@ namespace ClashGuard
             var j = _lstJumps.SelectedItem as JumpEntry;
             var x = _lstExits.SelectedItem as ExitEntry;
             var r = _lstRoutes.SelectedItem as RouteEntry;
-            _btnUseJump.Enabled = jumps && j != null && !j.Dead && !j.InUse && j.Name != _switchJumpAfterSave;
+            // 用这个 on the one in use takes back a pending switch.
+            _btnUseJump.Enabled = jumps && j != null && !j.Dead && (j.InUse ? _switchJumpAfterSave != null : j.Name != _switchJumpAfterSave);
             _btnRemoveJump.Enabled = jumps && j != null && !j.Dead;
             _btnAddJump.Enabled = jumps || (ok && !_ed.Chain);
             _tbJump.Enabled = _btnAddJump.Enabled;
             _rbVia.Enabled = _rbOnly.Enabled = jumps;
-            _btnUseExit.Enabled = ok && x != null && !x.InUse && x.Name != _switchExitAfterSave;
+            _btnUseExit.Enabled = ok && x != null && (x.InUse ? _switchExitAfterSave != null : x.Name != _switchExitAfterSave);
             _btnRemoveExit.Enabled = ok && x != null && _ed.Exits.Count > 1;
             _btnAddExit.Enabled = ok;
             _btnExit.Enabled = ok && (x != null || _ed.Exits.Count == 1);
             _btnRemoveRoute.Enabled = ok && r != null && !r.IsExit;
             _btnAddRoute.Enabled = ok;
-            _btnSave.Enabled = ok && _ed.Dirty;
-            _btnUndo.Enabled = !_busy && _ed != null && _ed.Dirty;
+            _btnSave.Enabled = ok && Pending;
+            _btnUndo.Enabled = !_busy && Pending;
             _btnClose.Enabled = !_busy;
         }
 
@@ -521,32 +567,16 @@ namespace ClashGuard
         static string JumpLabel(string name) { return "跳板「" + name + "」"; }
 
         /// <summary>
-        /// Switches the jump group (the jump the residentials go through) to the selected
-        /// node in the running core, like the exits. With unsaved changes the switch is
-        /// queued and done after 保存并生效.
+        /// 「用这个」 on a jump: the jump the residentials (and 只用跳板) go through. It waits
+        /// for 保存并生效; the one in use takes back a pending switch.
         /// </summary>
         void UseJump()
         {
             var j = _lstJumps.SelectedItem as JumpEntry;
             if (j == null || !_btnUseJump.Enabled) return;
-            if (_ed.Dirty)
-            {
-                _switchJumpAfterSave = j.Name;
-                SetHint(_hintJump, true, "保存后切到" + JumpLabel(j.Name));
-                Render();
-                return;
-            }
-            if (_preview) { MessageBox.Show(this, "预览模式不切换。", "ClashGuard"); return; }
-            if (_liveState != 1 || _liveJumps == null) { SetHint(_hintJump, false, "连不上 Clash 内核，现在切换不了（Clash Verge 开着吗？）"); QueryLive(); return; }
-            if (!_liveJumps.Contains(j.Name)) { SetHint(_hintJump, false, "「" + j.Name + "」还没加载进 Clash：Clash Verge 可能还在用旧配置，重启它再试"); return; }
+            _switchJumpAfterSave = j.InUse ? null : j.Name;
             SetHint(_hintJump, null, "");
-            var close = new List<string>(_ed.Exits.Select(x => x.Name)) { _ed.JumpGroup };
-            string path = _liveNow == _ed.JumpGroup ? "本机 → " + j.Name + " → 网站（只用跳板）"
-                        : _ed.Exits.Any(x => x.Name == _liveNow) ? "本机 → " + j.Name + " → 住宅「" + _liveNow + "」 → 网站"
-                        : null;
-            SwitchLive(_ed.JumpGroup, j.Name, close, "jump", "正在切换到跳板「" + j.Name + "」…",
-                "已切换" + (path != null ? "：" + path : "到跳板「" + j.Name + "」") + "\n",
-                "海外出口没测通：这个跳板可能连不上，切回原来那个试试。断网保护开着，不会漏出真实 IP。");
+            Render();
         }
 
         bool ConfirmJumpOnly()
@@ -555,42 +585,43 @@ namespace ClashGuard
                 "只用跳板：本机 → 跳板 → 网站，不连住宅。\n\n" +
                 "• 网站看到的是跳板服务器的 IP（一般是机房 IP，不是住宅 IP），看重 IP 的网站和账号可能会受影响\n" +
                 "• 用哪个跳板，在「跳板节点」里选（就是现在标着「正在用」的那个）\n" +
-                "• 住宅都还在，点「经过住宅」就切回去\n\n" +
+                "• 住宅都还在，选「经过住宅」再点「保存并生效」就切回去\n\n" +
                 "断网保护全程开着，不会漏出真实 IP。确定吗？",
                 "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
 
         /// <summary>
-        /// The 出口方式 radios: 只用跳板 selects the jump group in the exit group (added to the
-        /// profile first, the first time); 经过住宅 selects the residential selected in the list,
-        /// or the first one.
+        /// The 出口方式 radios pick, for 保存并生效: 只用跳板 the jump group in the exit group
+        /// (added to the profile first, the first time); 经过住宅 the residential in use
+        /// before, else the one selected in the list, or the first one.
         /// </summary>
         void UseMode(bool jumpOnly, bool confirm)
         {
             if (_busy || _ed == null || _ed.Problem != null || !_ed.Chain || _ed.JumpProblem != null) return;
             if (!jumpOnly)
             {
-                ExitEntry x = _lstExits.SelectedItem as ExitEntry ?? _ed.Exits[0];
-                if (_rbVia.Checked && _switchExitAfterSave == null) return;
-                SwitchExit(_rbVia.Checked ? _liveNow : x.Name, _hintMode);
+                if (_rbVia.Checked) return;
+                bool liveVia = _liveState == 1 && _ed.Exits.Any(x => x.Name == _liveNow);
+                PickExit(liveVia ? _liveNow : (_lstExits.SelectedItem as ExitEntry ?? _ed.Exits[0]).Name);
                 return;
             }
-            if (_rbOnly.Checked && _switchExitAfterSave == null) return;
-            if (_switchExitAfterSave == _ed.JumpGroup) return;
+            if (_rbOnly.Checked) return;
             if (!_ed.JumpOnlyOption)
             {
                 if (confirm && !ConfirmJumpOnly()) return;
-                try
-                {
-                    _ed.AddJumpOnlyOption();
-                    _switchExitAfterSave = _ed.JumpGroup;
-                    SetHint(_hintMode, true, "第一次用要写进配置：点「保存并生效」，保存后自动切过去");
-                }
-                catch (Exception e) { SetHint(_hintMode, false, e.Message); }
-                Render();
-                return;
+                try { _ed.AddJumpOnlyOption(); }
+                catch (Exception e) { SetHint(_hintMode, false, e.Message); Render(); return; }
             }
-            SwitchExit(_rbOnly.Checked ? _liveNow : _ed.JumpGroup, _hintMode);
+            PickExit(_ed.JumpGroup);
+        }
+
+        /// <summary>Picks the exit-group member to use after 保存并生效; the one in use takes back a pending switch.</summary>
+        void PickExit(string member)
+        {
+            _switchExitAfterSave = _liveState == 1 && member == _liveNow ? null : member;
+            SetHint(_hintMode, null, "");
+            SetHint(_hintExit, null, "");
+            Render();
         }
 
         /// <summary>A share link of a jump (hysteria2:// etc.), not a residential socks5:// address.</summary>
@@ -674,96 +705,96 @@ namespace ClashGuard
             Render();
         }
 
-        /// <summary>「用这个」 on a residential: use it (经过住宅, also when 只用跳板 was on).</summary>
+        /// <summary>「用这个」 on a residential: use it (经过住宅, also when 只用跳板 was on) after 保存并生效.</summary>
         void UseExit()
         {
             var x = _lstExits.SelectedItem as ExitEntry;
             if (x == null || !_btnUseExit.Enabled) return;
-            SwitchExit(x.Name, _hintExit);
+            PickExit(x.Name);
         }
 
         /// <summary>
-        /// Switches the exit group to <paramref name="member"/> (a residential, or the jump
-        /// group for 只用跳板) in the running core (like clicking it in Clash Verge's 代理
-        /// page), closes the connections still on the old one, makes sure Clash Verge will
-        /// not put the old one back when it starts, and reports the new exit IP. The profile
-        /// file does not change. With unsaved changes the switch is queued and done after
-        /// 保存并生效 (asking for the member in use cancels a queued switch).
+        /// 保存并生效 with only a jump or exit picked: selects them in the running core (like
+        /// clicking them in Clash Verge's 代理 page; the profile file does not change), closes
+        /// the connections still on the old path, makes sure Clash Verge will not put the old
+        /// ones back when it starts, and reports the new exit IP.
         /// </summary>
-        void SwitchExit(string member, Label hint)
+        void ApplySwitches()
         {
-            if (_ed.Dirty)
-            {
-                bool same = _liveState == 1 && member == _liveNow;
-                _switchExitAfterSave = same ? null : member;
-                SetHint(hint, true, same ? "保存后不切换，还是用" + ExitLabel(member)
-                                         : "保存后切到" + ExitLabel(member));
-                Render();
-                return;
-            }
-            if (_preview) { MessageBox.Show(this, "预览模式不切换。", "ClashGuard"); return; }
-            bool only = IsJumpOnly(member);
-            string label = only ? "「只用跳板」" : "「" + member + "」";
-            if (_liveState != 1) { SetHint(hint, false, "连不上 Clash 内核，现在切换不了（Clash Verge 开着吗？）"); QueryLive(); return; }
-            if (!_liveExits.Contains(member)) { SetHint(hint, false, label + "还没加载进 Clash：Clash Verge 可能还在用旧配置，重启它再试"); return; }
-            SetHint(hint, null, "");
-            string jump = _liveJumpNow != null ? "跳板「" + _liveJumpNow + "」" : "跳板";
-            if (only)
-                SwitchLive(_ed.ExitGroup, member, null, "exit", "正在切换到只用跳板…",
-                    "已切换：本机 → " + jump + " → 网站\n",
-                    "海外出口没测通：这个跳板可能连不上，点「经过住宅」切回去。断网保护开着，不会漏出真实 IP。");
-            else
-                SwitchLive(_ed.ExitGroup, member, null, "exit", "正在切换到住宅「" + member + "」…",
-                    (_ed.Chain ? "已切换：本机 → " + jump + " → 住宅「" + member + "」 → 网站" : "已切换到住宅「" + member + "」") + "\n",
-                    "海外出口没测通：这个住宅可能连不上（账号密码不对或过期），切回原来那个试试。断网保护开着，不会漏出真实 IP。");
-        }
+            if (_liveState != 1 || _liveExits == null) { Status("连不上 Clash 内核，现在切换不了（Clash Verge 开着吗？）", false); QueryLive(); return; }
+            string jumpGroup = _ed.JumpGroup, exitGroup = _ed.ExitGroup;
+            string jump = _switchJumpAfterSave, exit = _switchExitAfterSave;
+            const string reload = "还没加载进 Clash：Clash Verge 可能还在用旧配置，重启它再试";
+            if (jump != null && (_liveJumps == null || !_liveJumps.Contains(jump))) { Status(JumpLabel(jump) + reload, false); return; }
+            if (exit != null && !_liveExits.Contains(exit)) { Status(ExitLabel(exit) + reload, false); return; }
 
-        /// <summary>
-        /// Selects <paramref name="name"/> in the select group <paramref name="group"/> of the
-        /// running core, closes the connections still on the old path (through the old member,
-        /// or through any of <paramref name="closeVia"/>), makes sure Clash Verge will not put
-        /// the old one back when it starts, and reports the new exit IP.
-        /// </summary>
-        void SwitchLive(string group, string name, ICollection<string> closeVia, string what, string working, string done, string unreachable)
-        {
+            var picks = new List<KeyValuePair<string, string>>();
+            if (jump != null) picks.Add(new KeyValuePair<string, string>(jumpGroup, jump));
+            if (exit != null) picks.Add(new KeyValuePair<string, string>(exitGroup, exit));
+            List<string> residentials = _ed.Exits.Select(x => x.Name).ToList();
+            string exitAfter = exit ?? _liveNow;
+            string done = (exitAfter != null ? "已切换：" + Route(exitAfter, jump ?? _liveJumpNow) : "已切到" + JumpLabel(jump)) + "\n";
+            string unreachable = "海外出口没测通：" +
+                (jump != null || IsJumpOnly(exitAfter) ? "这个跳板可能连不上" : "这个住宅可能连不上（账号密码不对或过期）") +
+                "，换回原来的线路试试。断网保护开着，不会漏出真实 IP。";
+
             SetBusy(true);
-            Status(working);
+            Status("正在切换…");
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 List<string> all;
-                string old = Verge.GroupNow(group, out all);
-                string err = Verge.Select(group, name);
-                if (err != null)
+                // A new jump moves every residential and 只用跳板; a new exit moves what went through the old one.
+                var closeVia = new List<string>();
+                int switched = 0;
+                foreach (var p in picks)
                 {
-                    OnUi(() => { SetBusy(false); Status("没有切换：" + err, false); QueryLive(); });
-                    return;
+                    string old = Verge.GroupNow(p.Key, out all);
+                    string err = Verge.Select(p.Key, p.Value);
+                    if (err != null)
+                    {
+                        string head = switched > 0 ? "没有切换完：" : "没有切换：";
+                        OnUi(() => { SetBusy(false); Status(head + err, false); QueryLive(); });
+                        return;
+                    }
+                    switched++;
+                    App.Log("nodes: " + (p.Key == exitGroup ? "exit" : "jump") + " switched");
+                    if (old == null || old == p.Value) continue;
+                    if (p.Key == jumpGroup) { closeVia.AddRange(residentials); closeVia.Add(jumpGroup); }
+                    else closeVia.Add(old);
                 }
-                App.Log("nodes: " + what + " switched");
-                int closed = old != null && old != name ? Math.Max(0, Verge.CloseConnectionsVia(closeVia ?? new[] { old })) : 0;
+                int closed = closeVia.Count > 0 ? Math.Max(0, Verge.CloseConnectionsVia(closeVia.Distinct().ToList())) : 0;
 
-                // Clash Verge selects the node it recorded for this group again whenever it
+                // Clash Verge selects the node it recorded for each group again whenever it
                 // starts; when that record disagrees, drop it (Clash Verge stopped meanwhile).
-                bool unknown;
-                string rec = Verge.RecordedSelection(group, out unknown);
                 string note = "";
-                string redo = "Clash Verge 重启后可能换回原来那个；到时在它的「代理」页把「" + group + "」选成「" + name + "」。";
-                if (unknown) note = "\n注意：Clash Verge 的 profiles.yaml 格式认不出来，" + redo;
-                else if (rec != null && rec != name)
+                var stale = new List<KeyValuePair<string, string>>();
+                foreach (var p in picks)
+                {
+                    bool unknown;
+                    string rec = Verge.RecordedSelection(p.Key, out unknown);
+                    if (unknown) note = "\n注意：Clash Verge 的 profiles.yaml 格式认不出来，" + Redo(picks);
+                    else if (rec != null && rec != p.Value) stale.Add(p);
+                }
+                if (stale.Count > 0)
                 {
                     OnUi(() => Status("已切换。Clash Verge 还记着原来那个，正在让它忘掉（会重启一下 Clash Verge，断网保护不受影响）…"));
-                    bool forgot = false;
-                    string rerr = Verge.Restart(() => forgot = Verge.ForgetRecordedSelection(group));
+                    int forgot = 0;
+                    string rerr = Verge.Restart(() => { foreach (var p in stale) if (Verge.ForgetRecordedSelection(p.Key)) forgot++; });
                     if (rerr != null) note = "\n" + rerr;
-                    else if (!forgot) note = "\n注意：没能改 Clash Verge 的记录，" + redo;
-                    // The core may have restarted with Clash Verge: wait for it and make sure the choice held.
+                    else if (forgot < stale.Count) note = "\n注意：没能改 Clash Verge 的记录，" + Redo(stale);
+                    // The core may have restarted with Clash Verge: wait for it and make sure the choices held.
                     var sw = Stopwatch.StartNew();
                     string now2 = null;
                     while (now2 == null && sw.Elapsed.TotalSeconds < 45)
                     {
                         Thread.Sleep(3000);
-                        now2 = Verge.GroupNow(group, out all);
+                        now2 = Verge.GroupNow(picks[0].Key, out all);
                     }
-                    if (now2 != null && now2 != name) Verge.Select(group, name);
+                    foreach (var p in picks)
+                    {
+                        string n = Verge.GroupNow(p.Key, out all);
+                        if (n != null && n != p.Value) Verge.Select(p.Key, p.Value);
+                    }
                 }
 
                 ExitState xs = null;
@@ -776,12 +807,20 @@ namespace ClashGuard
                     (closed > 0 ? "\n旧连接已断开，网页刷新一下就走新线路。" : "") + note;
                 OnUi(() =>
                 {
+                    _switchJumpAfterSave = _switchExitAfterSave = null;
                     SetBusy(false);
                     Status(msg, good);
                     QueryLive();
+                    Render();
                     if (_app != null) _app.RefreshNow();
                 });
             });
+        }
+
+        static string Redo(IEnumerable<KeyValuePair<string, string>> picks)
+        {
+            return "Clash Verge 重启后可能换回原来那个；到时在它的「代理」页把" +
+                string.Join("、", picks.Select(p => "「" + p.Key + "」选成「" + p.Value + "」")) + "。";
         }
 
         void PreviewRoute()
@@ -848,12 +887,14 @@ namespace ClashGuard
 
         void Save()
         {
-            if (_ed == null || !_ed.Dirty || _busy) return;
+            if (!Pending || _busy) return;
             if (_preview)
             {
-                MessageBox.Show(this, "预览模式不写入。改动：\n• " + string.Join("\n• ", _ed.Changes), "ClashGuard");
+                MessageBox.Show(this, "预览模式不写入。改动：\n• " + string.Join("\n• ", PendingItems()), "ClashGuard");
                 return;
             }
+            // Only a jump or exit picked: the profile stays as it is.
+            if (!_ed.Dirty) { ApplySwitches(); return; }
             if (_ed.ChangedOnDisk())
             {
                 MessageBox.Show(this,
@@ -977,7 +1018,7 @@ namespace ClashGuard
                 if (switchJump != null)
                 {
                     string serr = Verge.Select(jumpGroup, switchJump);
-                    if (serr != null) sb.Append("\n没能切到" + JumpLabel(switchJump) + "：" + serr + "。选中它点「用这个」再试一次");
+                    if (serr != null) sb.Append("\n没能切到" + JumpLabel(switchJump) + "：" + serr);
                     else
                     {
                         App.Log("nodes: jump switched after save");
@@ -996,7 +1037,7 @@ namespace ClashGuard
                 if (switchExit != null)
                 {
                     string serr = Verge.Select(exitGroup, switchExit);
-                    if (serr != null) sb.Append("\n没能切到" + switchExitLabel + "：" + serr + "。选中它点「用这个」再试一次");
+                    if (serr != null) sb.Append("\n没能切到" + switchExitLabel + "：" + serr);
                     else
                     {
                         App.Log("nodes: exit switched after save");
@@ -1028,7 +1069,7 @@ namespace ClashGuard
                         sb.Append(seen
                             ? "\n海外出口：" + x.Overseas.Country + " " + x.Overseas.Ip + (Probe.IsLeak(x) ? "  ✗ 看起来是国内 IP，请检查！" : "")
                             : switched && switchExitIsJump
-                            ? "\n海外出口没测通：这个跳板可能连不上，点「经过住宅」切回去。断网保护开着，不会漏出真实 IP。"
+                            ? "\n海外出口没测通：这个跳板可能连不上，换回原来的线路试试。断网保护开着，不会漏出真实 IP。"
                             : "\n海外出口暂时没测出来，托盘图标稍后会更新。");
                         if (switched && (!seen || Probe.IsLeak(x))) good = false;
                     }
@@ -1126,9 +1167,9 @@ namespace ClashGuard
                 e.Cancel = true;
                 return;
             }
-            if (_ed != null && _ed.Dirty && !_preview && e.CloseReason == CloseReason.UserClosing)
+            if (Pending && !_preview && e.CloseReason == CloseReason.UserClosing)
             {
-                DialogResult r = MessageBox.Show(this, "有改动还没保存：\n• " + string.Join("\n• ", _ed.Changes) + "\n\n不保存直接关闭吗？",
+                DialogResult r = MessageBox.Show(this, "有改动还没生效：\n• " + string.Join("\n• ", PendingItems()) + "\n\n不保存直接关闭吗？",
                     "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
                 if (r != DialogResult.Yes) { e.Cancel = true; return; }
             }

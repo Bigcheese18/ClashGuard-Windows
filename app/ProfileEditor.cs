@@ -33,14 +33,20 @@ namespace ClashGuard
     {
         public string Name = "", Type = "", Server = "";
         public int Port;
-        public bool Dead, IsProxy, InUse;
+        // InUse: the core uses it now. Pending: picked, used after 保存并生效.
+        public bool Dead, IsProxy, InUse, Pending;
 
         public override string ToString()
         {
             string s = Dead ? Name + "    （验收测试 9 用的死节点，不会被选用，不能删）"
                      : !IsProxy ? Name + "    （是一个组）"
                      : Name + "    " + Type + " · " + Server + ":" + Port.ToString(CultureInfo.InvariantCulture);
-            return (InUse ? "● " : "    ") + s + (InUse ? "    （正在用）" : "");
+            return Mark(InUse, Pending, s);
+        }
+
+        internal static string Mark(bool inUse, bool pending, string s)
+        {
+            return (inUse ? "● " : pending ? "○ " : "    ") + s + (inUse ? "    （正在用）" : pending ? "    （保存后用）" : "");
         }
     }
 
@@ -61,13 +67,13 @@ namespace ClashGuard
     {
         public string Name = "", Host = "", User = "";
         public int Port;
-        public bool InUse;
+        public bool InUse, Pending;
 
         public override string ToString()
         {
             string s = Name + "    住宅 SOCKS5 · " + Host + ":" + Port.ToString(CultureInfo.InvariantCulture) +
                        (User.Length > 0 ? " · 账号 " + User : " · 无账号");
-            return (InUse ? "● " : "    ") + s + (InUse ? "    （正在用）" : "");
+            return JumpEntry.Mark(InUse, Pending, s);
         }
     }
 
