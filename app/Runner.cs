@@ -16,6 +16,7 @@ namespace ClashGuard
         public string Key;
         public string Title;
         public string Script;
+        public string Command;  // instead of Script: a PowerShell command line (e.g. winget)
         public string Args = "";
         public bool Elevated;
         public string Running;
@@ -23,6 +24,50 @@ namespace ClashGuard
         public string Failure;
         public bool ParseTests;
         public bool MustNotInterrupt; // touches the firewall: never let the user close mid-run
+
+        static string RepoScript(string name)
+        {
+            return Paths.ScriptsDir == null ? null : Path.Combine(Paths.ScriptsDir, name);
+        }
+
+        /// <summary>PowerShell single-quoted literal.</summary>
+        public static string Quote(string s) { return "'" + s.Replace("'", "''") + "'"; }
+
+        public static ScriptAction InstallProfile(string profilePath)
+        {
+            return new ScriptAction
+            {
+                Key = "install-profile", Title = "写入 Clash Verge 配置", Script = RepoScript("install_profile.ps1"),
+                Args = "-ProfilePath " + Quote(profilePath),
+                Running = "正在把配置写进 Clash Verge（设为当前配置，打开 TUN 和开机自启）…",
+                Success = "配置已写入 Clash Verge。",
+                Failure = "写入失败，看下面日志里的报错。",
+            };
+        }
+
+        public static ScriptAction Disruptive()
+        {
+            return new ScriptAction
+            {
+                Key = "disruptive", Title = "破坏性验收 9-11", Script = RepoScript("disruptive.ps1"),
+                Elevated = true, MustNotInterrupt = true, ParseTests = true,
+                Running = "正在跑验收 9-11：模拟出口挂掉、停代理服务、退出界面。期间会短暂断网，每步自动恢复，大约 2-5 分钟…",
+                Success = "验收 9-11 通过：出口挂掉、服务停掉时都不会漏出真实 IP。",
+                Failure = "有项目没通过。看日志里的 restored= 行：如果网没恢复，按「断网了怎么办」处理。",
+            };
+        }
+
+        public static ScriptAction InstallClashVerge()
+        {
+            return new ScriptAction
+            {
+                Key = "winget-clash-verge", Title = "安装 Clash Verge Rev",
+                Command = "winget install --id ClashVergeRev.ClashVergeRev -e --accept-package-agreements --accept-source-agreements",
+                Running = "正在用 winget 下载安装 Clash Verge Rev（需要能访问 GitHub；可能会弹 UAC）…",
+                Success = "Clash Verge Rev 已安装。",
+                Failure = "安装没成功。可以点「打开下载页」手动下载 x64-setup.exe 安装。",
+            };
+        }
 
         public static ScriptAction Off()
         {
@@ -35,13 +80,14 @@ namespace ClashGuard
             };
         }
 
-        public static ScriptAction On()
+        /// <param name="mode">auto, chain or direct (acceptance test 2 checks the profile matches)</param>
+        public static ScriptAction On(string mode = "auto")
         {
             return new ScriptAction
             {
                 Key = "on", Title = "开启断网保护",
-                Script = Paths.ScriptsDir == null ? null : Path.Combine(Paths.ScriptsDir, "deploy.ps1"),
-                Args = "-Mode auto", Elevated = true, MustNotInterrupt = true, ParseTests = true,
+                Script = RepoScript("deploy.ps1"),
+                Args = "-Mode " + mode, Elevated = true, MustNotInterrupt = true, ParseTests = true,
                 Running = "正在开启断网保护（备份 → 装杀开关 → 验收 1-8），大约 1-2 分钟…",
                 Success = "断网保护已开启，验收全部通过。",
                 Failure = "没有全部成功。看下面标红的项和日志里的 FAIL 行。\n如果只是验收没过，保护本身可能已经开着。",
@@ -64,7 +110,7 @@ namespace ClashGuard
             return new ScriptAction
             {
                 Key = "acceptance", Title = "运行验收 1-8",
-                Script = Paths.ScriptsDir == null ? null : Path.Combine(Paths.ScriptsDir, "acceptance.ps1"),
+                Script = RepoScript("acceptance.ps1"),
                 Args = "-Mode auto", Elevated = false, ParseTests = true,
                 Running = "正在运行验收 1-8（不会断网），大约 30-60 秒…",
                 Success = "验收 1-8 全部通过。",
@@ -199,11 +245,12 @@ namespace ClashGuard
             base.OnFormClosed(e);
         }
 
-        static string Quote(string s) { return "'" + s.Replace("'", "''") + "'"; }
+        static string Quote(string s) { return ScriptAction.Quote(s); }
 
         void Start()
         {
-            if (string.IsNullOrEmpty(_action.Script) || !File.Exists(_action.Script))
+            bool isCommand = !string.IsNullOrEmpty(_action.Command);
+            if (!isCommand && (string.IsNullOrEmpty(_action.Script) || !File.Exists(_action.Script)))
             {
                 Done(null, "找不到脚本：" + (_action.Script ?? "scripts\\ 目录") + "\n请从完整的发布包（含 scripts 文件夹）运行 ClashGuard.exe。", false);
                 return;
@@ -221,10 +268,12 @@ namespace ClashGuard
                 "$log = " + Quote(_logPath) + "\n" +
                 "$enc = New-Object System.Text.UTF8Encoding($false)\n" +
                 "function W([string]$s) { try { [IO.File]::AppendAllText($log, $s + \"`r`n\", $enc) } catch { } }\n" +
-                "W ('> ' + " + Quote(_action.Script) + ")\n" +
+                "W ('> ' + " + Quote(isCommand ? _action.Command : _action.Script) + ")\n" +
                 "$global:LASTEXITCODE = 1\n" +
-                "& " + Quote(Paths.PowerShellExe) + " -NoProfile -NonInteractive -ExecutionPolicy Bypass -File " +
-                    Quote(_action.Script) + " " + _action.Args + " 2>&1 | ForEach-Object { W ([string]$_) }\n" +
+                (isCommand
+                    ? "& { " + _action.Command + " } 2>&1 | ForEach-Object { W ([string]$_) }\n"
+                    : "& " + Quote(Paths.PowerShellExe) + " -NoProfile -NonInteractive -ExecutionPolicy Bypass -File " +
+                      Quote(_action.Script) + " " + _action.Args + " 2>&1 | ForEach-Object { W ([string]$_) }\n") +
                 "$code = $LASTEXITCODE\n" +
                 "if ($null -eq $code) { $code = 1 }\n" +
                 "W ('__CLASHGUARD_EXIT__ ' + $code)\n" +
@@ -236,7 +285,7 @@ namespace ClashGuard
             {
                 UseShellExecute = true,
                 WindowStyle = ProcessWindowStyle.Hidden,
-                WorkingDirectory = Path.GetDirectoryName(_action.Script),
+                WorkingDirectory = isCommand ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : Path.GetDirectoryName(_action.Script),
             };
             if (_action.Elevated) psi.Verb = "runas";
 
@@ -340,7 +389,8 @@ namespace ClashGuard
         {
             // Keep the last result per test (deploy.ps1 may print acceptance twice).
             var map = new SortedDictionary<int, TestResult>();
-            foreach (Match m in Regex.Matches(text, @"TEST (\d+) (PASS|FAIL|SKIP) ?([^\r\n]*)"))
+            // acceptance.ps1 writes "TEST 9 PASS", disruptive.ps1 writes "TEST9 PASS".
+            foreach (Match m in Regex.Matches(text, @"TEST ?(\d+) (PASS|FAIL|SKIP) ?([^\r\n]*)"))
             {
                 int n = int.Parse(m.Groups[1].Value);
                 map[n] = new TestResult { Number = n, State = m.Groups[2].Value, Detail = m.Groups[3].Value };

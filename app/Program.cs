@@ -14,6 +14,10 @@ namespace ClashGuard
             // No UI; used by maintainers and AI agents to read what the tray would show.
             if (args.Length >= 2 && args[0] == "--selftest") return SelfTest(args[1]);
 
+            // ClashGuard.exe --make-profile <input.txt> <out.yaml>: build a profile without installing it.
+            // input.txt lines: mode=chain|direct, jump=<share link> (0-2), residential=<host:port:user:pass>
+            if (args.Length >= 3 && args[0] == "--make-profile") return MakeProfile(args[1], args[2]);
+
             // ClashGuard.exe --diagnostics <dir>: write the diagnostics zip into <dir> and exit.
             if (args.Length >= 2 && args[0] == "--diagnostics")
             {
@@ -31,6 +35,17 @@ namespace ClashGuard
                 }
             }
 
+            // ClashGuard.exe --preview-wizard <page 0-6>: show the wizard without running anything.
+            if (args.Length >= 2 && args[0] == "--preview-wizard")
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                int page;
+                int.TryParse(args[1], out page);
+                Application.Run(WizardForm.Preview(page));
+                return 0;
+            }
+
             // ClashGuard.exe --run <off|on|restore|acceptance>: open just the runner window.
             if (args.Length >= 2 && args[0] == "--run")
             {
@@ -43,6 +58,10 @@ namespace ClashGuard
                 Application.Run(form);
                 return form.ExitCode ?? 1223;
             }
+
+            // An unknown or malformed switch must never fall through to tray mode
+            // (first run would set autostart and create the desktop shortcut).
+            if (args.Length > 0 && args[0].StartsWith("--")) return 64;
 
             bool created;
             using (var mutex = new Mutex(true, @"Local\ClashGuardTray", out created))
@@ -68,6 +87,34 @@ namespace ClashGuard
                 Application.Run(new TrayApp(show, firstRun));
                 GC.KeepAlive(mutex);
                 return 0;
+            }
+        }
+
+        static int MakeProfile(string input, string output)
+        {
+            try
+            {
+                bool chain = true;
+                var jumps = new System.Collections.Generic.List<JumpNode>();
+                Residential res = null;
+                foreach (string raw in File.ReadAllLines(input))
+                {
+                    string line = raw.Trim();
+                    int eq = line.IndexOf('=');
+                    if (line.Length == 0 || line.StartsWith("#") || eq < 0) continue;
+                    string k = line.Substring(0, eq).Trim().ToLowerInvariant(), v = line.Substring(eq + 1).Trim();
+                    if (k == "mode") chain = v != "direct";
+                    else if (k == "jump") jumps.Add(LinkParser.ParseJump(v));
+                    else if (k == "residential") res = LinkParser.ParseResidential(v);
+                }
+                if (res == null) throw new FormatException("missing residential=");
+                File.WriteAllText(output, ProfileBuilder.Build(chain, jumps, res), new System.Text.UTF8Encoding(false));
+                return 0;
+            }
+            catch (Exception e)
+            {
+                try { File.WriteAllText(output + ".error.txt", e.Message); } catch { }
+                return 1;
             }
         }
 

@@ -46,10 +46,11 @@ namespace ClashGuard
             _menu.Items.Add(_miHeadline);
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add("打开状态面板", null, (s, e) => ShowStatus());
+            _menu.Items.Add("部署向导（第一次用 / 换节点）…", null, (s, e) => ShowWizard());
             _menu.Items.Add("立即检查", null, (s, e) => RefreshNow());
             _menu.Items.Add(new ToolStripSeparator());
             _miOff = new ToolStripMenuItem("关闭断网保护（临时）", null, (s, e) => RunAction(ScriptAction.Off(), null));
-            _miOn = new ToolStripMenuItem("开启断网保护", null, (s, e) => RunAction(ScriptAction.On(), null));
+            _miOn = new ToolStripMenuItem("开启断网保护", null, (s, e) => TurnOn(null));
             _miRestore = new ToolStripMenuItem("恢复到部署前…", null, (s, e) => ConfirmRestore(null));
             _menu.Items.Add(_miOff);
             _menu.Items.Add(_miOn);
@@ -99,6 +100,8 @@ namespace ClashGuard
             if (File.Exists(Paths.OffScript) && !File.Exists(Shell.EmergencyShortcutPath)) CreateShortcut(false);
             _tray.ShowBalloonTip(8000, "ClashGuard 已在右下角运行",
                 "盾牌颜色就是状态：绿=保护中，橙=需要注意，红=有问题。单击看详情，右键看菜单。", ToolTipIcon.Info);
+            // Fresh machine: go straight into the wizard.
+            if (!File.Exists(Paths.OffScript)) Post(ShowWizard);
         }
 
         void Post(Action a)
@@ -314,11 +317,36 @@ namespace ClashGuard
             _form.Activate();
         }
 
+        public LocalState Local { get { return _local; } }
+
         public void ToggleProtection(IWin32Window owner)
         {
             LocalState l = _local;
             bool on = l != null && l.Deployed && !l.OffFlag && l.FirewallBlock;
-            RunAction(on ? ScriptAction.Off() : ScriptAction.On(), owner);
+            if (on) RunAction(ScriptAction.Off(), owner);
+            else TurnOn(owner);
+        }
+
+        /// <summary>Re-enable an existing deploy, or start the wizard on a fresh machine.</summary>
+        void TurnOn(IWin32Window owner)
+        {
+            LocalState l = _local;
+            if (l == null || !l.Deployed) ShowWizard();
+            else RunAction(ScriptAction.On(), owner);
+        }
+
+        WizardForm _wizard;
+
+        public void ShowWizard()
+        {
+            if (_wizard == null || _wizard.IsDisposed)
+            {
+                _wizard = new WizardForm(this);
+                _wizard.FormClosed += (s, e) => { _wizard = null; RefreshNow(); };
+                _wizard.Show();
+            }
+            if (_wizard.WindowState == FormWindowState.Minimized) _wizard.WindowState = FormWindowState.Normal;
+            _wizard.Activate();
         }
 
         void ConfirmRestore(IWin32Window owner)
@@ -333,12 +361,18 @@ namespace ClashGuard
             if (r == DialogResult.Yes) RunAction(ScriptAction.Restore(), owner);
         }
 
-        void RunAction(ScriptAction a, IWin32Window owner)
+        /// <summary>
+        /// Opens the runner window for <paramref name="a"/>. Returns false when nothing was
+        /// started (another run is open, or the user declined). <paramref name="done"/> gets
+        /// the exit code, or null when UAC was declined / the script never started.
+        /// </summary>
+        public bool RunAction(ScriptAction a, IWin32Window owner, Action<int?> done = null)
         {
             if (_runner != null && !_runner.IsDisposed)
             {
                 _runner.Activate();
-                return;
+                MessageBox.Show(owner, "还有一个操作没结束（" + _runner.Text + "），等它跑完再试。", "ClashGuard");
+                return false;
             }
             if (Restricted)
             {
@@ -348,13 +382,21 @@ namespace ClashGuard
                 DialogResult r = MessageBox.Show(owner,
                     RestrictedText + "\n\n现在执行「" + a.Title + "」很可能被拦，或者只做一半。" + extra + "\n\n仍要继续吗？",
                     "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-                if (r != DialogResult.Yes) return;
+                if (r != DialogResult.Yes) return false;
             }
             _runner = new RunnerForm(a);
             _runner.ExportDiagnostics = () => ExportDiagnostics(_runner);
-            _runner.Finished += r => RefreshNow();
+            _runner.Finished += r =>
+            {
+                RefreshNow();
+                if (done != null)
+                {
+                    try { done(r.ExitCode); } catch (Exception e) { App.Log("run callback: " + e); }
+                }
+            };
             _runner.FormClosed += (s, e) => { _runner = null; RefreshNow(); };
             _runner.Show();
+            return true;
         }
 
         public void ExportDiagnostics(IWin32Window owner)
@@ -457,6 +499,7 @@ namespace ClashGuard
             _tray.Visible = false;
             _tray.Dispose();
             if (_form != null) _form.Dispose();
+            if (_wizard != null) _wizard.Dispose();
             _ui.Dispose();
             base.ExitThreadCore();
         }

@@ -150,7 +150,7 @@ namespace ClashGuard
             _values[5].Text = Exit(x == null ? null : x.Overseas, busy);
 
             bool protectedNow = l != null && l.Deployed && !l.OffFlag && l.FirewallBlock;
-            _toggle.Text = protectedNow ? "关闭保护" : "开启保护";
+            _toggle.Text = protectedNow ? "关闭保护" : (l != null && !l.Deployed ? "开始部署" : "开启保护");
             _toggle.Enabled = protectedNow ? l.Deployed : Paths.ScriptsDir != null;
             _refresh.Enabled = !busy;
         }

@@ -41,6 +41,8 @@
 
 ## 一句话部署（发给 AI）
 
+> 不想装 AI 助手？用托盘程序 `ClashGuard.exe` 里的**部署向导**，粘贴节点链接、点几下就行，见[日常使用](#日常使用检查关闭回滚)。
+
 在新电脑上装一个能执行 PowerShell 的 AI 编程助手（Claude Code / Codex / Cursor 等），把下面这段话**填好尖括号**后发给它：
 
 > 请按 https://github.com/Bigcheese18/ClashGuard-Windows 仓库里的 AI_DEPLOY.md，在这台 Windows 11 上部署 ClashGuard。
@@ -122,6 +124,10 @@ ClashGuard-Windows/
 ├─ AI_DEPLOY.md / .en.md        给 AI 的部署清单（步骤、成功判据、禁止事项）
 ├─ app/                         托盘程序 ClashGuard.exe（C#，.NET Framework 4.8，Win10/11 自带）
 │  ├─ build.ps1                 编译并打包成 dist\ClashGuard\ 和 zip
+│  ├─ test.ps1                  回归测试：假链接 → 生成配置 → 用 mihomo 内核校验
+│  ├─ WizardForm.cs             部署向导（AI_DEPLOY.md 的步骤，点着做）
+│  ├─ LinkParser.cs             解析分享链接（hysteria2 / vless+REALITY / trojan / ss / vmess）和住宅 SOCKS5
+│  ├─ ProfileBuilder.cs         按 config/ 模板生成 profile（规则、DNS、TUN 原样保留）
 │  ├─ Probe.cs                  读状态：防火墙、TUN、服务、自愈任务、国内/海外出口 IP
 │  ├─ Runner.cs                 执行窗口：调用下面的脚本（需要时弹 UAC），实时显示日志和验收结果
 │  └─ Diagnostics.cs            导出诊断包（自动去掉密码、节点地址、用户名，公网 IP 只留前两段）
@@ -167,9 +173,10 @@ ClashGuard-Windows/
 
 ## 日常使用：检查、关闭、回滚
 
-**最省事：托盘程序 `ClashGuard.exe`。** 它只管日常查看和开关，不负责第一次部署。
+**最省事：托盘程序 `ClashGuard.exe`。** 日常查看和开关都在这里；第一次用时它会打开**部署向导**，不用 AI 也能部署。
 
 - 获取：发布后从 GitHub Releases 下载 zip；现在可以自己编译：`powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1`（需要 .NET SDK），产物在 `dist\ClashGuard\`。
+- 部署向导（托盘右键「部署向导」，新电脑上第一次运行会自动打开）：检查环境（没装 Clash Verge 可以用 winget 装）→ 选链式代理/直连 → 粘贴跳板分享链接和住宅 `host:port:用户名:密码` → 生成配置并用 Clash Verge 的内核校验 → 写入 Clash Verge → 引导你装服务、开 TUN（自动检测五项就绪）→ 开启断网保护（验收 1-8）→ 可选跑破坏性验收 9-11。每一步都调用仓库里的同一套脚本，和发给 AI 部署结果一致。
 - **别放在桌面上运行。** 金山毒霸等杀软会限制桌面上的程序以及它启动的脚本（读不到防火墙、连不上 Clash 内核）。把整个文件夹放到 `D:\ClashGuard` 这类位置；程序检测到被限制时会提示。
 - 右下角盾牌的颜色就是状态：
 

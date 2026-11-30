@@ -41,6 +41,8 @@ The diagram shows the default **chained** mode (residential reached through a ju
 
 ## One-sentence deploy (send to an AI)
 
+> No AI assistant? Use the **deploy wizard** in the tray app `ClashGuard.exe`: paste your node links and click through. See [Daily use](#daily-use-check-turn-off-roll-back).
+
 Install any AI coding agent that can run PowerShell (Claude Code / Codex / Cursor ...) on the new machine, **fill in the brackets**, and send:
 
 > Follow AI_DEPLOY.en.md in https://github.com/Bigcheese18/ClashGuard-Windows to deploy ClashGuard on this Windows 11 machine.
@@ -122,6 +124,10 @@ ClashGuard-Windows/
 ├─ AI_DEPLOY.md / .en.md        Runbook for the AI (steps, success criteria, don'ts)
 ├─ app/                         Tray app ClashGuard.exe (C#, .NET Framework 4.8, built into Win10/11)
 │  ├─ build.ps1                 Build and package into dist\ClashGuard\ plus a zip
+│  ├─ test.ps1                  Regression test: fake links → profile → validated by the mihomo core
+│  ├─ WizardForm.cs             Deploy wizard (the AI_DEPLOY.md steps, clicked through)
+│  ├─ LinkParser.cs             Parses share links (hysteria2 / vless+REALITY / trojan / ss / vmess) and residential SOCKS5
+│  ├─ ProfileBuilder.cs         Fills the config/ template (rules, DNS, TUN kept as is)
 │  ├─ Probe.cs                  Reads state: firewall, TUN, service, watchdog, CN/overseas exit IP
 │  ├─ Runner.cs                 Runner window: calls the scripts below (UAC when needed), live log + test results
 │  └─ Diagnostics.cs            Diagnostics zip (passwords, node addresses, user name removed; public IPs cut to two octets)
@@ -167,9 +173,10 @@ ClashGuard-Windows/
 
 ## Daily use: check, turn off, roll back
 
-**Easiest: the tray app `ClashGuard.exe`.** It handles day-to-day status and on/off; it does not do the first deploy.
+**Easiest: the tray app `ClashGuard.exe`.** Day-to-day status and on/off live here; on first use it opens a **deploy wizard**, so no AI agent is needed.
 
 - Get it: from GitHub Releases once published; for now build it: `powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1` (needs the .NET SDK); output in `dist\ClashGuard\`.
+- Deploy wizard (tray menu "部署向导"; opens by itself on a fresh machine): checks (installs Clash Verge via winget if missing) → chained or direct → paste jump share links and the residential `host:port:user:pass` → builds the profile and validates it with Clash Verge's core → writes it into Clash Verge → walks you through service + TUN (auto-checks five readiness items) → turns the kill switch on (tests 1-8) → optional disruptive tests 9-11. Every step runs the same repo scripts, so the result matches an AI deploy.
 - **Do not run it from the Desktop.** Kingsoft Antivirus (金山毒霸) and similar products box in programs on the Desktop and every script they start (no firewall API, no Clash core pipe). Put the whole folder somewhere like `D:\ClashGuard`; the app warns when it detects this.
 - The shield colour is the status:
 
