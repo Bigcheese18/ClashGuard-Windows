@@ -21,10 +21,16 @@ namespace ClashGuard
 
             // ClashGuard.exe --edit-profile <ops.txt> <in.yaml> <out.yaml>: run the node manager's edits
             // without touching Clash Verge. ops.txt lines: add-jump=<link>, remove-jump=<name>,
-            // exit=<host:port:user:pass>, add-route=<host>, remove-route=<host>, to-direct=1,
-            // to-chain=<link>[ | <link>...]. Writes <out>.summary.txt
+            // exit=<host:port:user:pass> (replaces the first exit), add-exit=<residential>,
+            // remove-exit=<name>, replace-exit=<name> | <residential>, add-route=<host>,
+            // remove-route=<host>, to-direct=1, to-chain=<link>[ | <link>...]. Writes <out>.summary.txt
             // (no credentials, addresses masked) or <out>.error.txt.
             if (args.Length >= 4 && args[0] == "--edit-profile") return EditProfile(args[1], args[2], args[3]);
+
+            // ClashGuard.exe --forget-selected <profiles.yaml> <group>: drops Clash Verge's recorded
+            // selection of <group> from the current profile item of a copy of profiles.yaml (what
+            // 「用这个」 does to the real one). Writes <profiles.yaml>.result.txt.
+            if (args.Length >= 3 && args[0] == "--forget-selected") return ForgetSelected(args[1], args[2]);
 
             // ClashGuard.exe --preview-nodes <profile.yaml> [<out.png> [ops.txt]]: the node manager
             // without the tray; never writes. With a png path it renders one screenshot and exits.
@@ -144,6 +150,14 @@ namespace ClashGuard
                     if (k == "add-jump") ed.AddJump(LinkParser.ParseJump(v));
                     else if (k == "remove-jump") ed.RemoveJump(v);
                     else if (k == "exit") ed.ReplaceExit(LinkParser.ParseResidential(v));
+                    else if (k == "add-exit") ed.AddExit(LinkParser.ParseResidential(v));
+                    else if (k == "remove-exit") ed.RemoveExit(v);
+                    else if (k == "replace-exit")
+                    {
+                        int bar = v.IndexOf(" | ", StringComparison.Ordinal);
+                        if (bar < 0) throw new FormatException("replace-exit=<name> | <residential>");
+                        ed.ReplaceExit(v.Substring(0, bar).Trim(), LinkParser.ParseResidential(v.Substring(bar + 3)));
+                    }
                     else if (k == "add-route") ed.AddRoute(v);
                     else if (k == "remove-route") ed.RemoveRoute(v);
                     else if (k == "to-direct") ed.SwitchToDirect();
@@ -156,6 +170,7 @@ namespace ClashGuard
                 sb.AppendLine("mode=" + (ed.Chain ? "chain" : "direct"));
                 sb.AppendLine("exitGroup=" + ed.ExitGroup + " exitName=" + ed.ExitName);
                 sb.AppendLine("exit=" + Mask(ed.ExitHost) + ":" + ed.ExitPort + " user=" + (string.IsNullOrEmpty(ed.ExitUser) ? "none" : "set"));
+                sb.AppendLine("exits=" + string.Join(",", ed.Exits.Select(x => x.Name + "(" + Mask(x.Host) + ":" + x.Port + ")")));
                 sb.AppendLine("jumpGroup=" + ed.JumpGroup + (ed.JumpProblem != null ? " problem=" + ed.JumpProblem : ""));
                 sb.AppendLine("jumps=" + string.Join(",", ed.Jumps.Select(j => j.Name + "(" + (j.Dead ? "dead" : j.Type) + ")")));
                 sb.AppendLine("routes=" + string.Join(",", ed.Routes.Select(r => Mask(r.Host) + (r.IsExit ? "(exit)" : ""))));
@@ -168,6 +183,25 @@ namespace ClashGuard
             catch (Exception e)
             {
                 try { File.WriteAllText(output + ".error.txt", e.Message, new System.Text.UTF8Encoding(false)); } catch { }
+                return 1;
+            }
+        }
+
+        static int ForgetSelected(string file, string group)
+        {
+            try
+            {
+                bool unknown;
+                string before = Verge.RecordedSelection(group, out unknown, file);
+                bool removed = Verge.ForgetRecordedSelection(group, file);
+                string after = Verge.RecordedSelection(group, out unknown, file);
+                File.WriteAllText(file + ".result.txt", "before=" + (before ?? "(none)") + " removed=" + removed +
+                    " after=" + (after ?? "(none)") + " unknown=" + unknown, new System.Text.UTF8Encoding(false));
+                return 0;
+            }
+            catch (Exception e)
+            {
+                try { File.WriteAllText(file + ".result.txt", "error=" + e.Message, new System.Text.UTF8Encoding(false)); } catch { }
                 return 1;
             }
         }

@@ -109,6 +109,13 @@ $customYaml = Join-Path $work 'chain-custom-rule.yaml'
 if (Test-Path $chainYaml) {
     [IO.File]::WriteAllText($customYaml, ((Get-Content $chainYaml -Raw -Encoding UTF8) -replace "(?m)^rules:\n", "rules:`n  - DOMAIN-SUFFIX,example.org,Jump`n"), (New-Object Text.UTF8Encoding($false)))
 }
+# A chain profile whose exit group picks a residential by itself (url-test): adding a second exit must refuse.
+$urlTestYaml = Join-Path $work 'chain-urltest-exit.yaml'
+if (Test-Path $chainYaml) {
+    $t = (Get-Content $chainYaml -Raw -Encoding UTF8) -replace '(name: "?Overseas"?\r?\n\s+type: )select', '$1url-test'
+    if ($t -notmatch 'type: url-test') { throw 'could not build the url-test fixture' }
+    [IO.File]::WriteAllText($urlTestYaml, $t, (New-Object Text.UTF8Encoding($false)))
+}
 $edits = [ordered]@{
     'edit-add-jump-and-routes' = @($chainYaml,
         @('add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ', 'add-route=198.51.100.20', 'add-route=res2.example.com', 'add-route=203.0.113.9:1080:a:b'),
@@ -128,6 +135,22 @@ $edits = [ordered]@{
           'proxies=HY2,TJ,ResidentialSOCKS5,Dead$', 'groups=Jump,Overseas$'))
     'edit-cn-to-direct-and-back' = @($cnYaml, @('to-direct=1', 'to-chain=ss://YWVzLTI1Ni1nY206c2VjcmV0@198.51.100.7:8388#SS-new', 'add-jump=hysteria2://x@hy2.example.com:443#H2'),
         @('mode=chain', 'jumpGroup=\u8DF3\u677F$', 'jumps=SS-new\(ss\),H2\(hysteria2\),\u6B7B\u8282\u70B9\(dead\)$', 'routes=192\.x\.x\.77\(exit\)$', 'groups=\u8DF3\u677F,\u6D77\u5916\u51FA\u53E3$'))
+    # Several residential exits in one select group (one in use at a time), all through the same jump.
+    'edit-add-exit' = @($chainYaml, @('add-exit=203.0.113.70:2080:u3:p3', 'add-exit=192.0.2.5:1080:other-user:pw'),
+        @('mode=chain', 'exits=ResidentialSOCKS5\(192\.x\.x\.5:1080\),ResidentialSOCKS5-2\(203\.x\.x\.70:2080\),ResidentialSOCKS5-3\(192\.x\.x\.5:1080\)$',
+          'routes=192\.x\.x\.5\(exit\),203\.x\.x\.70\(exit\)$', 'proxies=HY2 Tokyo,VLESS-R,ResidentialSOCKS5,ResidentialSOCKS5-2,ResidentialSOCKS5-3,Dead$'))
+    'edit-remove-exit-keeps-route' = @($chainYaml, @('add-exit=203.0.113.70:2080:u3:p3', 'remove-exit=ResidentialSOCKS5'),
+        @('exitName=ResidentialSOCKS5-2$', 'exits=ResidentialSOCKS5-2\(203\.x\.x\.70:2080\)$', 'routes=192\.x\.x\.5,203\.x\.x\.70\(exit\)$', 'proxies=HY2 Tokyo,VLESS-R,ResidentialSOCKS5-2,Dead$'))
+    'edit-replace-exit-by-name' = @($chainYaml, @('add-exit=203.0.113.70:2080:u3:p3', 'replace-exit=ResidentialSOCKS5-2 | 203.0.113.71:3080:u4:p4'),
+        @('exits=ResidentialSOCKS5\(192\.x\.x\.5:1080\),ResidentialSOCKS5-2\(203\.x\.x\.71:3080\)$', 'routes=192\.x\.x\.5\(exit\),203\.x\.x\.70,203\.x\.x\.71\(exit\)$'))
+    'edit-direct-add-exit' = @($directYaml, @('add-exit=198.51.100.40:1080'),
+        @('mode=direct', 'exits=ResidentialSOCKS5\(\*\.example\.com:1080\),ResidentialSOCKS5-2\(198\.x\.x\.40:1080\)$', 'routes=\*\.example\.com\(exit\),198\.x\.x\.40\(exit\)$'))
+    # Mode switches carry every exit: direct drops all their dialers, chain gives all of them one.
+    'edit-multi-exit-direct-and-back' = @($chainYaml, @('add-exit=203.0.113.70:2080:u3:p3', 'to-direct=1', 'to-chain=hysteria2://a@hy.example.com:443#HY2'),
+        @('mode=chain', 'jumps=HY2\(hysteria2\),Dead\(dead\)$', 'routes=192\.x\.x\.5\(exit\),203\.x\.x\.70\(exit\)$',
+          'proxies=HY2,ResidentialSOCKS5,ResidentialSOCKS5-2,Dead$', 'groups=Jump,Overseas$'))
+    'edit-cn-add-exit' = @($cnYaml, @('add-exit=203.0.113.80:7000:a:b'),
+        @('mode=chain', 'exits=[^(,]+\(192\.x\.x\.77:8476\),[^(,]+-2\(203\.x\.x\.80:7000\)$', 'routes=192\.x\.x\.77\(exit\),203\.x\.x\.80\(exit\)$'))
 }
 $editMustFail = [ordered]@{
     'edit-last-jump' = @($chainYaml, @('remove-jump=VLESS-R', 'remove-jump=HY2 Tokyo'))
@@ -139,6 +162,10 @@ $editMustFail = [ordered]@{
     'edit-direct-to-direct' = @($directYaml, @('to-direct=1'))
     'edit-chain-to-chain' = @($chainYaml, @('to-chain=hysteria2://x@h.example.com:443#H'))
     'edit-to-direct-custom-rule' = @($customYaml, @('to-direct=1'))
+    'edit-remove-last-exit' = @($chainYaml, @('remove-exit=ResidentialSOCKS5'))
+    'edit-add-same-exit' = @($chainYaml, @('add-exit=192.0.2.5:1080:user1:another-password'))
+    'edit-add-exit-url-test' = @($urlTestYaml, @('add-exit=203.0.113.70:2080:u3:p3'))
+    'edit-exit-route-of-second' = @($chainYaml, @('add-exit=203.0.113.70:2080:u3:p3', 'remove-route=203.0.113.70'))
 }
 foreach ($k in $edits.Keys) {
     $c = $edits[$k]
@@ -162,6 +189,35 @@ foreach ($k in $editMustFail.Keys) {
     $r = Invoke-Edit $k $c[0] $c[1]
     if ($r.Code -eq 0) { Write-Host "FAIL $k : expected an error"; $fail++ } else { Write-Host "PASS $k (rejected: $((Get-Content ($r.Out + '.error.txt') -Raw -Encoding UTF8).Trim()))" }
 }
+
+# 「用这个」 drops Clash Verge's own record of the exit group's node from profiles.yaml
+# (it would select the old one again on its next start). Only the current item changes.
+$sel = Join-Path $work 'profiles-selected.yaml'
+$fixture = Join-Path $app 'testdata\profiles-selected.yaml'
+Copy-Item $fixture $sel
+function Invoke-Forget([string]$group) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo($exe, ('--forget-selected "' + $sel + '" "' + $group + '"'))
+    $psi.UseShellExecute = $false
+    $p = [System.Diagnostics.Process]::Start($psi)
+    if (-not $p.WaitForExit(30000)) { $p.Kill() }
+    return (Get-Content ($sel + '.result.txt') -Raw -Encoding UTF8).Trim()
+}
+$steps = @(
+    @('Overseas', '^before=Residential A removed=True after=\(none\) unknown=False$'),
+    @('Overseas', '^before=\(none\) removed=False after=\(none\) unknown=False$'),
+    @('Jump', '^before=HY2 Tokyo removed=True after=\(none\) unknown=False$'))
+$selOk = $true
+foreach ($s in $steps) {
+    $res = Invoke-Forget $s[0]
+    if ($res -notmatch $s[1]) { Write-Host "FAIL forget-selected $($s[0]) : $res"; $selOk = $false; break }
+}
+if ($selOk) {
+    $want = ((Get-Content $fixture -Raw -Encoding UTF8) -replace "`r`n", "`n") -replace
+        "  file: guard.yaml`n  selected:`n  - name: Jump`n    now: HY2 Tokyo`n  - name: Overseas`n    now: `"Residential A`"`n", "  file: guard.yaml`n"
+    $got = (Get-Content $sel -Raw -Encoding UTF8) -replace "`r`n", "`n"
+    if ($got -ne $want -or $want -eq ((Get-Content $fixture -Raw -Encoding UTF8) -replace "`r`n", "`n")) { Write-Host 'FAIL forget-selected : file is not the fixture minus the current item''s selected block'; $selOk = $false }
+}
+if ($selOk) { Write-Host 'PASS forget-selected (only the current item''s records removed)' } else { $fail++ }
 
 if ($fail -gt 0) { Write-Host "$fail failed"; exit 1 }
 Write-Host 'all passed'

@@ -1,0 +1,28 @@
+# Profiles Config for Clash Verge
+# Test fixture for --forget-selected (layout as Clash Verge Rev's serde_yaml writes it).
+
+current: guard
+items:
+- uid: other
+  type: local
+  name: other
+  file: other.yaml
+  selected:
+  - name: Overseas
+    now: Old
+  updated: 1795959000
+- uid: guard
+  type: local
+  name: guard
+  file: guard.yaml
+  selected:
+  - name: Jump
+    now: HY2 Tokyo
+  - name: Overseas
+    now: "Residential A"
+  updated: 1795960000
+- uid: merge1
+  type: merge
+  name: merge
+  file: merge1.yaml
+  updated: 1795959704

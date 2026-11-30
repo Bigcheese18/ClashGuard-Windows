@@ -67,7 +67,7 @@ The `guard` profile is local, so edit it directly (no subscription update overwr
 4. Save, click the `guard` card to reload (a few seconds offline).
 5. Verify: `curl.exe --noproxy '*' -s https://ipinfo.io/ip`.
 
-`Overseas` must contain exactly one residential; replace it instead of adding a second one, or acceptance test 2 will fail.
+`Overseas` may hold several residentials (one in use at a time): keep it `type: select` (never url-test / fallback / load-balance, which change the IP by themselves), give every residential the same `dialer-proxy` (none in direct mode) and its own route rule. The tray's 管理节点 does all of this and switches between them with "用这个".
 
 ### 4. Enable TUN
 

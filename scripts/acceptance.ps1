@@ -107,10 +107,11 @@ $t1 = ($vy -match 'enable_tun_mode:\s*true') -and ($vy -match 'enable_auto_launc
       $ruleMode -and $topIpv6 -and $dnsIpv6 -and $tunEnable -and $strict -and $stack -and $hijack
 Add-Result 1 $t1 ("mode=$ruleMode auto=$auto ipv6=$topIpv6 dnsIpv6=$dnsIpv6 tun=$tunEnable strict=$strict stack=$stack hijack=$hijack")
 
-# Test 2: last rule is MATCH -> one group; that group holds exactly one proxy and
-# no DIRECT; that proxy is a SOCKS5. Chained mode: it is routed through a jump
-# (dialer-proxy). Direct mode: it has no dialer-proxy. -Mode chain|direct makes
-# the detected mode part of the check.
+# Test 2: last rule is MATCH -> one group; that group holds one or more proxies
+# and no DIRECT; each is a SOCKS5. Several residentials only in a select group
+# (one in use, the IP never changes by itself), all taking the same way out.
+# Chained mode: routed through a jump (dialer-proxy). Direct mode: no
+# dialer-proxy. -Mode chain|direct makes the detected mode part of the check.
 # Group/proxy names are not hardcoded, so both the Chinese profile and the
 # English config/guard*.example.yaml pass.
 $prof = $cfg
@@ -120,26 +121,33 @@ $lastRule = ($lastRule -replace '^\s*-\s*', '').Trim()
 $matchTarget = ''
 if ($lastRule -match '^MATCH,\s*(.+)$') { $matchTarget = $Matches[1].Trim().Trim('"') }
 $groupBlock = ($prof -split 'proxy-groups:')[1] -split 'rule-providers:' | Select-Object -First 1
+# One "- name: X" item up to the next one; the exact name, so "Res" does not match "Res-2".
+function Get-YamlEntry([string]$block, [string]$name) {
+    return [regex]::Match($block, '(?m)name:\s*["'']?' + [regex]::Escape($name) + '["'']?[ \t]*\r?$[\s\S]*?(?=\n\s*- name:|\z)').Value
+}
 $ov = ''
 $groupProxies = @()
 if ($matchTarget) {
-    $ov = [regex]::Match($groupBlock, 'name:\s*"?' + [regex]::Escape($matchTarget) + '"?[\s\S]*?(?=\n\s*- name:|\z)').Value
+    $ov = Get-YamlEntry $groupBlock $matchTarget
     $proxiesBlock = [regex]::Match($ov, 'proxies:\s*([\s\S]*?)(?=\n\s*[a-z-]+:|\z)').Groups[1].Value
     $groupProxies = @($proxiesBlock -split "`n" | Where-Object { $_ -match '^\s*-\s*' } | ForEach-Object { ($_ -replace '^\s*-\s*', '').Trim().Trim('"') })
 }
-$resName = if ($groupProxies.Count -eq 1) { $groupProxies[0] } else { '' }
-$resEntry = ''
-if ($resName) {
-    $allProxies = ($prof -split '(?m)^proxies:')[1] -split '(?m)^proxy-groups:' | Select-Object -First 1
-    $resEntry = [regex]::Match($allProxies, 'name:\s*"?' + [regex]::Escape($resName) + '"?[\s\S]*?(?=\n\s*- name:|\z)').Value
+$allProxies = ($prof -split '(?m)^proxies:')[1] -split '(?m)^proxy-groups:' | Select-Object -First 1
+$resOk = $groupProxies.Count -ge 1
+$resModes = @()
+foreach ($resName in $groupProxies) {
+    $resEntry = if ($resName -in 'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS') { '' } else { Get-YamlEntry $allProxies $resName }
+    $dialerDirect = $resEntry -match '(?m)^\s*dialer-proxy:\s*"?DIRECT"?\s*$'
+    if (-not $resEntry -or $resEntry -notmatch 'type:\s*"?socks5' -or $dialerDirect) { $resOk = $false }
+    $resModes += $(if ($resEntry -match '(?m)^\s*dialer-proxy:') { 'chain' } else { 'direct' })
 }
-$hasDialer = $resEntry -match '(?m)^\s*dialer-proxy:'
-$dialerDirect = $resEntry -match '(?m)^\s*dialer-proxy:\s*"?DIRECT"?\s*$'
-$exitMode = if ($hasDialer) { 'chain' } else { 'direct' }
+$selectOk = ($groupProxies.Count -le 1) -or ($ov -match '(?m)^\s*type:\s*"?select')
+$sameWay = @($resModes | Select-Object -Unique).Count -le 1
+$exitMode = if ($resModes.Count -gt 0) { $resModes[0] } else { 'direct' }
 $modeOk = ($Mode -eq 'auto') -or ($Mode -eq $exitMode)
-$resOk = ($resName -ne '' -and $resName -ne 'DIRECT' -and $resEntry -match 'type:\s*socks5' -and -not $dialerDirect)
-$t2 = ($matchTarget -ne '') -and $resOk -and $modeOk
-Add-Result 2 $t2 ("lastRule=" + $lastRule + " proxies=" + ($groupProxies -join ',') + " dialer=$hasDialer mode=$exitMode expected=$Mode")
+$t2 = ($matchTarget -ne '') -and $resOk -and $selectOk -and $sameWay -and $modeOk
+Add-Result 2 $t2 ("lastRule=" + $lastRule + " proxies=" + ($groupProxies -join ',') + " mode=$exitMode expected=$Mode" +
+    $(if ($groupProxies.Count -gt 1) { " select=$selectOk sameWay=$sameWay" } else { '' }))
 
 # Test 3: domestic direct, myip shows a China address; core log proves DIRECT.
 $lc3 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }

@@ -126,7 +126,7 @@ ClashGuard-Windows/
 │  ├─ build.ps1                 编译并打包成 dist\ClashGuard\ 和 zip
 │  ├─ test.ps1                  回归测试：假链接 → 生成配置 / 管理节点的各种改法 → 用 mihomo 内核校验
 │  ├─ WizardForm.cs             部署向导（AI_DEPLOY.md 的步骤，点着做）
-│  ├─ NodesForm.cs              管理节点：加/删跳板、换住宅出口、指纹浏览器用的住宅地址、切换链式代理/直连（不用关保护）
+│  ├─ NodesForm.cs              管理节点：加/删跳板、多个住宅出口（选一个用）、指纹浏览器用的住宅地址、切换链式代理/直连（不用关保护）
 │  ├─ ProfileEditor.cs          就地修改当前 profile 里的节点和住宅规则，其余行原样保留
 │  ├─ LinkParser.cs             解析分享链接（hysteria2 / vless+REALITY / trojan / ss / vmess）和住宅 SOCKS5
 │  ├─ ProfileBuilder.cs         按 config/ 模板生成 profile（规则、DNS、TUN 原样保留）
@@ -179,7 +179,7 @@ ClashGuard-Windows/
 
 - 获取：从 [GitHub Releases](https://github.com/Bigcheese18/ClashGuard-Windows/releases/latest) 下载 `ClashGuard-v*.zip`，解压到 `D:\ClashGuard` 这类非桌面目录（金山毒霸等会限制桌面上的未知程序），双击 `ClashGuard.exe`。exe 没有代码签名，SmartScreen 提示时点「更多信息 → 仍要运行」。也可以自己编译：`powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1`（需要 .NET SDK），产物在 `dist\ClashGuard\`。
 - 部署向导（托盘右键「部署向导」，新电脑上第一次运行会自动打开）：检查环境（没装 Clash Verge 可以用 winget 装）→ 选链式代理/直连 → 粘贴跳板分享链接和住宅 `host:port:用户名:密码` → 生成配置并用 Clash Verge 的内核校验 → 写入 Clash Verge → 引导你装服务、开 TUN（自动检测五项就绪）→ 开启断网保护（验收 1-8）→ 可选跑破坏性验收 9-11。每一步都调用仓库里的同一套脚本，和发给 AI 部署结果一致。
-- 管理节点（托盘右键「管理节点」）：粘贴分享链接加跳板、删跳板，粘贴 `host:port:用户名:密码` 换住宅出口，添加 AdsPower 等指纹浏览器里用的其他住宅地址（让浏览器连它时先走跳板），以及在链式代理和直连之间切换（直连时粘贴一个跳板链接就改成链式代理；链式代理点「不用跳板，改成直连」，跳板会从配置里删掉，住宅出口和住宅地址列表都保留）。不用改文件、不用关保护：保存时先用内核校验，备份原配置，自动重启 Clash Verge 加载，再检查外网和新跳板的延迟；90 秒内外网不通会提示一键恢复。只改节点、住宅和这几条住宅规则，其他配置一行不动。
+- 管理节点（托盘右键「管理节点」）：粘贴分享链接加跳板、删跳板，粘贴 `host:port:用户名:密码` 换住宅出口或再加几个住宅出口（一次只用一个，选中点「用这个」立刻切过去，不会自己换 IP），添加 AdsPower 等指纹浏览器里用的其他住宅地址（让浏览器连它时先走跳板），以及在链式代理和直连之间切换（直连时粘贴一个跳板链接就改成链式代理；链式代理点「不用跳板，改成直连」，跳板会从配置里删掉，住宅出口和住宅地址列表都保留）。不用改文件、不用关保护：保存时先用内核校验，备份原配置，自动重启 Clash Verge 加载，再检查外网和新跳板的延迟；90 秒内外网不通会提示一键恢复。只改节点、住宅和这几条住宅规则，其他配置一行不动。
 - **别放在桌面上运行。** 金山毒霸等杀软会限制桌面上的程序以及它启动的脚本（读不到防火墙、连不上 Clash 内核）。把整个文件夹放到 `D:\ClashGuard` 这类位置；程序检测到被限制时会提示。
 - 右下角盾牌的颜色就是状态：
 

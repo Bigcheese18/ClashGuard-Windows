@@ -48,12 +48,27 @@ namespace ClashGuard
         public string Host = "";
         public bool IsExit;
 
-        public override string ToString() { return Host + (IsExit ? "    （当前住宅出口，不能删）" : ""); }
+        public override string ToString() { return Host + (IsExit ? "    （住宅出口的地址，不能删）" : ""); }
+    }
+
+    /// <summary>One residential SOCKS5 in the exit group. Which one is in use is runtime state (the core's selection).</summary>
+    sealed class ExitEntry
+    {
+        public string Name = "", Host = "", User = "";
+        public int Port;
+        public bool InUse;
+
+        public override string ToString()
+        {
+            return (InUse ? "● " : "    ") + Name + "    SOCKS5 · " + Host + ":" + Port.ToString(CultureInfo.InvariantCulture) +
+                   (User.Length > 0 ? " · 账号 " + User : " · 无账号") + (InUse ? "    （正在用）" : "");
+        }
     }
 
     /// <summary>
     /// Edits the Clash Verge profile in use, in place: the jump nodes, the
-    /// residential exit, and the rules that send other residential servers (the
+    /// residential exits (a select group of SOCKS5 nodes that all take the same
+    /// way out; one is in use at a time), and the rules that send other residential servers (the
     /// ones anti-detect browsers such as AdsPower connect to directly) through the
     /// jump. Every other line (rules, DNS, TUN, comments) stays byte-for-byte as it
     /// was. It reads the block-style YAML that ClashGuard, AI deploys and Clash
@@ -75,14 +90,17 @@ namespace ClashGuard
         public string ExitGroup { get; private set; }
         public string JumpGroup { get; private set; }
         public string RouteTarget { get; private set; }
+        // The first residential of the exit group (the only one, unless the user added more).
         public string ExitName { get; private set; }
         public string ExitHost { get; private set; }
         public int ExitPort { get; private set; }
         public string ExitUser { get; private set; }
+        public readonly List<ExitEntry> Exits = new List<ExitEntry>();
         public readonly List<JumpEntry> Jumps = new List<JumpEntry>();
         public readonly List<RouteEntry> Routes = new List<RouteEntry>();
 
         YamlItem _res;
+        List<YamlItem> _exits = new List<YamlItem>();
         List<YamlItem> _proxies, _groups;
         readonly List<int> _ruleLines = new List<int>();
         readonly List<string> _rules = new List<string>();
@@ -151,7 +169,8 @@ namespace ClashGuard
                 .Select(l => new string(' ', indent) + l.Substring(2)).ToList();
             _lines.InsertRange(JumpInsertPoint(), block);
             Analyze();
-            AddMember(Group(JumpGroup), name);
+            YamlItem jg = Group(JumpGroup);
+            AddMember(jg, name, jg.Members.FindIndex(m => Jumps.Any(j => j.Dead && j.Name == m)));
             Analyze();
             Changes.Add("加跳板「" + name + "」（" + n.Summary + "）");
         }
@@ -183,42 +202,110 @@ namespace ClashGuard
             Changes.Add("删跳板「" + name + "」");
         }
 
-        /// <summary>
-        /// Points the residential exit at another SOCKS5. Keeps its name and its
-        /// dialer-proxy, so the exit group, the chain and the tests stay the same.
-        /// The old address keeps its route rule (a browser may still use it).
-        /// </summary>
+        /// <summary>Replaces the first (usually the only) residential exit.</summary>
         public void ReplaceExit(Residential r)
         {
             RequireOk();
-            if (string.Equals(r.Host, ExitHost, StringComparison.OrdinalIgnoreCase) && r.Port == ExitPort &&
-                r.Username == (ExitUser ?? "") && r.Password == _res.Get("password"))
-                throw new InvalidOperationException("和现在的住宅出口一模一样");
-            YamlItem p = _res;
-            string pad = new string(' ', p.Indent), pad2 = new string(' ', p.Indent + 2);
-            var block = new List<string>
+            ReplaceExit(ExitName, r);
+        }
+
+        /// <summary>
+        /// Points one residential exit at another SOCKS5. Keeps its name and its
+        /// dialer-proxy, so the exit group, the chain, the selection and the tests stay the same.
+        /// The old address keeps its route rule (a browser may still use it).
+        /// </summary>
+        public void ReplaceExit(string name, Residential r)
+        {
+            RequireOk();
+            YamlItem p = _exits.FirstOrDefault(x => x.Name == name);
+            if (p == null) throw new InvalidOperationException("住宅出口里没有「" + name + "」");
+            if (SameServer(p, r) && r.Password == p.Get("password"))
+                throw new InvalidOperationException("和「" + name + "」现在的设置一模一样");
+            YamlItem dup = _exits.FirstOrDefault(x => x != p && SameServer(x, r));
+            if (dup != null) throw new InvalidOperationException("这个住宅已经是住宅出口「" + dup.Name + "」了");
+            List<string> block = ExitBlock(p, p.Name, r);
+            Mutate(() =>
             {
-                pad + "- name: " + Yaml.Q(p.Name),
-                pad2 + "type: socks5",
-                pad2 + "server: " + Yaml.Q(r.Host),
-                pad2 + "port: " + r.Port.ToString(CultureInfo.InvariantCulture),
-            };
-            if (r.Username.Length > 0)
-            {
-                block.Add(pad2 + "username: " + Yaml.Q(r.Username));
-                block.Add(pad2 + "password: " + Yaml.Q(r.Password));
-            }
-            block.Add(pad2 + "udp: " + (p.Get("udp") == "true" ? "true" : "false"));
-            if (p.Get("dialer-proxy").Length > 0) block.Add(pad2 + "dialer-proxy: " + Yaml.Q(p.Get("dialer-proxy")));
-            _lines.RemoveRange(p.Start, p.ContentEnd - p.Start);
-            _lines.InsertRange(p.Start, block);
-            Analyze();
-            if (!Routes.Any(x => SameHost(x.Host, r.Host)))
-            {
-                InsertRoute(r.Host);
+                _lines.RemoveRange(p.Start, p.ContentEnd - p.Start);
+                _lines.InsertRange(p.Start, block);
                 Analyze();
-            }
-            Changes.Add("住宅出口换成 " + r.Host + ":" + r.Port.ToString(CultureInfo.InvariantCulture));
+                if (!Routes.Any(x => SameHost(x.Host, r.Host)))
+                {
+                    InsertRoute(r.Host);
+                    Analyze();
+                }
+                if (Problem != null) throw new InvalidOperationException("换住宅出口失败：" + Problem);
+            });
+            string hp = r.Host + ":" + r.Port.ToString(CultureInfo.InvariantCulture);
+            Changes.Add(_exits.Count > 1 ? "住宅出口「" + name + "」换成 " + hp : "住宅出口换成 " + hp);
+        }
+
+        /// <summary>
+        /// Adds another residential to the exit group, written like the first one
+        /// (same dialer-proxy, so the same chain). It is not used until it is selected;
+        /// the exit group must be a select group so nothing switches IP by itself.
+        /// </summary>
+        public string AddExit(Residential r)
+        {
+            RequireOk();
+            YamlItem eg = Group(ExitGroup);
+            string type = eg.Get("type");
+            if (!string.Equals(type, "select", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("海外出口组「" + ExitGroup + "」是 " + (type.Length > 0 ? type : "未知") +
+                    " 类型，放几个住宅会自己换 IP。要加住宅出口，先在 Clash Verge 里把这个组改成 select（手动选）");
+            YamlItem dup = _exits.FirstOrDefault(x => SameServer(x, r));
+            if (dup != null) throw new InvalidOperationException("这个住宅已经是住宅出口「" + dup.Name + "」了");
+
+            var used = new HashSet<string>(AllNames(), StringComparer.OrdinalIgnoreCase);
+            foreach (string s in new[] { "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL" }) used.Add(s);
+            string baseName = Regex.Replace(ExitName, @"-\d+$", "");
+            string name = UniqueName(baseName.Length > 0 ? baseName : "住宅", used);
+            YamlItem last = _exits.OrderBy(x => x.Start).Last();
+            List<string> block = ExitBlock(_res, name, r);
+            Mutate(() =>
+            {
+                _lines.InsertRange(last.ContentEnd, block);
+                Analyze();
+                AddMember(Group(ExitGroup), name, -1);
+                Analyze();
+                if (Problem == null && !Routes.Any(x => SameHost(x.Host, r.Host)))
+                {
+                    InsertRoute(r.Host);
+                    Analyze();
+                }
+                if (Problem != null || !Exits.Any(x => x.Name == name))
+                    throw new InvalidOperationException("加住宅出口失败：" + (Problem ?? "海外出口组没对上"));
+            });
+            Changes.Add("加住宅出口「" + name + "」（" + r.Host + ":" + r.Port.ToString(CultureInfo.InvariantCulture) + "）");
+            return name;
+        }
+
+        /// <summary>
+        /// Removes one residential from the exit group (at least one stays). Its
+        /// address keeps its route rule, like a replaced exit.
+        /// </summary>
+        public void RemoveExit(string name)
+        {
+            RequireOk();
+            YamlItem p = _exits.FirstOrDefault(x => x.Name == name);
+            if (p == null) throw new InvalidOperationException("住宅出口里没有「" + name + "」");
+            if (_exits.Count <= 1) throw new InvalidOperationException("至少要留一个住宅出口（想换成别的住宅，用「更换选中的」）");
+            YamlItem eg = Group(ExitGroup);
+            if (UsedElsewhere(name, eg))
+                throw new InvalidOperationException("「" + name + "」在别的地方也用到了（别的组、规则或 DNS），这种配置请在 Clash Verge 里手动改");
+            string hp = p.Get("server") + ":" + p.Port.ToString(CultureInfo.InvariantCulture);
+            Mutate(() =>
+            {
+                var deletes = new List<int>();
+                if (eg.MembersFlowLine >= 0) RewriteFlowMembers(eg.MembersFlowLine, eg.Members.Where(m => m != name).ToList());
+                else deletes.Add(eg.MemberLines[eg.Members.IndexOf(name)]);
+                for (int i = p.Start; i < p.ContentEnd; i++) deletes.Add(i);
+                foreach (int i in deletes.Distinct().OrderByDescending(x => x)) _lines.RemoveAt(i);
+                Analyze();
+                if (Problem != null || Exits.Any(x => x.Name == name))
+                    throw new InvalidOperationException("删住宅出口失败：" + (Problem ?? "还在海外出口组里"));
+            });
+            Changes.Add("删住宅出口「" + name + "」（" + hp + "）");
         }
 
         public string AddRoute(string input)
@@ -237,7 +324,11 @@ namespace ClashGuard
             RequireOk();
             RouteEntry r = Routes.FirstOrDefault(x => SameHost(x.Host, host));
             if (r == null) throw new InvalidOperationException("列表里没有 " + host);
-            if (r.IsExit) throw new InvalidOperationException("这是当前住宅出口的地址，不能删（换了住宅出口以后，旧地址就可以删了）");
+            if (r.IsExit)
+            {
+                ExitEntry x = Exits.First(e => SameHost(e.Host, r.Host));
+                throw new InvalidOperationException("这是住宅出口「" + x.Name + "」的地址，不能删（把那个住宅出口换掉或删掉以后，就可以删了）");
+            }
             _lines.RemoveAt(r.Line);
             Analyze();
             Changes.Add("删住宅地址 " + host);
@@ -261,21 +352,26 @@ namespace ClashGuard
                     throw new InvalidOperationException("规则「" + _rules[i] + "」指向跳板组「" + g + "」，这种配置请在 Clash Verge 里手动改");
             YamlItem other = _groups.FirstOrDefault(x => x != jg && x.Members.Contains(g));
             if (other != null) throw new InvalidOperationException("组「" + other.Name + "」里用到了跳板组「" + g + "」，这种配置请在 Clash Verge 里手动改");
-            YamlItem dialing = _proxies.FirstOrDefault(p => p != _res && p.Get("dialer-proxy") == g);
+            YamlItem dialing = _proxies.FirstOrDefault(p => !_exits.Contains(p) && p.Get("dialer-proxy") == g);
             if (dialing != null) throw new InvalidOperationException("节点「" + dialing.Name + "」也经过跳板组「" + g + "」，这种配置请在 Clash Verge 里手动改");
             if (UsedOutsideSections(g)) throw new InvalidOperationException("DNS 或规则集里用到了跳板组「" + g + "」，这种配置请在 Clash Verge 里手动改");
-            int dl = KeyLineIndex(_res, "dialer-proxy");
-            if (_res.Flow || dl <= _res.Start) throw new InvalidOperationException("住宅节点的写法认不出来，这种配置请在 Clash Verge 里手动改");
+            var dialerLines = new List<int>();
+            foreach (YamlItem x in _exits)
+            {
+                int dl = KeyLineIndex(x, "dialer-proxy");
+                if (x.Flow || dl <= x.Start) throw new InvalidOperationException("住宅节点「" + x.Name + "」的写法认不出来，这种配置请在 Clash Verge 里手动改");
+                dialerLines.Add(dl);
+            }
 
             var removed = new List<string>();
             Mutate(() =>
             {
-                var deletes = new List<int> { dl };
+                var deletes = new List<int>(dialerLines);
                 for (int i = jg.Start; i < jg.ContentEnd; i++) deletes.Add(i);
                 foreach (string m in jg.Members.Distinct())
                 {
                     YamlItem p = Proxy(m);
-                    if (p == null || p == _res || UsedElsewhere(m, jg)) continue;
+                    if (p == null || _exits.Contains(p) || UsedElsewhere(m, jg)) continue;
                     for (int i = p.Start; i < p.ContentEnd; i++) deletes.Add(i);
                     if (!Jumps.Any(j => j.Name == m && j.Dead)) removed.Add(m);
                 }
@@ -298,8 +394,9 @@ namespace ClashGuard
             RequireOk();
             if (Chain) throw new InvalidOperationException("已经是链式代理了");
             if (nodes == null || nodes.Count == 0) throw new InvalidOperationException("至少要一个跳板节点");
-            int dl = KeyLineIndex(_res, "dialer-proxy");
-            if (_res.Flow || dl == _res.Start) throw new InvalidOperationException("住宅节点的写法认不出来，这种配置请在 Clash Verge 里手动改");
+            foreach (YamlItem x in _exits)
+                if (x.Flow || KeyLineIndex(x, "dialer-proxy") == x.Start)
+                    throw new InvalidOperationException("住宅节点「" + x.Name + "」的写法认不出来，这种配置请在 Clash Verge 里手动改");
             if (_groups.Count == 0) throw new InvalidOperationException("配置里没有 proxy-groups");
 
             // Chinese names when the deploy used them (跳板 / 死节点), template names otherwise.
@@ -315,41 +412,51 @@ namespace ClashGuard
                 n.Name = UniqueName(b.Length > 0 ? b : "跳板", used);
             }
 
-            string first = _lines[_res.Start];
-            int ki = _res.Indent + 1;
-            while (ki < first.Length && first[ki] == ' ') ki++;
-            string pad = new string(' ', _res.Indent), pad2 = new string(' ', ki);
-            string dialerLine = pad2 + "dialer-proxy: " + Yaml.Q(group);
             int gi = _groups[0].Indent;
             string gpad = new string(' ', gi), gpad2 = new string(' ', gi + 2);
+            List<YamlItem> byPos = _exits.OrderBy(x => x.Start).ToList();
+            YamlItem firstExit = byPos[0], lastExit = byPos[byPos.Count - 1];
 
             Mutate(() =>
             {
                 foreach (RouteEntry r in Routes) RetargetRule(r.Line, group);
-                if (dl > 0) _lines[dl] = dialerLine;
 
-                var inserts = new List<KeyValuePair<int, List<string>>>();
+                // Inserted lines by position; several at one position keep their order.
+                var inserts = new SortedDictionary<int, List<string>>();
+                Action<int, IEnumerable<string>> add = (at, ls) =>
+                {
+                    List<string> l;
+                    if (!inserts.TryGetValue(at, out l)) inserts[at] = l = new List<string>();
+                    l.AddRange(ls);
+                };
+
                 var groupBlock = new List<string> { gpad + "- name: " + Yaml.Q(group), gpad2 + "type: select", gpad2 + "proxies:" };
                 foreach (JumpNode n in nodes) groupBlock.Add(gpad2 + "  - " + Yaml.Q(n.Name));
                 groupBlock.Add(gpad2 + "  - " + Yaml.Q(dead));
-                inserts.Add(new KeyValuePair<int, List<string>>(_groups[0].Start, groupBlock));
+                add(_groups[0].Start, groupBlock);
 
-                var after = new List<string>();
-                if (dl < 0) after.Add(dialerLine);
-                after.Add(pad + "- name: " + Yaml.Q(dead));
-                after.Add(pad2 + "type: socks5");
-                after.Add(pad2 + "server: 127.0.0.1");
-                after.Add(pad2 + "port: 1");
-                after.Add(pad2 + "udp: false");
-                inserts.Add(new KeyValuePair<int, List<string>>(_res.ContentEnd, after));
-
+                // Jumps go before the first residential, the dead node after the last one (as in the template).
+                string pad = new string(' ', firstExit.Indent);
                 var jumps = new List<string>();
                 foreach (JumpNode n in nodes)
                     jumps.AddRange(n.ToYaml().TrimEnd('\n').Split('\n').Select(l => pad + l.Substring(2)));
-                inserts.Add(new KeyValuePair<int, List<string>>(_res.Start, jumps));
+                add(firstExit.Start, jumps);
+
+                foreach (YamlItem x in byPos)
+                {
+                    string dialerLine = new string(' ', KeyCol(x)) + "dialer-proxy: " + Yaml.Q(group);
+                    int dl = KeyLineIndex(x, "dialer-proxy");
+                    if (dl > 0) _lines[dl] = dialerLine;
+                    else add(x.ContentEnd, new[] { dialerLine });
+                }
+                string lpad = new string(' ', lastExit.Indent), lpad2 = new string(' ', KeyCol(lastExit));
+                add(lastExit.ContentEnd, new[]
+                {
+                    lpad + "- name: " + Yaml.Q(dead), lpad2 + "type: socks5", lpad2 + "server: 127.0.0.1", lpad2 + "port: 1", lpad2 + "udp: false",
+                });
 
                 // Bottom-up, so earlier positions stay valid.
-                foreach (var ins in inserts.OrderByDescending(x => x.Key)) _lines.InsertRange(ins.Key, ins.Value);
+                foreach (var ins in inserts.Reverse()) _lines.InsertRange(ins.Key, ins.Value);
                 Analyze();
                 if (Problem != null || !Chain || JumpGroup != group || JumpProblem != null)
                     throw new InvalidOperationException("改成链式代理失败：" + (Problem ?? JumpProblem ?? "跳板组没对上"));
@@ -362,7 +469,7 @@ namespace ClashGuard
         public List<string> Needles()
         {
             var n = new List<string>();
-            if (ExitHost != null) n.Add(ExitHost);
+            foreach (ExitEntry x in Exits) { n.Add(x.Name); n.Add(x.Host); }
             n.AddRange(Jumps.Where(j => !j.Dead).Select(j => j.Name));
             n.AddRange(Routes.Select(r => r.Host));
             return n;
@@ -399,6 +506,48 @@ namespace ClashGuard
                 Analyze();
                 throw;
             }
+        }
+
+        /// <summary>The column of the keys of a block-style item ("  - name: x" → 4).</summary>
+        int KeyCol(YamlItem it)
+        {
+            string first = _lines[it.Start];
+            int ki = it.Indent + 1;
+            while (ki < first.Length && first[ki] == ' ') ki++;
+            return ki;
+        }
+
+        /// <summary>A residential SOCKS5 node named <paramref name="name"/>, indented and routed like <paramref name="like"/>.</summary>
+        List<string> ExitBlock(YamlItem like, string name, Residential r)
+        {
+            string pad = new string(' ', like.Indent), pad2 = new string(' ', KeyCol(like));
+            var block = new List<string>
+            {
+                pad + "- name: " + Yaml.Q(name),
+                pad2 + "type: socks5",
+                pad2 + "server: " + Yaml.Q(r.Host),
+                pad2 + "port: " + r.Port.ToString(CultureInfo.InvariantCulture),
+            };
+            if (r.Username.Length > 0)
+            {
+                block.Add(pad2 + "username: " + Yaml.Q(r.Username));
+                block.Add(pad2 + "password: " + Yaml.Q(r.Password));
+            }
+            block.Add(pad2 + "udp: " + (like.Get("udp") == "true" ? "true" : "false"));
+            if (like.Get("dialer-proxy").Length > 0) block.Add(pad2 + "dialer-proxy: " + Yaml.Q(like.Get("dialer-proxy")));
+            return block;
+        }
+
+        static bool SameServer(YamlItem p, Residential r)
+        {
+            return string.Equals(p.Get("server"), r.Host, StringComparison.OrdinalIgnoreCase) && p.Port == r.Port && p.Get("username") == r.Username;
+        }
+
+        /// <summary>The dialer-proxy of a node, with "DIRECT" (the same as none) as "".</summary>
+        static string DialerOf(YamlItem p)
+        {
+            string d = p.Get("dialer-proxy");
+            return string.Equals(d, "DIRECT", StringComparison.OrdinalIgnoreCase) ? "" : d;
         }
 
         static string UniqueName(string name, HashSet<string> used)
@@ -488,19 +637,19 @@ namespace ClashGuard
             return _res.Start;
         }
 
-        void AddMember(YamlItem g, string name)
+        /// <summary>Adds a member to a group, before member index <paramref name="before"/> (or last when -1).</summary>
+        void AddMember(YamlItem g, string name, int before)
         {
-            int dead = g.Members.FindIndex(m => Jumps.Any(j => j.Dead && j.Name == m));
             if (g.MembersFlowLine >= 0)
             {
                 var list = new List<string>(g.Members);
-                if (dead >= 0) list.Insert(dead, name); else list.Add(name);
+                if (before >= 0) list.Insert(before, name); else list.Add(name);
                 RewriteFlowMembers(g.MembersFlowLine, list);
                 return;
             }
-            if (g.MemberLines.Count == 0) throw new InvalidOperationException("跳板组「" + g.Name + "」没有节点列表");
+            if (g.MemberLines.Count == 0) throw new InvalidOperationException("组「" + g.Name + "」没有节点列表");
             string prefix = Regex.Match(_lines[g.MemberLines[0]], @"^\s*-\s*").Value;
-            int at = dead >= 0 ? g.MemberLines[dead] : g.MemberLines[g.MemberLines.Count - 1] + 1;
+            int at = before >= 0 ? g.MemberLines[before] : g.MemberLines[g.MemberLines.Count - 1] + 1;
             _lines.Insert(at, prefix + Yaml.Q(name));
         }
 
@@ -577,8 +726,9 @@ namespace ClashGuard
             Problem = null; JumpProblem = null; Chain = false;
             ExitGroup = JumpGroup = RouteTarget = ExitName = ExitHost = ExitUser = null;
             ExitPort = 0;
-            Jumps.Clear(); Routes.Clear(); _ruleLines.Clear(); _rules.Clear();
+            Jumps.Clear(); Routes.Clear(); Exits.Clear(); _ruleLines.Clear(); _rules.Clear();
             _res = null;
+            _exits = new List<YamlItem>();
             _proxies = _groups = null;
 
             int pk = FindTop("proxies"), gk = FindTop("proxy-groups");
@@ -613,23 +763,50 @@ namespace ClashGuard
             if (!mm.Success) { Problem = "最后一条规则不是 MATCH，不是 ClashGuard 的配置结构"; return; }
             ExitGroup = mm.Groups[1].Value;
             YamlItem eg = Group(ExitGroup);
-            if (eg == null || eg.Members.Count != 1)
+            if (eg == null || eg.Members.Count == 0)
             {
-                Problem = "海外出口组「" + ExitGroup + "」里应该正好有一个住宅节点，不是 ClashGuard 的配置结构";
+                Problem = "海外出口组「" + ExitGroup + "」里没有住宅节点，不是 ClashGuard 的配置结构";
                 return;
             }
-            _res = Proxy(eg.Members[0]);
-            if (_res == null || !string.Equals(_res.Get("type"), "socks5", StringComparison.OrdinalIgnoreCase))
+            if (eg.Members.Distinct().Count() != eg.Members.Count)
             {
-                Problem = "海外出口「" + eg.Members[0] + "」不是一个 SOCKS5 住宅节点";
+                Problem = "海外出口组「" + ExitGroup + "」里有重复的节点";
                 return;
             }
+            var exits = new List<YamlItem>();
+            foreach (string m in eg.Members)
+            {
+                YamlItem p = Proxy(m);
+                if (p == null || !string.Equals(p.Get("type"), "socks5", StringComparison.OrdinalIgnoreCase))
+                {
+                    Problem = "海外出口组里的「" + m + "」不是 SOCKS5 住宅节点（海外出口组只能放住宅，不能放 DIRECT、别的组或机场节点）";
+                    return;
+                }
+                exits.Add(p);
+            }
+            // Several residentials: only a select group, so the IP never changes by itself.
+            if (exits.Count > 1 && !string.Equals(eg.Get("type"), "select", StringComparison.OrdinalIgnoreCase))
+            {
+                Problem = "海外出口组「" + ExitGroup + "」是 " + eg.Get("type") + " 类型，会自己在几个住宅之间换 IP；请在 Clash Verge 里改成 select（手动选）";
+                return;
+            }
+            List<string> dialers = exits.Select(DialerOf).Distinct().ToList();
+            if (dialers.Count > 1)
+            {
+                Problem = "几个住宅出口的连法不一样（" + string.Join("、", dialers.Select(d => d.Length == 0 ? "直连" : "经过「" + d + "」")) +
+                          "），这种配置请在 Clash Verge 里手动改";
+                return;
+            }
+            _exits = exits;
+            _res = exits[0];
+            foreach (YamlItem p in exits)
+                Exits.Add(new ExitEntry { Name = p.Name, Host = p.Get("server"), Port = p.Port, User = p.Get("username") });
             ExitName = _res.Name;
             ExitHost = _res.Get("server");
             ExitPort = _res.Port;
             ExitUser = _res.Get("username");
-            string dialer = _res.Get("dialer-proxy");
-            Chain = dialer.Length > 0 && !string.Equals(dialer, "DIRECT", StringComparison.OrdinalIgnoreCase);
+            string dialer = dialers[0];
+            Chain = dialer.Length > 0;
             RouteTarget = Chain ? dialer : "DIRECT";
 
             if (Chain)
@@ -659,7 +836,7 @@ namespace ClashGuard
                 if (kind == "IP-CIDR" && val.EndsWith("/32", StringComparison.Ordinal)) host = val.Substring(0, val.Length - 3);
                 else if (kind == "DOMAIN") host = val;
                 if (host == null) continue;
-                Routes.Add(new RouteEntry { Line = _ruleLines[i], Host = host, IsExit = SameHost(host, ExitHost) });
+                Routes.Add(new RouteEntry { Line = _ruleLines[i], Host = host, IsExit = Exits.Any(x => SameHost(host, x.Host)) });
             }
         }
 

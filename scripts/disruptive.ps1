@@ -116,7 +116,8 @@ function Test-11 {
 # Same parsing as acceptance test 2: MATCH -> exit group -> its single proxy.
 # Mode is chain when that proxy has a dialer-proxy, direct otherwise.
 function Get-ExitInfo {
-    $info = [pscustomobject]@{ Mode = ''; Server = ''; Dialer = '' }
+    # Servers: every residential in the exit group (any of them may be the one in use).
+    $info = [pscustomobject]@{ Mode = ''; Server = ''; Servers = @(); Dialer = '' }
     $cfg = $script:cfgText
     if (-not $cfg) { return $info }
     $rulesBlock = ($cfg -split '(?m)^rules:')[1]
@@ -126,16 +127,20 @@ function Get-ExitInfo {
     if ($last -notmatch '^MATCH,\s*(.+)$') { return $info }
     $target = $Matches[1].Trim().Trim('"')
     $groups = ($cfg -split 'proxy-groups:')[1] -split 'rule-providers:' | Select-Object -First 1
-    $g = [regex]::Match([string]$groups, 'name:\s*"?' + [regex]::Escape($target) + '"?[\s\S]*?(?=\n\s*- name:|\z)').Value
+    # The exact name, so "Res" does not match "Res-2".
+    $entry = { param($block, $name) [regex]::Match([string]$block, '(?m)name:\s*["'']?' + [regex]::Escape($name) + '["'']?[ \t]*\r?$[\s\S]*?(?=\n\s*- name:|\z)').Value }
+    $g = & $entry $groups $target
     $pb = [regex]::Match($g, 'proxies:\s*([\s\S]*?)(?=\n\s*[a-z-]+:|\z)').Groups[1].Value
     $members = @($pb -split "`n" | Where-Object { $_ -match '^\s*-\s*' } | ForEach-Object { ($_ -replace '^\s*-\s*', '').Trim().Trim('"') })
-    if ($members.Count -ne 1) { return $info }
+    if ($members.Count -lt 1) { return $info }
     $all = ($cfg -split '(?m)^proxies:')[1] -split '(?m)^proxy-groups:' | Select-Object -First 1
-    $e = [regex]::Match([string]$all, 'name:\s*"?' + [regex]::Escape($members[0]) + '"?[\s\S]*?(?=\n\s*- name:|\z)').Value
+    $e = & $entry $all $members[0]
     if (-not $e) { return $info }
     $info.Mode = if ($e -match '(?m)^\s*dialer-proxy:') { 'chain' } else { 'direct' }
     $info.Server = [regex]::Match($e, '(?m)^\s*server:\s*"?([^"\s]+)').Groups[1].Value
     $info.Dialer = [regex]::Match($e, '(?m)^\s*dialer-proxy:\s*"?([^"\r\n]+?)"?\s*$').Groups[1].Value.Trim()
+    $info.Servers = @($members | ForEach-Object { [regex]::Match((& $entry $all $_), '(?m)^\s*server:\s*"?([^"\s]+)').Groups[1].Value } |
+        Where-Object { $_ } | Select-Object -Unique)
     return $info
 }
 function Resolve-ServerIPv4([string]$server) {
@@ -149,14 +154,14 @@ function Resolve-ServerIPv4([string]$server) {
 }
 
 # Direct mode has no jump group, so a dead residential is simulated with a
-# temporary outbound Block rule on the residential server address (Block beats
-# the core's Allow rule). The rule is always removed in finally, and any
+# temporary outbound Block rule on the residential server addresses (all of the
+# exit group's, whichever is in use; Block beats the core's Allow rule). The rule is always removed in finally, and any
 # leftover from an interrupted run is removed first.
 function Test-9Direct($exit) {
     $grp = 'ClashGuardTest'
     if (-not (Test-Admin)) { Log 'TEST9 SKIP direct mode needs admin'; return $false }
     Get-NetFirewallRule -Group $grp -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-    $ips = @(Resolve-ServerIPv4 $exit.Server)
+    $ips = @($exit.Servers | ForEach-Object { Resolve-ServerIPv4 $_ } | Select-Object -Unique)
     # Do not log the server or its IP; only how many addresses were blocked.
     Log ('TEST9 mode=direct ips=' + $ips.Count)
     if ($ips.Count -eq 0) { Log 'TEST9 SKIP could not resolve the residential server'; return $false }
