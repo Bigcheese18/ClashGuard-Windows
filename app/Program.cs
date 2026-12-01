@@ -54,15 +54,30 @@ namespace ClashGuard
                 }
             }
 
-            // ClashGuard.exe --preview-wizard <page 0-6>: show the wizard without running anything.
+            // ClashGuard.exe --preview-wizard <page 0-6> [<out.png>]: show the wizard without running
+            // anything; with a png path it renders one screenshot and exits.
             if (args.Length >= 2 && args[0] == "--preview-wizard")
             {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 int page;
                 int.TryParse(args[1], out page);
+                if (args.Length >= 3) return Previews.Shot(WizardForm.Preview(page), args[2]);
                 Application.Run(WizardForm.Preview(page));
                 return 0;
+            }
+
+            // Screenshots with sample data (nothing runs): --preview-status <png> [good|off|bad|new|leak|restricted],
+            // --preview-run <png> [running|pass|fail|off], --preview-menu <png>, --preview-glyphs <png>.
+            if (args.Length >= 2 && (args[0] == "--preview-status" || args[0] == "--preview-run" || args[0] == "--preview-menu" || args[0] == "--preview-glyphs"))
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                string state = args.Length >= 3 ? args[2] : "";
+                if (args[0] == "--preview-status") return Previews.Status(args[1], state);
+                if (args[0] == "--preview-run") return Previews.Runner(args[1], state);
+                if (args[0] == "--preview-menu") return Previews.Menu(args[1]);
+                return Previews.Glyphs(args[1]);
             }
 
             // ClashGuard.exe --run <off|on|restore|acceptance>: open just the runner window.
@@ -228,19 +243,7 @@ namespace ClashGuard
                 Application.Run(f);
                 return 0;
             }
-            f.StartPosition = FormStartPosition.Manual;
-            f.Location = new System.Drawing.Point(-20000, -20000);
-            f.Show();
-            Application.DoEvents();
-            if (args.Length >= 4) f.PreviewEdits(File.ReadAllLines(args[3]));
-            Application.DoEvents();
-            using (var bmp = new System.Drawing.Bitmap(f.Width, f.Height))
-            {
-                f.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, f.Width, f.Height));
-                bmp.Save(args[2], System.Drawing.Imaging.ImageFormat.Png);
-            }
-            f.Close();
-            return 0;
+            return Previews.Shot(f, args[2], () => { if (args.Length >= 4) f.PreviewEdits(File.ReadAllLines(args[3])); });
         }
 
         static int SelfTest(string outFile)

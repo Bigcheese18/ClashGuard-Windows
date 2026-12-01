@@ -46,14 +46,18 @@ namespace ClashGuard
         // Jump nodes an earlier dev build put in the exit group one by one, converted on load.
         List<string> _migrated;
 
-        readonly Label _lbInfo, _lbStatus;
+        readonly Label _lbInfo;
+        readonly Callout _lbStatus;
+        readonly Panel _bottom;
         readonly FlowLayoutPanel _body;
-        readonly Control _jumpListRow;
-        readonly ListBox _lstJumps, _lstExits, _lstRoutes;
+        readonly Control _jumpListRow, _modeRow;
+        readonly EntryList _lstJumps, _lstExits, _lstRoutes;
         readonly TextBox _tbJump, _tbExit, _tbRoute;
-        readonly Label _lbPath, _lbAfter, _hintMode, _hintJump, _hintExit, _hintRoute, _lbRouteHelp, _lbJumpHelp, _lbJumpAdd;
-        readonly RadioButton _rbVia, _rbOnly;
-        readonly Button _btnUseJump, _btnRemoveJump, _btnAddJump, _btnUseExit, _btnRemoveExit, _btnAddExit, _btnExit,
+        readonly Label _lbPath, _lbAfter, _lbRouteHelp, _lbJumpHelp, _lbJumpAdd, _lbModeTitle;
+        readonly RouteView _routeNow, _routeAfter;
+        readonly StatusLine _hintMode, _hintJump, _hintExit, _hintRoute;
+        readonly ChoiceCard _rbVia, _rbOnly;
+        readonly FlatButton _btnUseJump, _btnRemoveJump, _btnAddJump, _btnUseExit, _btnRemoveExit, _btnAddExit, _btnExit,
                         _btnRemoveRoute, _btnAddRoute, _btnSave, _btnUndo, _btnClose;
 
         public NodesForm(TrayApp app, string profilePath)
@@ -62,121 +66,124 @@ namespace ClashGuard
             _preview = app == null;
             _path = profilePath;
             Text = "ClashGuard · 管理节点" + (_preview ? "（预览，不会写入）" : "");
-            Font = Ui.Font;
-            Icon = Icons.Get(Icons.Brand, Glyph.Check, 32);
+            Theme.Window(this);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = Ui.Size(680, 940);
-            MinimumSize = Ui.Size(560, 480);
+            ClientSize = Ui.Size(704, 900);
+            MinimumSize = Ui.Size(600, 480);
             // The body scrolls: on a small or high-DPI screen, fit the window to it instead.
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
             if (Height > wa.Height - Ui.Px(20)) Height = Math.Max(MinimumSize.Height, wa.Height - Ui.Px(20));
 
-            var header = new Panel { Dock = DockStyle.Top, Height = Ui.Px(78), BackColor = SystemColors.Window };
-            header.Controls.Add(new Label { Text = "管理节点", AutoSize = true, Font = Ui.Big, Location = new Point(Ui.Px(18), Ui.Px(10)) });
+            int cw = Ui.Px(640);
+            var header = new Panel { Dock = DockStyle.Top, Height = Ui.Px(78), BackColor = Theme.Surface };
+            header.Controls.Add(new Label { Text = "管理节点", AutoSize = true, Font = Theme.Title, Location = new Point(Ui.Px(20), Ui.Px(12)) });
             _lbInfo = new Label
             {
-                AutoSize = true, MaximumSize = new Size(Ui.Px(640), 0), ForeColor = SystemColors.GrayText,
-                Location = new Point(Ui.Px(20), Ui.Px(40)),
+                AutoSize = true, MaximumSize = new Size(cw, 0), ForeColor = Theme.Muted, UseMnemonic = false,
+                Location = new Point(Ui.Px(22), Ui.Px(48)),
             };
             header.Controls.Add(_lbInfo);
+            var headerLine = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Theme.Border };
 
             _body = new RepaintingFlowPanel
             {
                 Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true,
-                Padding = Ui.Pad(18, 8, 18, 6),
+                Padding = Ui.Pad(20, 16, 20, 4),
             };
 
-            // how traffic leaves: through a residential, or the jump alone
-            var mode = Section();
-            mode.Controls.Add(Heading("出口方式"));
-            _lbPath = Para("");
-            _lbPath.Font = Ui.Bold;
-            mode.Controls.Add(_lbPath);
-            _lbAfter = Para("");
-            _lbAfter.Font = Ui.Bold;
-            _lbAfter.ForeColor = Icons.Brand;
+            // 1. the way out: now, after 保存并生效, and the two kinds (through a residential, or the jump alone)
+            var mode = new Section(cw, "出口线路");
+            int mw = mode.ContentWidth;
+            _lbPath = Ui.Text("", mw, Theme.Muted, Ui.Pad(0, 0, 0, 6));
+            _routeNow = new RouteView(mw);
+            _lbAfter = Ui.Text("点「保存并生效」后：", mw, Theme.Accent, Ui.Pad(0, 6, 0, 4), Theme.Strong);
             _lbAfter.Visible = false;
-            mode.Controls.Add(_lbAfter);
-            _rbVia = Radio("经过住宅：本机 → 跳板 → 住宅 → 网站", (s, e) => UseMode(false, true));
-            _rbOnly = Radio("只用跳板：本机 → 跳板 → 网站", (s, e) => UseMode(true, true));
-            mode.Controls.Add(_rbVia);
-            mode.Controls.Add(_rbOnly);
-            _hintMode = Hint();
-            mode.Controls.Add(_hintMode);
+            _routeAfter = new RouteView(mw) { Visible = false };
+            mode.Add(_lbPath, _routeNow, _lbAfter, _routeAfter);
+            _lbModeTitle = Ui.Text("出口方式（选好后点「保存并生效」）", mw, Theme.Text, Ui.Pad(0, 10, 0, 6), Theme.Strong);
+            mode.Add(_lbModeTitle);
+            int half = (mw - Ui.Px(10)) / 2;
+            _rbVia = Choice("经过住宅", "本机 → 跳板 → 住宅 → 网站\n网站看到的是住宅 IP", half, (s, e) => UseMode(false, true));
+            _rbOnly = Choice("只用跳板", "本机 → 跳板 → 网站\n网站看到的是跳板的 IP", half, (s, e) => UseMode(true, true));
+            _rbVia.Margin = Ui.Pad(0, 0, 10, 4);
+            _rbOnly.Margin = Ui.Pad(0, 0, 0, 4);
+            _modeRow = Row(_rbVia, _rbOnly);
+            mode.Add(_modeRow);
+            _hintMode = Hint(mw);
+            mode.Add(_hintMode);
             _body.Controls.Add(mode);
 
-            // jumps (chain mode), or the way to switch to chain (direct mode)
-            var jump = Section();
-            jump.Controls.Add(Heading("跳板节点"));
-            _lbJumpHelp = Para("", true);
-            jump.Controls.Add(_lbJumpHelp);
-            _lstJumps = List();
-            jump.Controls.Add(_lstJumps);
-            _btnUseJump = Btn("用这个", (s, e) => UseJump());
-            _btnUseJump.Font = Ui.Bold;
-            _btnRemoveJump = Btn("删除选中的", (s, e) => RemoveJump());
+            // 2. jumps (chain mode), or the way to switch to chain (direct mode)
+            var jump = new Section(cw, "跳板节点");
+            int jw = jump.ContentWidth;
+            _lbJumpHelp = Ui.Text("", jw, Theme.Muted, Ui.Pad(0, 0, 0, 8));
+            jump.Add(_lbJumpHelp);
+            _lstJumps = List(jw, 3, "还没有跳板");
+            jump.Add(_lstJumps);
+            _btnUseJump = Btn("用这个", (s, e) => UseJump(), ButtonKind.Primary, Theme.GlyphCheck);
+            _btnRemoveJump = Btn("删除", (s, e) => RemoveJump(), ButtonKind.Danger, Theme.GlyphDelete);
             _jumpListRow = Row(_btnUseJump, _btnRemoveJump);
-            jump.Controls.Add(_jumpListRow);
-            _lbJumpAdd = Para("");
-            jump.Controls.Add(_lbJumpAdd);
-            _tbJump = Input();
-            _btnAddJump = Btn("添加", (s, e) => AddJump());
-            jump.Controls.Add(Row(_tbJump, _btnAddJump));
-            _hintJump = Hint();
-            jump.Controls.Add(_hintJump);
+            jump.Add(_jumpListRow);
+            _lbJumpAdd = Ui.Text("", jw, Theme.Muted, Ui.Pad(0, 10, 0, 4), Theme.Small);
+            jump.Add(_lbJumpAdd);
+            _btnAddJump = Btn("添加", (s, e) => AddJump(), ButtonKind.Secondary, Theme.GlyphAdd);
+            _btnAddJump.MinimumSize = new Size(Ui.Px(130), 0);
+            _tbJump = Input(jump, "粘贴分享链接：hysteria2:// vless:// trojan:// ss:// vmess://", _btnAddJump);
+            _hintJump = Hint(jw);
+            jump.Add(_hintJump);
             _body.Controls.Add(jump);
 
-            // residential exits (through the jump); one in use
-            var exit = Section();
-            exit.Controls.Add(Heading("住宅出口"));
-            _lstExits = List();
-            exit.Controls.Add(_lstExits);
-            _btnUseExit = Btn("用这个", (s, e) => UseExit());
-            _btnUseExit.Font = Ui.Bold;
-            _btnRemoveExit = Btn("删除选中的", (s, e) => RemoveExit());
-            exit.Controls.Add(Row(_btnUseExit, _btnRemoveExit));
-            exit.Controls.Add(Para("添加或更换：host:端口:用户名:密码 或 socks5:// 链接"));
-            _tbExit = Input(400);
-            _btnAddExit = Btn("添加为新出口", (s, e) => AddExit());
-            _btnExit = Btn("更换选中的", (s, e) => ReplaceExit());
-            exit.Controls.Add(Row(_tbExit, _btnAddExit, _btnExit));
-            _hintExit = Hint();
-            exit.Controls.Add(_hintExit);
+            // 3. residential exits (through the jump); one in use
+            var exit = new Section(cw, "住宅出口", "可以放几个，一次只用一个。选中后点「用这个」，再点「保存并生效」切过去。");
+            int xw = exit.ContentWidth;
+            _lstExits = List(xw, 3, "还没有住宅出口");
+            exit.Add(_lstExits);
+            _btnUseExit = Btn("用这个", (s, e) => UseExit(), ButtonKind.Primary, Theme.GlyphCheck);
+            _btnRemoveExit = Btn("删除", (s, e) => RemoveExit(), ButtonKind.Danger, Theme.GlyphDelete);
+            exit.Add(Row(_btnUseExit, _btnRemoveExit));
+            exit.Add(Ui.Text("添加或更换：host:端口:用户名:密码，或 socks5:// 链接", xw, Theme.Muted, Ui.Pad(0, 10, 0, 4), Theme.Small));
+            _btnAddExit = Btn("添加为新出口", (s, e) => AddExit(), ButtonKind.Secondary, Theme.GlyphAdd);
+            _btnExit = Btn("更换选中的", (s, e) => ReplaceExit(), ButtonKind.Secondary, Theme.GlyphSwitch);
+            _tbExit = Input(exit, "host:端口:用户名:密码", _btnAddExit, _btnExit);
+            _hintExit = Hint(xw);
+            exit.Add(_hintExit);
             _body.Controls.Add(exit);
 
-            // routes
-            var routes = Section();
-            routes.Controls.Add(Heading("指纹浏览器用的住宅"));
-            _lbRouteHelp = Para("", true);
-            routes.Controls.Add(_lbRouteHelp);
-            _lstRoutes = List();
-            routes.Controls.Add(_lstRoutes);
-            _btnRemoveRoute = Btn("删除选中的地址", (s, e) => RemoveRoute());
-            routes.Controls.Add(Row(_btnRemoveRoute));
-            routes.Controls.Add(Para("添加：住宅的 IP 或域名"));
-            _tbRoute = Input();
-            _btnAddRoute = Btn("添加", (s, e) => AddRoute());
-            routes.Controls.Add(Row(_tbRoute, _btnAddRoute));
-            _hintRoute = Hint();
-            routes.Controls.Add(_hintRoute);
+            // 4. routes
+            var routes = new Section(cw, "指纹浏览器用的住宅");
+            int rw = routes.ContentWidth;
+            _lbRouteHelp = Ui.Text("", rw, Theme.Muted, Ui.Pad(0, 0, 0, 8));
+            routes.Add(_lbRouteHelp);
+            _lstRoutes = List(rw, 2, "没有");
+            routes.Add(_lstRoutes);
+            _btnRemoveRoute = Btn("删除选中的地址", (s, e) => RemoveRoute(), ButtonKind.Danger, Theme.GlyphDelete);
+            routes.Add(Row(_btnRemoveRoute));
+            routes.Add(Ui.Text("添加：住宅的 IP 或域名", rw, Theme.Muted, Ui.Pad(0, 10, 0, 4), Theme.Small));
+            _btnAddRoute = Btn("添加", (s, e) => AddRoute(), ButtonKind.Secondary, Theme.GlyphAdd);
+            _btnAddRoute.MinimumSize = new Size(Ui.Px(120), 0);
+            _tbRoute = Input(routes, "例如 203.0.113.7 或 res.example.com", _btnAddRoute);
+            _hintRoute = Hint(rw);
+            routes.Add(_hintRoute);
             _body.Controls.Add(routes);
 
-            var bottom = new Panel { Dock = DockStyle.Bottom, Height = Ui.Px(150), Padding = Ui.Pad(18, 6, 10, 8) };
-            _lbStatus = new Label { Dock = DockStyle.Fill, AutoEllipsis = true };
-            var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = Ui.Px(40) };
-            _btnClose = Btn("关闭", (s, e) => Close());
-            _btnSave = Btn("保存并生效", (s, e) => Save());
-            _btnSave.Font = Ui.Bold;
-            _btnUndo = Btn("撤销改动", (s, e) => Undo());
-            bar.Controls.Add(_btnClose);
-            bar.Controls.Add(_btnSave);
-            bar.Controls.Add(_btnUndo);
-            bottom.Controls.Add(_lbStatus);
-            bottom.Controls.Add(bar);
+            // bottom: what 保存并生效 will do (or the result), and the buttons
+            _bottom = new Panel { Dock = DockStyle.Bottom, Height = Ui.Px(120), BackColor = Theme.Surface };
+            _bottom.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Theme.Border });
+            _lbStatus = new Callout(cw) { Margin = Padding.Empty };
+            _btnClose = Btn("关闭", (s, e) => Close(), ButtonKind.Ghost);
+            _btnSave = Btn("保存并生效", (s, e) => Save(), ButtonKind.Primary, Theme.GlyphSave);
+            _btnUndo = Btn("撤销改动", (s, e) => Undo(), ButtonKind.Secondary, Theme.GlyphUndo);
+            _bottom.Controls.Add(_lbStatus);
+            _bottom.Controls.Add(_btnClose);
+            _bottom.Controls.Add(_btnSave);
+            _bottom.Controls.Add(_btnUndo);
+            _bottom.Resize += (s, e) => LayoutBottom();
+            _lbStatus.SizeChanged += (s, e) => LayoutBottom();
 
             Controls.Add(_body);
+            Controls.Add(headerLine);
             Controls.Add(header);
-            Controls.Add(bottom);
+            Controls.Add(_bottom);
 
             _tbJump.TextChanged += (s, e) => PreviewJump();
             _tbExit.TextChanged += (s, e) => PreviewExit();
@@ -188,75 +195,109 @@ namespace ClashGuard
             _lstRoutes.SelectedIndexChanged += (s, e) => UpdateButtons();
 
             Reload();
+            LayoutBottom();
         }
 
         // ------------------------------------------------------------ layout helpers
 
-        FlowLayoutPanel Section()
+        /// <summary>The status box over the buttons; the bottom bar grows with it.</summary>
+        void LayoutBottom()
         {
-            return new FlowLayoutPanel
-            {
-                AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = Ui.Pad(0, 0, 0, 14),
-            };
+            if (_bottom == null || _btnSave == null) return;
+            int pad = Ui.Px(20);
+            int w = Math.Max(Ui.Px(200), _bottom.ClientSize.Width - pad * 2);
+            if (_lbStatus.Width != w) _lbStatus.Width = w;
+            _lbStatus.Location = new Point(pad, Ui.Px(14));
+            int y = _lbStatus.Bottom + Ui.Px(12);
+            _btnClose.Location = new Point(_bottom.ClientSize.Width - pad - _btnClose.Width, y);
+            _btnSave.Location = new Point(_btnClose.Left - Ui.Px(10) - _btnSave.Width, y);
+            _btnUndo.Location = new Point(_btnSave.Left - Ui.Px(10) - _btnUndo.Width, y);
+            int h = y + _btnSave.Height + Ui.Px(14);
+            if (_bottom.Height != h) _bottom.Height = h;
         }
 
-        static Label Heading(string text)
+        static ChoiceCard Choice(string title, string desc, int width, EventHandler click)
         {
-            return new Label { Text = text, AutoSize = true, Font = Ui.Bold, Margin = Ui.Pad(0, 4, 0, 2) };
+            var c = new ChoiceCard(title, desc, width);
+            c.Click += click;
+            return c;
         }
 
-        static Label Para(string text, bool gray = false)
+        /// <summary>A shown one-line result under a section, or nothing.</summary>
+        static StatusLine Hint(int width)
         {
-            return new Label
-            {
-                Text = text, AutoSize = true, MaximumSize = new Size(Ui.Px(620), 0), Margin = Ui.Pad(0, 2, 0, 6),
-                ForeColor = gray ? SystemColors.GrayText : SystemColors.ControlText,
-            };
+            var l = new StatusLine(width) { Margin = Ui.Pad(0, 6, 0, 0) };
+            l.Set(null, "");
+            return l;
         }
 
-        static Label Hint()
+        static EntryList List(int width, int rows, string empty)
         {
-            return new Label { AutoSize = true, MaximumSize = new Size(Ui.Px(620), 0), Margin = Ui.Pad(0, 0, 0, 4), ForeColor = SystemColors.GrayText, Visible = false };
+            var l = new EntryList(width, rows) { EmptyText = empty, Margin = Ui.Pad(0, 0, 0, 8) };
+            l.Describe = Describe;
+            return l;
         }
 
-        static ListBox List()
+        static EntryRow Describe(object o)
         {
-            return new ListBox { Width = Ui.Px(620), Height = Ui.Px(96), IntegralHeight = false, Margin = Ui.Pad(0, 2, 0, 4), HorizontalScrollbar = true };
+            var j = o as JumpEntry;
+            if (j != null)
+                return new EntryRow
+                {
+                    Title = j.Name,
+                    Detail = j.Dead ? "验收测试 9 用的死节点，不会被选用，不能删" : !j.IsProxy ? "是一个组" :
+                             j.Type + " · " + j.Server + ":" + j.Port.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Badge = j.InUse ? "正在用" : j.Pending ? "保存后用" : null,
+                    BadgeMark = j.InUse ? Mark.Ok : Mark.Info,
+                    Dim = j.Dead,
+                };
+            var x = o as ExitEntry;
+            if (x != null)
+                return new EntryRow
+                {
+                    Title = x.Name,
+                    Detail = "住宅 SOCKS5 · " + x.Host + ":" + x.Port.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                             (x.User.Length > 0 ? " · 账号 " + x.User : " · 无账号"),
+                    Badge = x.InUse ? "正在用" : x.Pending ? "保存后用" : null,
+                    BadgeMark = x.InUse ? Mark.Ok : Mark.Info,
+                };
+            var r = o as RouteEntry;
+            if (r != null)
+                return new EntryRow { Title = r.Host, Detail = r.IsExit ? "住宅出口的地址，不能删" : "连它时先走跳板", Badge = r.IsExit ? "出口" : null, BadgeMark = Mark.None };
+            return null;
         }
 
-        static TextBox Input(int width = 530)
+        /// <summary>A text box with its buttons on the right, filling the section width.</summary>
+        static TextBox Input(Section s, string placeholder, params FlatButton[] buttons)
         {
-            return new TextBox { Width = Ui.Px(width), Margin = Ui.Pad(0, 0, 6, 0), Font = new Font("Consolas", 9.5f) };
+            int bw = 0;
+            foreach (FlatButton b in buttons) bw += b.Width + Ui.Px(8);
+            var box = new InputBox(s.ContentWidth - bw, placeholder) { Margin = Padding.Empty };
+            var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 0, 0, 2) };
+            row.Controls.Add(box);
+            foreach (FlatButton b in buttons) { b.Margin = Ui.Pad(8, 1, 0, 0); row.Controls.Add(b); }
+            s.Add(row);
+            return box.Box;
         }
 
-        /// <summary>A radio that does not check itself: Render shows the live state, a click asks for a switch.</summary>
-        static RadioButton Radio(string text, EventHandler click)
+        static FlatButton Btn(string text, EventHandler click, ButtonKind kind = ButtonKind.Secondary, char glyph = '\0')
         {
-            var r = new RadioButton { Text = text, AutoSize = true, AutoCheck = false, Margin = Ui.Pad(0, 2, 0, 2) };
-            r.Click += click;
-            return r;
-        }
-
-        static Button Btn(string text, EventHandler click)
-        {
-            var b = new Button { Text = text, AutoSize = true, Margin = Ui.Pad(0, 0, 6, 0) };
+            var b = new FlatButton(text, kind, glyph);
             b.Click += click;
             return b;
         }
 
         static FlowLayoutPanel Row(params Control[] cs)
         {
-            var r = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 0, 0, 4) };
+            var r = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 0, 0, 2) };
             foreach (Control c in cs) r.Controls.Add(c);
             return r;
         }
 
         /// <summary>Shows a one-line result under a section; an empty one takes no room.</summary>
-        void SetHint(Label l, bool? ok, string text)
+        void SetHint(StatusLine l, bool? ok, string text)
         {
-            l.Text = text.Length == 0 ? "" : (ok == true ? "✓  " : ok == false ? "✗  " : "") + text;
-            l.ForeColor = ok == true ? Icons.Green : ok == false ? Icons.Red : SystemColors.GrayText;
-            l.Visible = text.Length > 0;
+            l.Set(ok, text);
             // The sections below move; repaint so no stale copy stays on screen.
             _body.PerformLayout();
             _body.Invalidate(true);
@@ -370,6 +411,24 @@ namespace ClashGuard
             return "本机 → " + j + " → 住宅「" + exit + "」 → 网站";
         }
 
+        /// <summary>The same path as hops for a <see cref="RouteView"/>.</summary>
+        List<KeyValuePair<RouteView.Hop, string>> Hops(string exit, string jump)
+        {
+            var h = new List<KeyValuePair<RouteView.Hop, string>>();
+            h.Add(new KeyValuePair<RouteView.Hop, string>(RouteView.Hop.End, "本机"));
+            string j = jump != null ? "跳板 · " + jump : "跳板";
+            if (!_ed.Chain) h.Add(new KeyValuePair<RouteView.Hop, string>(RouteView.Hop.Residential, "住宅 · " + exit));
+            else if (exit == _ed.JumpGroup) h.Add(new KeyValuePair<RouteView.Hop, string>(RouteView.Hop.Jump, j));
+            else if (IsJumpOnly(exit)) h.Add(new KeyValuePair<RouteView.Hop, string>(RouteView.Hop.Jump, "跳板 · " + exit));
+            else
+            {
+                h.Add(new KeyValuePair<RouteView.Hop, string>(RouteView.Hop.Jump, j));
+                h.Add(new KeyValuePair<RouteView.Hop, string>(RouteView.Hop.Residential, "住宅 · " + exit));
+            }
+            h.Add(new KeyValuePair<RouteView.Hop, string>(RouteView.Hop.End, "网站"));
+            return h;
+        }
+
         /// <summary>The way out after 保存并生效, when a switch is picked; else "".</summary>
         string AfterText()
         {
@@ -380,18 +439,18 @@ namespace ClashGuard
             return "保存后：" + Route(exit, jump);
         }
 
-        /// <summary>The way out the core uses now, as a path.</summary>
-        string PathText()
+        /// <summary>The line over the route: the state when the route is unknown, else a note on it.</summary>
+        string PathNote(out bool known)
         {
+            known = false;
             if (_ed == null || _ed.Problem != null) return "";
-            if (_preview && _liveState != 1) return "现在的线路：（预览，不读取）";
-            if (_liveState == 0) return "现在的线路：正在读取…";
-            if (_liveState == 2 || _liveNow == null) return "现在的线路：连不上 Clash 内核，看不出来（Clash Verge 开着吗？）";
-            if (!_ed.Chain) return "现在：本机 → 住宅「" + _liveNow + "」 → 网站（直连，没有跳板）";
-            string jump = _liveJumpNow != null ? "跳板「" + _liveJumpNow + "」" : "跳板";
-            if (_liveNow == _ed.JumpGroup) return "现在：本机 → " + jump + " → 网站（只用跳板，不连住宅）";
-            if (IsJumpOnly(_liveNow)) return "现在：本机 → 跳板「" + _liveNow + "」 → 网站（只用跳板，不连住宅）";
-            return "现在：本机 → " + jump + " → 住宅「" + _liveNow + "」 → 网站";
+            if (_preview && _liveState != 1) return "预览模式：不读取 Clash 内核，看不到现在用的线路。";
+            if (_liveState == 0) return "正在读取现在用的线路…";
+            if (_liveState == 2 || _liveNow == null) return "连不上 Clash 内核，看不出现在用的线路（Clash Verge 开着吗？）";
+            known = true;
+            if (!_ed.Chain) return "现在用的线路（直连，没有跳板）：";
+            if (IsJumpOnly(_liveNow)) return "现在用的线路（只用跳板，不连住宅，网站看到的是跳板的 IP）：";
+            return "现在用的线路：";
         }
 
         void Render()
@@ -401,8 +460,9 @@ namespace ClashGuard
             {
                 _lbInfo.Text = _ed.Problem != null
                     ? "这个配置没法在这里改：" + _ed.Problem + "\n（" + Path.GetFileName(_path) + "）"
-                    : "配置：" + Path.GetFileName(_path) + " · " + (_ed.Chain ? "链式代理" : "直连");
-                _lbInfo.ForeColor = _ed.Problem != null ? Icons.Red : SystemColors.GrayText;
+                    : "配置文件 " + Path.GetFileName(_path) + " · " + (_ed.Chain ? "链式代理（本机 → 跳板 → 住宅）" : "直连（本机 → 住宅）") +
+                      " · 改动点「保存并生效」才会用上";
+                _lbInfo.ForeColor = _ed.Problem != null ? Theme.Bad : Theme.Muted;
             }
             _body.Enabled = ok;
 
@@ -412,13 +472,27 @@ namespace ClashGuard
             _jumpListRow.Visible = !direct;
 
             bool jumpsOk = chain && _ed.JumpProblem == null;
-            _lbPath.Text = PathText();
-            _lbAfter.Text = AfterText();
-            _lbAfter.Visible = _lbAfter.Text.Length > 0;
-            // The radios show the pick (in use, or waiting for 保存并生效).
+            bool known;
+            _lbPath.Text = PathNote(out known);
+            _lbPath.ForeColor = known ? Theme.Muted : _liveState == 2 ? Theme.Warn : Theme.Muted;
+            _lbPath.Visible = _lbPath.Text.Length > 0;
+            if (known) _routeNow.Set(Hops(_liveNow, _liveJumpNow));
+            _routeNow.Visible = known;
+            // After 保存并生效: the new path when it can be drawn, else the line.
+            string after = AfterText();
+            string afterExit = PendingSwitch && ok ? _switchExitAfterSave ?? (_liveState == 1 ? _liveNow : null) : null;
+            if (afterExit != null)
+            {
+                _lbAfter.Text = "点「保存并生效」后：";
+                _routeAfter.Set(Hops(afterExit, _switchJumpAfterSave ?? _liveJumpNow), true);
+            }
+            else _lbAfter.Text = after;
+            _lbAfter.Visible = after.Length > 0;
+            _routeAfter.Visible = afterExit != null;
+            // The cards show the pick (in use, or waiting for 保存并生效).
             string pick = _switchExitAfterSave ?? (_liveState == 1 ? _liveNow : null);
             bool only = IsJumpOnly(pick);
-            _rbVia.Visible = _rbOnly.Visible = jumpsOk;
+            _modeRow.Visible = _lbModeTitle.Visible = jumpsOk;
             _rbOnly.Checked = only;
             _rbVia.Checked = !only && ok && pick != null && _ed.Exits.Any(x => x.Name == pick);
             int jsel = _lstJumps.SelectedIndex;
@@ -436,16 +510,16 @@ namespace ClashGuard
             if (direct)
             {
                 _lbJumpHelp.Text = "现在是直连，没有跳板。粘贴一个跳板的分享链接，点「改成链式代理」再保存，就变成 本机 → 跳板 → 住宅。";
-                _lbJumpHelp.ForeColor = SystemColors.GrayText;
+                _lbJumpHelp.ForeColor = Theme.Muted;
                 _lbJumpAdd.Text = "跳板分享链接";
                 _btnAddJump.Text = "改成链式代理";
             }
             else
             {
-                // Only a problem is shown here; the path line and 「正在用」 say the rest.
+                // Only a problem is shown here; the route and 「正在用」 say the rest.
                 _lbJumpHelp.Text = ok && _ed.JumpProblem != null ? _ed.JumpProblem : "";
-                _lbJumpHelp.ForeColor = Icons.Red;
-                _lbJumpAdd.Text = "添加：粘贴分享链接";
+                _lbJumpHelp.ForeColor = Theme.Bad;
+                _lbJumpAdd.Text = "添加跳板：粘贴分享链接";
                 _btnAddJump.Text = "添加";
             }
             _lbJumpHelp.Visible = _lbJumpHelp.Text.Length > 0;
@@ -468,19 +542,17 @@ namespace ClashGuard
             _lstRoutes.Items.Clear();
             if (ok) foreach (RouteEntry r in _ed.Routes) _lstRoutes.Items.Add(r);
             _lstRoutes.EndUpdate();
-            _lbRouteHelp.Text = "AdsPower 等浏览器里直接填了住宅代理的，把那个住宅的地址加在这里。";
+            _lbRouteHelp.Text = "AdsPower 等浏览器里直接填了住宅代理的，把那个住宅的地址加在这里，浏览器连它时会先走跳板。";
 
             if (Pending)
             {
-                _lbStatus.ForeColor = SystemColors.ControlText;
-                _lbStatus.Text = "还没生效，点「保存并生效」：\n• " + string.Join("\n• ", PendingItems());
+                _lbStatus.Set(Mark.Info, "还没生效，点「保存并生效」：\n• " + string.Join("\n• ", PendingItems()));
                 _pendingShown = true;
             }
             else if (!_busy && (_pendingShown || _lbStatus.Text.Length == 0))
             {
                 // Only replaces the pending list; the result of a save or switch stays until the next edit.
-                _lbStatus.ForeColor = SystemColors.GrayText;
-                _lbStatus.Text = ok ? "没有要保存的改动。" : "";
+                _lbStatus.Set(Mark.None, ok ? "没有要保存的改动。" : "");
                 _pendingShown = false;
             }
             UpdateButtons();
@@ -860,8 +932,7 @@ namespace ClashGuard
         void Undo()
         {
             Reload();
-            _lbStatus.ForeColor = SystemColors.GrayText;
-            _lbStatus.Text = "改动已撤销，重新读取了配置文件。";
+            _lbStatus.Set(Mark.None, "改动已撤销，重新读取了配置文件。");
         }
 
         // ------------------------------------------------------------ save
@@ -869,8 +940,8 @@ namespace ClashGuard
         void Status(string text, bool? ok = null)
         {
             _pendingShown = false;
-            _lbStatus.Text = text;
-            _lbStatus.ForeColor = ok == true ? Icons.Green : ok == false ? Icons.Red : SystemColors.ControlText;
+            // null: still working (a result is true or false)
+            _lbStatus.Set(ok == true ? Mark.Ok : ok == false ? Mark.Fail : Mark.Wait, text);
         }
 
         void OnUi(Action a)
@@ -1157,6 +1228,12 @@ namespace ClashGuard
             SetBusy(false);
             Status(message, ok);
             if (_app != null) _app.RefreshNow();
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            ActiveControl = null; // no focus ring on the first card until the keyboard is used
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)

@@ -392,7 +392,7 @@ namespace ClashGuard
             {
                 v.State = Overall.NotDeployed; v.Severity = Severity.Neutral;
                 v.Headline = "没有开启断网保护";
-                v.Advice = "第一次用：先按 README 部署（发给 AI 或手动）。\n已经部署过、只是恢复过：点「开启保护」重新开启。";
+                v.Advice = "点「开始部署」，跟着向导一步步做（也可以按 README 发给 AI 部署）。\n恢复到部署前之后想重新开启，也是点「开始部署」。";
                 if (leak) v.Advice = "海外网站现在看到的是国内 IP。\n" + v.Advice;
                 return v;
             }
@@ -400,7 +400,7 @@ namespace ClashGuard
             {
                 v.State = Overall.Off; v.Severity = Severity.Warn;
                 v.Headline = "断网保护已关闭";
-                v.Advice = "现在代理一挂，程序会直接用真实 IP 上网。\n用完记得点「开启保护」。";
+                v.Advice = "现在代理一挂，程序会直接用真实 IP 上网。\n用完记得打开「断网保护」开关。";
                 if (leak) v.Advice = "海外网站现在看到的是国内 IP（真实 IP）。\n" + v.Advice;
                 return v;
             }
@@ -409,7 +409,7 @@ namespace ClashGuard
             {
                 v.State = Overall.Abnormal; v.Severity = Severity.Bad;
                 v.Headline = "保护异常：防火墙没有处于阻断状态";
-                v.Advice = "自愈任务每分钟会修一次。超过 2 分钟还是这样，点「开启保护」重新部署。";
+                v.Advice = "自愈任务每分钟会修一次。超过 2 分钟还是这样，打开「断网保护」开关重新部署。";
                 return v;
             }
             if (leak)
@@ -438,7 +438,7 @@ namespace ClashGuard
             {
                 v.State = Overall.OverseasDown; v.Severity = Severity.Warn;
                 v.Headline = "海外网站连不上";
-                v.Advice = "跳板节点或住宅代理可能挂了（或住宅已过期）。保护正常，不会漏出真实 IP。\n在 Clash Verge 里换个跳板节点，或检查住宅代理。";
+                v.Advice = "跳板节点或住宅代理可能挂了（或住宅已过期）。保护正常，不会漏出真实 IP。\n点「管理节点」换个跳板或住宅，或检查住宅代理。";
                 return v;
             }
 
@@ -462,7 +462,7 @@ namespace ClashGuard
             else if (WatchdogStale(l))
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n自愈任务超过 " + WatchdogStaleMinutes + " 分钟没运行，可以点「开启保护」重新部署。";
+                v.Advice += "\n自愈任务超过 " + WatchdogStaleMinutes + " 分钟没运行：先运行验收 1-8；要重新部署就把「断网保护」开关关掉再打开。";
             }
             return v;
         }

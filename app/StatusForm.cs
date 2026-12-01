@@ -4,106 +4,150 @@ using System.Windows.Forms;
 
 namespace ClashGuard
 {
-    /// <summary>The panel shown when the tray icon is clicked.</summary>
+    /// <summary>
+    /// The main panel (tray icon click). Top to bottom: the verdict, the protection
+    /// switch, exit IPs, what keeps protection running, and every feature as a labelled
+    /// tile, so nothing hides in the right-click menu.
+    /// </summary>
     sealed class StatusForm : Form
     {
         readonly TrayApp _app;
+        readonly FlowLayoutPanel _banner;
+        readonly Card _hero;
         readonly PictureBox _icon;
-        readonly Label _headline;
-        readonly Label _advice;
-        readonly Label[] _values;
-        readonly Button _toggle;
-        readonly Button _refresh;
-        readonly Button _diag;
-        readonly LinkLabel _help;
-        readonly Panel _banner;
+        readonly Label _headline, _advice;
+        readonly Panel _protRow;
+        readonly Label _protTitle, _protText;
+        readonly ToggleSwitch _toggle;
+        readonly FlatButton _deploy;
+        readonly StatusLine _overseas, _domestic;
+        readonly StatusLine[] _states;
+        readonly Label _checked;
+        readonly FlatButton _refresh;
+        readonly ActionTile _tileAcceptance;
 
-        static readonly string[] Rows =
-        {
-            "断网保护", "虚拟网卡（TUN）", "Clash Verge 服务", "自愈任务", "国内出口", "海外出口", "上次检查",
-        };
+        static readonly string[] StateRows = { "虚拟网卡（TUN）", "Clash Verge 服务", "自愈任务" };
 
         public StatusForm(TrayApp app)
         {
             _app = app;
             Text = "ClashGuard";
-            Font = Ui.Font;
-            Icon = Icons.Get(Icons.Brand, Glyph.Check, 32);
+            Theme.Window(this);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.Manual;
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            Padding = Ui.Pad(14, 12, 14, 10);
+            Padding = Ui.Pad(14, 14, 14, 10);
 
-            var root = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, Dock = DockStyle.Fill };
+            int w = Ui.Px(440);
+            var root = new FlowLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown,
+                WrapContents = false, Margin = Padding.Empty, Location = new Point(Padding.Left, Padding.Top),
+            };
 
             // Shown only when antivirus is boxing the exe in (see TrayApp.Restricted).
-            _banner = new Panel { AutoSize = true, BackColor = Color.FromArgb(254, 243, 199), Padding = Ui.Pad(10, 8, 10, 8), Margin = Ui.Pad(0, 0, 0, 10), Visible = false };
-            var bannerText = new Label { AutoSize = true, MaximumSize = new Size(Ui.Px(400), 0), ForeColor = Color.FromArgb(120, 53, 15), Text = TrayApp.RestrictedText };
-            var bannerLink = new LinkLabel { AutoSize = true, Text = "打开 ClashGuard 所在文件夹", Top = 0 };
-            bannerLink.LinkClicked += (s, e) => Shell.Open(Paths.ExeDir);
-            var bannerFlow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = Padding.Empty };
-            bannerFlow.Controls.Add(bannerText);
-            bannerFlow.Controls.Add(bannerLink);
-            _banner.Controls.Add(bannerFlow);
+            _banner = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = Padding.Empty, Visible = false };
+            var bannerText = new Callout(w);
+            bannerText.Set(Mark.Warn, TrayApp.RestrictedText);
+            bannerText.Margin = Ui.Pad(0, 0, 0, 4);
+            var bannerLink = new FlatButton("打开 ClashGuard 所在文件夹", ButtonKind.Ghost, Theme.GlyphFolder) { Margin = Ui.Pad(0, 0, 0, 8) };
+            bannerLink.Click += (s, e) => Shell.Open(Paths.ExeDir);
+            _banner.Controls.Add(bannerText);
+            _banner.Controls.Add(bannerLink);
             root.Controls.Add(_banner);
 
-            // Headline: shield + state + advice.
-            var head = new TableLayoutPanel { ColumnCount = 2, RowCount = 2, AutoSize = true, Margin = Ui.Pad(0, 0, 0, 8) };
-            head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            head.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            _icon = new PictureBox { Size = Ui.Size(40, 40), SizeMode = PictureBoxSizeMode.Zoom, Margin = Ui.Pad(0, 2, 10, 0) };
-            _headline = new Label { AutoSize = true, Font = Ui.Big, Margin = Ui.Pad(0, 4, 0, 2) };
-            _advice = new Label { AutoSize = true, MaximumSize = new Size(Ui.Px(380), 0), ForeColor = SystemColors.GrayText };
-            head.Controls.Add(_icon, 0, 0);
-            head.SetRowSpan(_icon, 2);
-            head.Controls.Add(_headline, 1, 0);
-            head.Controls.Add(_advice, 1, 1);
-            root.Controls.Add(head);
+            // 1. the verdict: shield, headline, what to do
+            _hero = new Card { Width = w, Padding = Ui.Pad(16, 16, 16, 16) };
+            _icon = new PictureBox { Size = Ui.Size(48, 48), SizeMode = PictureBoxSizeMode.Zoom, Location = new Point(Ui.Px(16), Ui.Px(16)), BackColor = Color.Transparent };
+            int tx = Ui.Px(16 + 48 + 14), tw = w - tx - Ui.Px(16);
+            _headline = new Label { AutoSize = true, Font = Theme.Title, Location = new Point(tx, Ui.Px(14)), MaximumSize = new Size(tw, 0), BackColor = Color.Transparent };
+            _advice = new Label { AutoSize = true, ForeColor = Theme.Muted, MaximumSize = new Size(tw, 0), BackColor = Color.Transparent, UseMnemonic = false };
+            _hero.Controls.Add(_icon);
+            _hero.Controls.Add(_headline);
+            _hero.Controls.Add(_advice);
+            root.Controls.Add(_hero);
 
-            // Detail rows.
-            var grid = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Margin = Ui.Pad(0, 4, 0, 8) };
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.Px(120)));
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            _values = new Label[Rows.Length];
-            for (int i = 0; i < Rows.Length; i++)
-            {
-                grid.Controls.Add(new Label { Text = Rows[i], AutoSize = true, ForeColor = SystemColors.GrayText, Margin = Ui.Pad(0, 3, 0, 3) }, 0, i);
-                _values[i] = new Label { AutoSize = true, MaximumSize = new Size(Ui.Px(310), 0), Margin = Ui.Pad(0, 3, 0, 3) };
-                grid.Controls.Add(_values[i], 1, i);
-            }
-            root.Controls.Add(grid);
-
-            // Buttons.
-            var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 4, 0, 0) };
-            _refresh = new Button { Text = "立即检查", AutoSize = true };
-            _refresh.Click += (s, e) => _app.RefreshNow();
-            _toggle = new Button { Text = "关闭保护", AutoSize = true };
+            // 2. the protection switch
+            var prot = new Section(w);
+            _protRow = new Panel { Width = prot.ContentWidth, Margin = Padding.Empty };
+            _protTitle = new Label { Text = "断网保护", AutoSize = true, Font = Theme.H2, Location = new Point(0, 0) };
+            _protText = new Label { AutoSize = true, ForeColor = Theme.Muted, MaximumSize = new Size(prot.ContentWidth - Ui.Px(120), 0), UseMnemonic = false };
+            _toggle = new ToggleSwitch();
             _toggle.Click += (s, e) => _app.ToggleProtection(this);
-            _diag = new Button { Text = "导出诊断包", AutoSize = true };
-            _diag.Click += (s, e) => _app.ExportDiagnostics(this);
-            buttons.Controls.Add(_refresh);
-            buttons.Controls.Add(_toggle);
-            buttons.Controls.Add(_diag);
-            root.Controls.Add(buttons);
+            _deploy = new FlatButton("开始部署", ButtonKind.Primary, Theme.GlyphPlay) { Visible = false, Margin = Padding.Empty };
+            _deploy.Click += (s, e) => _app.ToggleProtection(this);
+            _protRow.Controls.Add(_protTitle);
+            _protRow.Controls.Add(_protText);
+            _protRow.Controls.Add(_toggle);
+            _protRow.Controls.Add(_deploy);
+            prot.Add(_protRow);
+            root.Controls.Add(prot);
 
-            // Second row: what the tray's right-click menu offers, for people who never find
-            // the tray icon (Windows 11 hides it under "^").
-            var more = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 4, 0, 0) };
-            var nodes = new Button { Text = "管理节点（加跳板 / 换住宅）", AutoSize = true };
-            nodes.Click += (s, e) => _app.ShowNodes();
-            var menu = new Button { Text = "更多功能 ▾", AutoSize = true };
-            menu.Click += (s, e) => _app.ShowMenu(menu);
-            more.Controls.Add(nodes);
-            more.Controls.Add(menu);
-            root.Controls.Add(more);
+            // 3. exit IPs, and what keeps protection running
+            _refresh = new FlatButton("立即检查", ButtonKind.Ghost, Theme.GlyphRefresh) { Margin = Padding.Empty };
+            _refresh.Click += (s, e) => _app.RefreshNow();
+            _checked = new Label { AutoSize = true, ForeColor = Theme.Faint, Font = Theme.Small };
+            var states = new Section(w, "状态", null, _checked, _refresh);
+            _overseas = AddRow(states, "海外网站看到");
+            _domestic = AddRow(states, "国内网站看到");
+            _states = new StatusLine[StateRows.Length];
+            for (int i = 0; i < StateRows.Length; i++) _states[i] = AddRow(states, StateRows[i]);
+            root.Controls.Add(states);
 
-            _help = new LinkLabel { Text = "断网了怎么办？", AutoSize = true, Margin = Ui.Pad(2, 8, 0, 0) };
-            _help.LinkClicked += (s, e) => _app.ShowOfflineHelp(this);
-            root.Controls.Add(_help);
+            // 5. every feature, labelled
+            root.Controls.Add(new Label { Text = "功能", AutoSize = true, Font = Theme.Strong, ForeColor = Theme.Muted, Margin = Ui.Pad(4, 2, 0, 8) });
+            var tiles = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, MaximumSize = new Size(w + Ui.Px(8), 0), Margin = Padding.Empty };
+            int tw2 = (w - Ui.Px(8)) / 2;
+            tiles.Controls.Add(Tile(Theme.GlyphSwitch, "管理节点", "换住宅、加跳板、切换线路", tw2, () => _app.ShowNodes()));
+            _tileAcceptance = Tile(Theme.GlyphTasks, "运行验收 1-8", "检查保护是否到位，不断网", tw2, () => _app.RunAcceptance(this));
+            tiles.Controls.Add(_tileAcceptance);
+            tiles.Controls.Add(Tile(Theme.GlyphSettings, "部署向导", "第一次使用，或重新部署", tw2, () => _app.ShowWizard()));
+            tiles.Controls.Add(Tile(Theme.GlyphOpen, "打开 Clash Verge", "看节点延迟、连接和日志", tw2, () => _app.OpenClashVerge()));
+            tiles.Controls.Add(Tile(Theme.GlyphPackage, "导出诊断包", "出问题时发给别人看，已脱敏", tw2, () => _app.ExportDiagnostics(this)));
+            var help = Tile(Theme.GlyphHelp, "断网了怎么办？", "按步骤恢复上网", tw2, () => _app.ShowOfflineHelp(this));
+            help.Tint = Theme.Warn;
+            tiles.Controls.Add(help);
+            root.Controls.Add(tiles);
+
+            // 6. footer: the rest (restore, autostart, shortcut, about, quit)
+            var foot = new Panel { Width = w, Height = Ui.Px(34), Margin = Ui.Pad(0, 0, 0, 0) };
+            var more = new FlatButton("更多", ButtonKind.Ghost, Theme.GlyphMore) { Location = new Point(0, 0) };
+            more.Click += (s, e) => _app.ShowMoreMenu(more);
+            var ver = new Label { Text = "ClashGuard " + App.Version, AutoSize = true, ForeColor = Theme.Faint, Font = Theme.Small };
+            foot.Controls.Add(more);
+            foot.Controls.Add(ver);
+            ver.Location = new Point(w - ver.PreferredWidth, (foot.Height - ver.PreferredHeight) / 2);
+            root.Controls.Add(foot);
 
             Controls.Add(root);
+        }
+
+        static ActionTile Tile(char glyph, string title, string desc, int width, Action click)
+        {
+            var t = new ActionTile(glyph, title, desc, width);
+            t.Click += (s, e) => click();
+            return t;
+        }
+
+        /// <summary>One label / value row in a section.</summary>
+        static StatusLine AddRow(Section s, string label)
+        {
+            int lw = Ui.Px(118);
+            var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 3, 0, 3) };
+            row.Controls.Add(new Label { Text = label, AutoSize = false, Width = lw, Height = Ui.Px(20), ForeColor = Theme.Muted, Margin = Padding.Empty, TextAlign = ContentAlignment.TopLeft });
+            var v = new StatusLine(s.ContentWidth - lw) { AutoHide = false, Margin = Padding.Empty };
+            v.Set(Mark.Wait, "检查中…");
+            row.Controls.Add(v);
+            s.Add(row);
+            return v;
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            ActiveControl = null; // the switch would otherwise open with a focus ring
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -138,53 +182,94 @@ namespace ClashGuard
 
         public void Render(LocalState l, ExitState x, Verdict v, bool busy, bool restricted)
         {
+            SuspendLayout();
             _banner.Visible = restricted;
+
+            // verdict
+            Color soft, edge;
+            switch (v.Severity)
+            {
+                case Severity.Good: case Severity.Info: soft = Theme.GoodSoft; edge = Theme.GoodSoft2; break;
+                case Severity.Warn: soft = Theme.WarnSoft; edge = Theme.WarnSoft2; break;
+                case Severity.Bad: soft = Theme.BadSoft; edge = Theme.BadSoft2; break;
+                default: soft = Theme.Surface; edge = Theme.Border; break;
+            }
+            _hero.BackColor = soft;
+            _hero.BorderColor = edge;
             Image old = _icon.Image;
-            _icon.Image = TrayApp.BitmapFor(v, Ui.Px(40));
+            _icon.Image = TrayApp.BitmapFor(v, Ui.Px(48));
             if (old != null) old.Dispose();
             _headline.Text = v.Headline;
-            _headline.ForeColor = TrayApp.ColorFor(v);
+            Color hc = TrayApp.ColorFor(v);
+            _headline.ForeColor = hc == SystemColors.ControlText ? Theme.Text : hc;
             _advice.Text = v.Advice;
+            _advice.Location = new Point(_headline.Left, _headline.Bottom + Ui.Px(4));
+            _hero.Height = Math.Max(_icon.Bottom, _advice.Bottom) + Ui.Px(16);
+            _hero.Invalidate();
 
+            // protection
+            bool deployed = l != null && l.Deployed;
+            bool on = deployed && !l.OffFlag && l.FirewallBlock;
+            _protText.Text = l == null ? "正在检查…" :
+                !l.Deployed ? "还没部署。部署后，代理一断开就自动断网，不会漏出真实 IP。" :
+                l.OffFlag ? "已关闭：代理断开时，程序会直接用真实 IP 上网。\n打开开关重新保护。" :
+                l.FirewallBlock ? "已开启：代理断开时自动断网。\n出站默认阻断 · 放行规则 " + l.GuardRules + " 条" :
+                "异常：" + l.FirewallDetail + "。\n打开开关重新开启保护。";
+            _protText.ForeColor = l != null && l.Deployed && !l.OffFlag && !l.FirewallBlock ? Theme.Bad : Theme.Muted;
+            // (Visible reads false until the window is shown, so decide from the state.)
+            bool showDeploy = l != null && !deployed;
+            _toggle.Visible = !showDeploy;
+            _toggle.Checked = on;
+            _toggle.Enabled = l != null && (on ? l.Deployed : Paths.ScriptsDir != null);
+            _deploy.Visible = showDeploy;
+            _deploy.Enabled = Paths.ScriptsDir != null;
+            _protText.Location = new Point(0, _protTitle.Bottom + Ui.Px(4));
+            Control right = showDeploy ? (Control)_deploy : _toggle;
+            int h = Math.Max(_protText.Bottom, right.Height);
+            right.Location = new Point(_protRow.Width - right.Width, Math.Max(0, (h - right.Height) / 2));
+            _protRow.Height = h + Ui.Px(2);
+
+            // exits
+            SetExit(_domestic, x == null ? null : x.Domestic, busy, false);
+            SetExit(_overseas, x == null ? null : x.Overseas, busy, x != null && Probe.IsLeak(x));
+            _refresh.Enabled = !busy;
+
+            // runtime
             if (l != null)
             {
-                _values[0].Text = !l.Deployed ? "未部署" :
-                    l.OffFlag ? "已关闭" :
-                    l.FirewallBlock ? "已开启（出站默认阻断，放行规则 " + l.GuardRules + " 条）" :
-                    "异常（" + l.FirewallDetail + "）";
-                _values[1].Text = l.TunUp ? "已连接（Meta）" : "未连接";
-                _values[2].Text = !l.ServiceInstalled ? "未安装" : l.ServiceRunning ? "运行中" : "已停止";
-                _values[3].Text = Watchdog(l);
-                _values[6].Text = l.Time.ToString("HH:mm:ss");
+                _states[0].Set(l.TunUp ? Mark.Ok : Mark.Fail, l.TunUp ? "已连接（Meta）" : "未连接");
+                _states[1].Set(!l.ServiceInstalled ? Mark.Fail : l.ServiceRunning ? Mark.Ok : Mark.Fail,
+                    !l.ServiceInstalled ? "未安装" : l.ServiceRunning ? "运行中" : "已停止");
+                Mark wm;
+                string wt = Watchdog(l, out wm);
+                _states[2].Set(wm, wt);
+                _checked.Text = "上次检查 " + l.Time.ToString("HH:mm:ss");
+                _checked.Location = new Point(_refresh.Left - Ui.Px(6) - _checked.PreferredWidth, (_checked.Parent.Height - _checked.PreferredHeight) / 2);
             }
-            _values[4].Text = Exit(x == null ? null : x.Domestic, busy);
-            _values[5].Text = Exit(x == null ? null : x.Overseas, busy);
-
-            bool protectedNow = l != null && l.Deployed && !l.OffFlag && l.FirewallBlock;
-            _toggle.Text = protectedNow ? "关闭保护" : (l != null && !l.Deployed ? "开始部署" : "开启保护");
-            _toggle.Enabled = protectedNow ? l.Deployed : Paths.ScriptsDir != null;
-            _refresh.Enabled = !busy;
+            _tileAcceptance.Enabled = Paths.ScriptsDir != null;
+            ResumeLayout(true);
         }
 
-        static string Watchdog(LocalState l)
+        static void SetExit(StatusLine line, ExitInfo e, bool busy, bool leak)
         {
-            if (!l.Deployed) return "—";
-            if (l.OffFlag) return "已暂停（保护关闭）";
-            if (!l.WatchdogLast.HasValue) return "没有运行记录";
+            if (e == null) { line.Set(Mark.Wait, busy ? "检查中…" : "—"); return; }
+            if (!e.Ok) { line.Set(Mark.Fail, "连不上（" + e.Error + "）"); return; }
+            line.Set(leak ? Mark.Fail : Mark.Ok, e.Ip + (string.IsNullOrEmpty(e.Where) ? "" : " · " + e.Where));
+        }
+
+        static string Watchdog(LocalState l, out Mark mark)
+        {
+            mark = Mark.Ok;
+            if (!l.Deployed) { mark = Mark.Wait; return "—"; }
+            if (l.OffFlag) { mark = Mark.Wait; return "已暂停（保护关闭）"; }
+            if (!l.WatchdogLast.HasValue) { mark = Mark.Warn; return "没有运行记录"; }
             TimeSpan ago = DateTime.Now - l.WatchdogLast.Value;
             string when = ago.TotalSeconds < 90 ? (int)Math.Max(0, ago.TotalSeconds) + " 秒前" :
                           ago.TotalMinutes < 120 ? (int)ago.TotalMinutes + " 分钟前" :
                           l.WatchdogLast.Value.ToString("MM-dd HH:mm");
-            if (l.WatchdogFailed) return "上次报错（" + when + "）";
-            if (Probe.WatchdogStale(l)) return "超过 " + Probe.WatchdogStaleMinutes + " 分钟没运行（" + when + "）";
+            if (l.WatchdogFailed) { mark = Mark.Fail; return "上次报错（" + when + "）"; }
+            if (Probe.WatchdogStale(l)) { mark = Mark.Warn; return "超过 " + Probe.WatchdogStaleMinutes + " 分钟没运行（" + when + "）"; }
             return "正常（" + when + "）";
-        }
-
-        static string Exit(ExitInfo e, bool busy)
-        {
-            if (e == null) return busy ? "检查中…" : "—";
-            if (!e.Ok) return "连不上（" + e.Error + "）";
-            return e.Ip + (string.IsNullOrEmpty(e.Where) ? "" : " · " + e.Where);
         }
     }
 }

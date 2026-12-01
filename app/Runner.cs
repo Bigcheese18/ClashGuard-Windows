@@ -149,14 +149,19 @@ namespace ClashGuard
         };
 
         readonly ScriptAction _action;
-        readonly Label _status;
-        readonly ProgressBar _bar;
+        readonly Panel _header;
+        readonly MarkBox _mark;
+        readonly Label _title, _status;
+        readonly BusyBar _bar;
         readonly TextBox _log;
-        readonly ListView _tests;
-        readonly Button _close;
-        readonly Button _diag;
-        readonly Button _followUp;
+        readonly Card _testsCard;
+        readonly EntryList _tests;
+        readonly Label _testsTitle;
+        readonly FlatButton _close;
+        readonly FlatButton _diag;
+        readonly FlatButton _followUp;
         readonly Timer _timer;
+        bool _preview;
         readonly StringBuilder _all = new StringBuilder();
         readonly Decoder _decoder = new UTF8Encoding(false).GetDecoder();
         Process _proc;
@@ -176,41 +181,68 @@ namespace ClashGuard
         {
             _action = action;
             Text = "ClashGuard · " + action.Title;
-            Icon = Icons.Get(Icons.Brand, Glyph.Check, 32);
-            Font = Ui.Font;
+            Theme.Window(this);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = Ui.Size(620, 460);
-            MinimumSize = Ui.Size(480, 360);
+            ClientSize = Ui.Size(680, 560);
+            MinimumSize = Ui.Size(520, 420);
 
-            _status = new Label
+            // header: what runs, and how it is going
+            _header = new Panel { Dock = DockStyle.Top, BackColor = Theme.Surface, Height = Ui.Px(76) };
+            _mark = new MarkBox { Location = new Point(Ui.Px(20), Ui.Px(18)), Size = Ui.Size(28, 28) };
+            _title = new Label { Text = action.Title, AutoSize = true, Font = Theme.H2, Location = new Point(Ui.Px(62), Ui.Px(16)) };
+            _status = new Label { Text = action.Running, AutoSize = true, ForeColor = Theme.Muted, UseMnemonic = false };
+            _header.Controls.Add(_mark);
+            _header.Controls.Add(_title);
+            _header.Controls.Add(_status);
+            _bar = new BusyBar { Dock = DockStyle.Top };
+
+            // body: test results (when the script runs acceptance), then the log
+            var body = new Panel { Dock = DockStyle.Fill, Padding = Ui.Pad(16, 14, 16, 4) };
+            _testsCard = new Card { Dock = DockStyle.Top, Padding = Ui.Pad(8, 34, 8, 6), Visible = false };
+            _testsTitle = new Label { Text = "验收结果", AutoSize = true, Font = Theme.Strong, Location = new Point(Ui.Px(14), Ui.Px(10)) };
+            _tests = new EntryList(Ui.Px(400), 4) { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            _tests.ItemHeight = Ui.Px(40);
+            _tests.Describe = o =>
             {
-                Dock = DockStyle.Top, AutoSize = false, Height = Ui.Px(52), Padding = Ui.Pad(12, 10, 12, 4),
-                Text = action.Running, Font = Ui.Bold,
+                var t = (TestResult)o;
+                string name;
+                if (!TestNames.TryGetValue(t.Number, out name)) name = "";
+                return new EntryRow
+                {
+                    Title = t.Number + ".  " + name, Detail = t.Detail,
+                    Badge = t.State == "PASS" ? "通过" : t.State == "FAIL" ? "失败" : "跳过",
+                    BadgeMark = t.State == "PASS" ? Mark.Ok : t.State == "FAIL" ? Mark.Fail : Mark.None,
+                    Dim = t.State == "SKIP",
+                };
             };
-            _bar = new ProgressBar { Dock = DockStyle.Top, Style = ProgressBarStyle.Marquee, Height = Ui.Px(6), MarqueeAnimationSpeed = 30 };
-            _tests = new ListView
-            {
-                Dock = DockStyle.Top, View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable,
-                Height = Ui.Px(200), Visible = false,
-            };
-            _tests.Columns.Add("#", Ui.Px(36));
-            _tests.Columns.Add("结果", Ui.Px(60));
-            _tests.Columns.Add("检查什么", Ui.Px(480));
+            _testsCard.Controls.Add(_tests);
+            _testsCard.Controls.Add(_testsTitle);
+            var gap = new Panel { Dock = DockStyle.Top, Height = Ui.Px(12), Visible = false };
+            _testsCard.VisibleChanged += (s, e) => gap.Visible = _testsCard.Visible;
+            var logCard = new Card { Dock = DockStyle.Fill, Padding = Ui.Pad(12, 34, 6, 8) };
+            logCard.Controls.Add(new Label { Text = "运行日志", AutoSize = true, Font = Theme.Strong, Location = new Point(Ui.Px(14), Ui.Px(10)) });
             _log = new TextBox
             {
                 Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true,
-                Font = new Font("Consolas", 9f), BackColor = Color.FromArgb(250, 250, 250),
+                Font = new Font("Consolas", 9f), BackColor = Theme.Surface, ForeColor = Color.FromArgb(55, 65, 81), BorderStyle = BorderStyle.None,
+                TabStop = false, // focus would select the whole log
             };
+            _tests.TabStop = false;
+            logCard.Controls.Add(_log);
+            body.Controls.Add(logCard);
+            body.Controls.Add(gap);
+            body.Controls.Add(_testsCard);
 
+            // footer
             var buttons = new FlowLayoutPanel
             {
-                Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = Ui.Px(46), Padding = Ui.Pad(8, 8, 8, 8),
+                Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, Height = Ui.Px(58), Padding = Ui.Pad(16, 12, 8, 12),
             };
-            _close = new Button { Text = "关闭", AutoSize = true, Enabled = !action.MustNotInterrupt };
+            _close = new FlatButton("关闭") { Enabled = !action.MustNotInterrupt };
             _close.Click += (s, e) => Close();
-            _diag = new Button { Text = "导出诊断包", AutoSize = true, Visible = false };
+            _diag = new FlatButton("导出诊断包", ButtonKind.Secondary, Theme.GlyphPackage) { Visible = false };
             _diag.Click += (s, e) => { if (ExportDiagnostics != null) ExportDiagnostics(); };
-            _followUp = new Button { AutoSize = true, Visible = false, Font = Ui.Bold };
+            _followUp = new FlatButton("", ButtonKind.Primary) { Visible = false };
             _followUp.Click += (s, e) =>
             {
                 Action next = FollowUp;
@@ -221,20 +253,57 @@ namespace ClashGuard
             buttons.Controls.Add(_followUp);
             buttons.Controls.Add(_diag);
 
-            Controls.Add(_log);
-            Controls.Add(_tests);
+            Controls.Add(body);
             Controls.Add(_bar);
-            Controls.Add(_status);
+            Controls.Add(_header);
             Controls.Add(buttons);
+            _mark.Spin = true;
+            LayoutHeader();
 
             _timer = new Timer { Interval = 300 };
             _timer.Tick += (s, e) => Pump();
         }
 
+        void LayoutHeader()
+        {
+            int x = Ui.Px(62);
+            _status.MaximumSize = new Size(Math.Max(Ui.Px(200), _header.Width - x - Ui.Px(20)), 0);
+            _status.Location = new Point(x, _title.Bottom + Ui.Px(4));
+            _header.Height = Math.Max(Ui.Px(76), _status.Bottom + Ui.Px(16));
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (_header != null) LayoutHeader();
+        }
+
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            if (_preview) return;
+            _bar.Start();
             Start();
+        }
+
+        /// <summary>ClashGuard.exe --preview-run: the window with sample output, nothing runs.</summary>
+        public static RunnerForm Preview(string state)
+        {
+            ScriptAction a = state == "off" ? ScriptAction.Off() : ScriptAction.Acceptance();
+            var f = new RunnerForm(a) { _preview = true };
+            string log = "> acceptance.ps1 -Mode auto\r\nTEST 1 PASS mode=rule tun=on autostart=on ipv6=off\r\nTEST 2 PASS mode=chain group=海外出口 inUse=住宅SOCKS5\r\n" +
+                         "TEST 3 PASS myip=CN log=loyalsoldier-direct -> DIRECT\r\nTEST 4 " + (state == "fail" ? "FAIL ipify=timeout" : "PASS country=US") + "\r\n" +
+                         "TEST 5 PASS fake-ip aaaa=none doh=海外出口\r\nTEST 6 PASS loc=US\r\nTEST 7 PASS\r\nTEST 8 PASS rules=12 watchdog=ok\r\n";
+            if (state == "running")
+            {
+                f._log.Text = log.Substring(0, log.IndexOf("TEST 4", StringComparison.Ordinal));
+                f._bar.Start();
+                return f;
+            }
+            f._all.Append(log);
+            f._log.Text = log;
+            f.Finish(state == "fail" ? 1 : 0);
+            return f;
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -386,11 +455,14 @@ namespace ClashGuard
         {
             _running = false;
             ExitCode = code;
-            _bar.Style = ProgressBarStyle.Continuous;
-            _bar.Value = _bar.Maximum;
-            _status.Height = Ui.Px(message.Split('\n').Length > 2 ? 84 : 64);
+            Mark mark = ok ? Mark.Ok : code == null ? Mark.Warn : Mark.Fail;
+            _bar.Stop(Marks.Color(mark));
+            _mark.Spin = false;
+            _mark.Mark = mark;
+            _title.Text = _action.Title + (ok ? "：完成" : code == null ? "：没有开始" : "：没有全部成功");
             _status.Text = message;
-            _status.ForeColor = ok ? Icons.Green : (code == null ? SystemColors.ControlText : Icons.Red);
+            _status.ForeColor = ok ? Theme.Text : code == null ? Theme.Muted : Color.FromArgb(153, 27, 27);
+            LayoutHeader();
             _close.Enabled = true;
             _diag.Visible = code != null && !ok;
             if (ok && FollowUp != null && !string.IsNullOrEmpty(FollowUpText))
@@ -398,7 +470,7 @@ namespace ClashGuard
                 _followUp.Text = FollowUpText;
                 _followUp.Visible = true;
             }
-            App.Log("run " + _action.Key + " done code=" + (code.HasValue ? code.Value.ToString() : "none"));
+            if (!_preview) App.Log("run " + _action.Key + " done code=" + (code.HasValue ? code.Value.ToString() : "none"));
             if (Finished != null) Finished(this);
         }
 
@@ -419,20 +491,18 @@ namespace ClashGuard
         {
             _tests.BeginUpdate();
             _tests.Items.Clear();
+            int pass = 0, fail = 0;
             foreach (TestResult t in tests)
             {
-                string name;
-                if (!TestNames.TryGetValue(t.Number, out name)) name = "";
-                string state = t.State == "PASS" ? "通过" : t.State == "FAIL" ? "失败" : "跳过";
-                var item = new ListViewItem(new[] { t.Number.ToString(), state, name });
-                item.ToolTipText = t.Detail;
-                if (t.State == "FAIL") item.ForeColor = Icons.Red;
-                else if (t.State == "SKIP") item.ForeColor = SystemColors.GrayText;
-                _tests.Items.Add(item);
+                _tests.Items.Add(t);
+                if (t.State == "PASS") pass++; else if (t.State == "FAIL") fail++;
             }
-            _tests.ShowItemToolTips = true;
             _tests.EndUpdate();
-            _tests.Visible = true;
+            _testsTitle.Text = "验收结果 · 通过 " + pass + " 项" + (fail > 0 ? "，失败 " + fail + " 项" : "");
+            _testsTitle.ForeColor = fail > 0 ? Theme.Bad : Theme.Text;
+            // Show up to 6 rows; the log keeps the rest of the window.
+            _testsCard.Height = _testsCard.Padding.Vertical + _tests.ItemHeight * Math.Min(tests.Count, 6) + Ui.Px(2);
+            _testsCard.Visible = true;
         }
     }
 }

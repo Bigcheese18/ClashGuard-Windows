@@ -67,5 +67,15 @@ namespace ClashGuard
         public static readonly Font Font = new Font("Microsoft YaHei UI", 9f);
         public static readonly Font Bold = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
         public static readonly Font Big = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold);
+
+        /// <summary>A label that wraps at <paramref name="width"/>.</summary>
+        public static Label Text(string text, int width, Color color, Padding margin, Font font = null)
+        {
+            return new Label
+            {
+                Text = text, AutoSize = true, MaximumSize = new Size(width, 0), ForeColor = color, Margin = margin,
+                Font = font ?? Font, UseMnemonic = false,
+            };
+        }
     }
 }

@@ -19,8 +19,8 @@ namespace ClashGuard
 
         readonly Control _ui; // marshals background results onto the UI thread
         readonly NotifyIcon _tray;
-        readonly ContextMenuStrip _menu;
-        readonly ToolStripMenuItem _miHeadline, _miOff, _miOn, _miRestore, _miAcceptance, _miAutostart;
+        readonly ContextMenuStrip _menu, _more;
+        readonly ToolStripMenuItem _miHeadline, _miToggle, _miRestore, _miAcceptance, _miAutostart, _miRestore2, _miAutostart2;
         readonly Timer _timer;
         readonly EventWaitHandle _showSignal;
         RegisteredWaitHandle _showWait;
@@ -41,34 +41,55 @@ namespace ClashGuard
             _ui.CreateControl();
             IntPtr unused = _ui.Handle;
 
-            _menu = new ContextMenuStrip { Font = Ui.Font };
-            _miHeadline = new ToolStripMenuItem("正在检查…") { Enabled = false };
+            // Right-click menu: what people do often on top, the rest under 更多.
+            _menu = new ContextMenuStrip();
+            MenuRenderer.Apply(_menu);
+            _miHeadline = Item("正在检查…", '\0', ShowStatus);
+            _miHeadline.Font = Theme.Strong;
             _menu.Items.Add(_miHeadline);
             _menu.Items.Add(new ToolStripSeparator());
-            _menu.Items.Add("打开状态面板", null, (s, e) => ShowStatus());
-            _menu.Items.Add("部署向导（第一次用 / 重新部署）…", null, (s, e) => ShowWizard());
-            _menu.Items.Add("管理节点（加跳板 / 换住宅）…", null, (s, e) => ShowNodes());
-            _menu.Items.Add("立即检查", null, (s, e) => RefreshNow());
+            _menu.Items.Add(Item("打开主界面", Theme.GlyphHome, ShowStatus));
+            _menu.Items.Add(Item("管理节点（换住宅 / 加跳板）…", Theme.GlyphSwitch, ShowNodes));
+            _menu.Items.Add(Item("立即检查", Theme.GlyphRefresh, RefreshNow));
             _menu.Items.Add(new ToolStripSeparator());
-            _miOff = new ToolStripMenuItem("关闭断网保护（临时）", null, (s, e) => TurnOff(null));
-            _miOn = new ToolStripMenuItem("开启断网保护", null, (s, e) => TurnOn(null));
-            _miRestore = new ToolStripMenuItem("恢复到部署前…", null, (s, e) => ConfirmRestore(null));
-            _menu.Items.Add(_miOff);
-            _menu.Items.Add(_miOn);
-            _menu.Items.Add(_miRestore);
-            _menu.Items.Add(new ToolStripSeparator());
-            _miAcceptance = new ToolStripMenuItem("运行验收 1-8", null, (s, e) => RunAction(ScriptAction.Acceptance(), null));
+            _miToggle = Item("关闭断网保护（临时）", Theme.GlyphPower, () => ToggleProtection(null));
+            _menu.Items.Add(_miToggle);
+            _miAcceptance = Item("运行验收 1-8", Theme.GlyphTasks, () => RunAcceptance(null));
             _menu.Items.Add(_miAcceptance);
-            _menu.Items.Add("导出诊断包", null, (s, e) => ExportDiagnostics(null));
-            _menu.Items.Add("打开 Clash Verge", null, (s, e) => OpenClashVerge());
-            _menu.Items.Add("断网了怎么办？", null, (s, e) => ShowOfflineHelp(null));
             _menu.Items.Add(new ToolStripSeparator());
-            _miAutostart = new ToolStripMenuItem("开机自动启动", null, (s, e) => ToggleAutostart());
-            _menu.Items.Add(_miAutostart);
-            _menu.Items.Add("在桌面创建「恢复网络」快捷方式", null, (s, e) => CreateShortcut(true));
-            _menu.Items.Add("关于 ClashGuard " + App.Version, null, (s, e) => Shell.Open(Paths.RepoUrl));
-            _menu.Items.Add("退出", null, (s, e) => ExitThread());
+            var sub = Item("更多", Theme.GlyphMore, null);
+            sub.DropDown.Renderer = new MenuRenderer();
+            sub.DropDown.BackColor = Theme.Surface;
+            sub.DropDownItems.Add(Item("部署向导（第一次用 / 重新部署）…", Theme.GlyphSettings, ShowWizard));
+            sub.DropDownItems.Add(Item("导出诊断包", Theme.GlyphPackage, () => ExportDiagnostics(null)));
+            sub.DropDownItems.Add(Item("打开 Clash Verge", Theme.GlyphOpen, OpenClashVerge));
+            _miRestore = Item("恢复到部署前…", Theme.GlyphUndo, () => ConfirmRestore(null));
+            sub.DropDownItems.Add(_miRestore);
+            sub.DropDownItems.Add(new ToolStripSeparator());
+            _miAutostart = Item("开机自动启动", '\0', ToggleAutostart);
+            sub.DropDownItems.Add(_miAutostart);
+            sub.DropDownItems.Add(Item("在桌面创建「恢复网络」快捷方式", Theme.GlyphLink, () => CreateShortcut(true)));
+            sub.DropDownItems.Add(Item("关于 ClashGuard " + App.Version, Theme.GlyphInfo, () => Shell.Open(Paths.RepoUrl)));
+            _menu.Items.Add(sub);
+            _menu.Items.Add(Item("断网了怎么办？", Theme.GlyphHelp, () => ShowOfflineHelp(null)));
+            _menu.Items.Add(Item("退出 ClashGuard", Theme.GlyphCancel, ExitThread));
+            foreach (ToolStripItem it in _menu.Items) MenuRenderer.Item(it);
             _menu.Opening += (s, e) => UpdateMenu();
+
+            // The main panel's 更多 button: what has no tile there.
+            _more = new ContextMenuStrip();
+            MenuRenderer.Apply(_more);
+            _miRestore2 = Item("恢复到部署前…", Theme.GlyphUndo, () => ConfirmRestore(_form));
+            _more.Items.Add(_miRestore2);
+            _more.Items.Add(new ToolStripSeparator());
+            _miAutostart2 = Item("开机自动启动", '\0', ToggleAutostart);
+            _more.Items.Add(_miAutostart2);
+            _more.Items.Add(Item("在桌面创建「恢复网络」快捷方式", Theme.GlyphLink, () => CreateShortcut(true)));
+            _more.Items.Add(Item("关于 ClashGuard " + App.Version, Theme.GlyphInfo, () => Shell.Open(Paths.RepoUrl)));
+            _more.Items.Add(new ToolStripSeparator());
+            _more.Items.Add(Item("退出 ClashGuard", Theme.GlyphCancel, ExitThread));
+            foreach (ToolStripItem it in _more.Items) MenuRenderer.Item(it);
+            _more.Opening += (s, e) => UpdateMenu();
 
             _tray = new NotifyIcon
             {
@@ -287,19 +308,36 @@ namespace ClashGuard
 
         // ------------------------------------------------------------ actions
 
+        static ToolStripMenuItem Item(string text, char glyph, Action click)
+        {
+            var mi = new ToolStripMenuItem(text);
+            if (glyph != '\0') mi.Image = Theme.GlyphBitmap(glyph, Theme.Muted, Ui.Px(16));
+            if (click != null) mi.Click += (s, e) => click();
+            return mi;
+        }
+
         void UpdateMenu()
         {
             LocalState l = _local;
             bool deployed = l != null && l.Deployed;
             bool on = deployed && !l.OffFlag && l.FirewallBlock;
             _miHeadline.Text = _verdict.Headline;
-            _miOff.Enabled = deployed && !l.OffFlag;
-            _miOn.Enabled = !on && Paths.ScriptsDir != null;
-            _miRestore.Enabled = l != null && l.RestoreAvailable;
+            Image old = _miHeadline.Image;
+            _miHeadline.Image = BitmapFor(_verdict, Ui.Px(16));
+            if (old != null) old.Dispose();
+            // One item: off while protected, on otherwise (on a fresh machine it opens the wizard).
+            _miToggle.Text = on ? "关闭断网保护（临时）…" : deployed ? "开启断网保护" : "开始部署…";
+            _miToggle.Enabled = on ? deployed : Paths.ScriptsDir != null;
+            _miRestore.Enabled = _miRestore2.Enabled = l != null && l.RestoreAvailable;
             _miAcceptance.Enabled = Paths.ScriptsDir != null;
             bool auto = false;
             try { auto = Shell.AutostartEnabled; } catch { }
-            _miAutostart.Checked = auto;
+            _miAutostart.Checked = _miAutostart2.Checked = auto;
+        }
+
+        public void RunAcceptance(IWin32Window owner)
+        {
+            RunAction(ScriptAction.Acceptance(), owner);
         }
 
         public void ShowStatus()
@@ -321,12 +359,12 @@ namespace ClashGuard
         public LocalState Local { get { return _local; } }
 
         /// <summary>
-        /// The tray's right-click menu, opened under a button in the status panel. Windows 11
-        /// hides new tray icons under "^", so many people only ever see the panel.
+        /// The main panel's 更多 menu: what has no tile there. Windows 11 hides new tray
+        /// icons under "^", so many people only ever see the panel.
         /// </summary>
-        public void ShowMenu(Control anchor)
+        public void ShowMoreMenu(Control anchor)
         {
-            _menu.Show(anchor, new Point(0, anchor.Height));
+            _more.Show(anchor, new Point(0, anchor.Height));
         }
 
         public void ToggleProtection(IWin32Window owner)
@@ -503,7 +541,7 @@ namespace ClashGuard
             }
         }
 
-        void OpenClashVerge()
+        public void OpenClashVerge()
         {
             string exe = Paths.FindClashVergeExe();
             if (exe == null)
