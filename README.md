@@ -121,6 +121,7 @@ AI 会严格按 [`AI_DEPLOY.md`](AI_DEPLOY.md) 的步骤执行：检查环境 �
 
 ```
 ClashGuard-Windows/
+├─ .github/workflows/build.yml  CI：每次推送都编译并跑 app\test.ps1；打 v* 标签时打包 zip 传到对应的 Release
 ├─ AI_DEPLOY.md / .en.md        给 AI 的部署清单（步骤、成功判据、禁止事项）
 ├─ app/                         托盘程序 ClashGuard.exe（C#，.NET Framework 4.8，Win10/11 自带）
 │  ├─ build.ps1                 编译并打包成 dist\ClashGuard\ 和 zip

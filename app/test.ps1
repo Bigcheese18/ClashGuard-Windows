@@ -3,7 +3,9 @@
 # then validates it with Clash Verge's own core ("verge-mihomo -t") when installed.
 # All links and keys here are fake (example.com / documentation IP ranges).
 #   powershell -NoProfile -ExecutionPolicy Bypass -File app\test.ps1
-param([switch]$NoBuild)
+#   ... -Core <mihomo.exe>   validate with this core instead of the installed Clash Verge one
+#                            (CI); the run fails if it is missing. Missing geodata is downloaded by the core.
+param([switch]$NoBuild, [string]$Core)
 $ErrorActionPreference = 'Stop'
 $app = $PSScriptRoot
 if (-not $NoBuild) {
@@ -43,8 +45,13 @@ $mustFail = [ordered]@{
     'chain-without-jump' = @('mode=chain', 'residential=192.0.2.5:1080:a:b')
 }
 
-$core = @("$env:ProgramFiles\Clash Verge\verge-mihomo.exe", "$env:LOCALAPPDATA\Programs\Clash Verge\verge-mihomo.exe", 'D:\Clash Verge\verge-mihomo.exe') |
-    Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($Core) {
+    if (-not (Test-Path -LiteralPath $Core)) { throw "core not found: $Core" }
+    $core = $Core
+} else {
+    $core = @("$env:ProgramFiles\Clash Verge\verge-mihomo.exe", "$env:LOCALAPPDATA\Programs\Clash Verge\verge-mihomo.exe", 'D:\Clash Verge\verge-mihomo.exe') |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+}
 $home2 = Join-Path $work 'core-home'
 New-Item -ItemType Directory -Force $home2 | Out-Null
 $verge = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'

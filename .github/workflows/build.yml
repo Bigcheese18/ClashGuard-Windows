@@ -1,0 +1,73 @@
+# Builds ClashGuard.exe and runs app\test.ps1 on every push and pull request.
+# A v* tag also packages the release zip (app\build.ps1) and uploads it to that
+# tag's GitHub release, creating the release as a draft when it does not exist yet.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: write   # only used on tags, to upload the zip to the release
+    env:
+      # Same core version as the Clash Verge build the tests were written against.
+      MIHOMO_VERSION: v1.19.33
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Download the mihomo core (validates the generated profiles)
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'mihomo'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $name = "mihomo-windows-amd64-compatible-$env:MIHOMO_VERSION.zip"
+          Invoke-WebRequest "https://github.com/MetaCubeX/mihomo/releases/download/$env:MIHOMO_VERSION/$name" -OutFile (Join-Path $dir $name)
+          Expand-Archive (Join-Path $dir $name) -DestinationPath $dir
+          $exe = Get-ChildItem $dir -Filter '*.exe' -Recurse | Select-Object -First 1
+          if (-not $exe) { throw "no exe in $name" }
+          & $exe.FullName -v
+          "MIHOMO_EXE=$($exe.FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Regression test
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File app\test.ps1 -Core $env:MIHOMO_EXE
+
+      - name: Package
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClashGuard
+          path: dist/ClashGuard-v*.zip
+
+      - name: Upload the zip to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $zip = "dist\ClashGuard-$env:TAG.zip"
+          if (-not (Test-Path $zip)) {
+            throw "tag $env:TAG does not match <Version> in app\ClashGuard.csproj (built: $((Get-ChildItem dist -Filter *.zip).Name))"
+          }
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG $zip --clobber
+          } else {
+            gh release create $env:TAG $zip --draft --verify-tag --title "ClashGuard $env:TAG" --notes "Built by GitHub Actions from $env:TAG. Release notes to follow."
+          }

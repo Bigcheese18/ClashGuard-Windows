@@ -121,6 +121,7 @@ Full design (traffic path, DNS, why firewall ordering matters, watchdog, what ea
 
 ```
 ClashGuard-Windows/
+├─ .github/workflows/build.yml  CI: build and run app\test.ps1 on every push; a v* tag packages the zip into that release
 ├─ AI_DEPLOY.md / .en.md        Runbook for the AI (steps, success criteria, don'ts)
 ├─ app/                         Tray app ClashGuard.exe (C#, .NET Framework 4.8, built into Win10/11)
 │  ├─ build.ps1                 Build and package into dist\ClashGuard\ plus a zip
