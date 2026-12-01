@@ -61,7 +61,7 @@ namespace ClashGuard
             GlyphPower = '', GlyphRepair = '', GlyphSwitch = '', GlyphWarning = '', GlyphInfo = '',
             GlyphPackage = '', GlyphTasks = '', GlyphHome = '', GlyphUndo = '', GlyphSave = '',
             GlyphRocket = '', GlyphLink = '', GlyphLog = '', GlyphPlay = '', GlyphExit = '',
-            GlyphHistory = '', GlyphPin = '', GlyphGlobe = '', GlyphServer = '';
+            GlyphHistory = '', GlyphPin = '', GlyphGlobe = '', GlyphServer = '', GlyphSpeed = '';
 
         static Font _iconFont;
         static bool _iconFontChecked;

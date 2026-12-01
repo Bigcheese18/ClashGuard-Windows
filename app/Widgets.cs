@@ -762,6 +762,30 @@ namespace ClashGuard
         public string Title = "", Detail = "", Badge;
         public Mark BadgeMark = Mark.Ok; // Ok green, Info blue, Fail red, None gray
         public bool Dim;
+        // A short result left of the badge (a latency), colored by NoteMark; NoteTip goes in the tooltip.
+        public string Note, NoteTip;
+        public Mark NoteMark = Mark.None;
+    }
+
+    /// <summary>
+    /// A scrolling panel. Scrolling moves child windows by copying pixels, which can
+    /// leave stale copies of painted controls; repaint everything after a scroll.
+    /// </summary>
+    sealed class ScrollPanel : Panel
+    {
+        public ScrollPanel() { DoubleBuffered = true; ResizeRedraw = true; AutoScroll = true; }
+
+        protected override void OnScroll(ScrollEventArgs se)
+        {
+            base.OnScroll(se);
+            Invalidate(true);
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            Invalidate(true);
+        }
     }
 
     /// <summary>
@@ -834,6 +858,16 @@ namespace ClashGuard
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
                 right = br.X - Ui.Px(10);
             }
+            if (!string.IsNullOrEmpty(row.Note))
+            {
+                Color nc = row.NoteMark == Mark.Ok ? Color.FromArgb(21, 128, 61) : row.NoteMark == Mark.Warn ? Theme.WarnText :
+                           row.NoteMark == Mark.Fail ? Theme.Bad : Theme.Muted;
+                Size ns = TextRenderer.MeasureText(row.Note, Theme.Small, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                int nw = Math.Min(ns.Width, Ui.Px(150));
+                TextRenderer.DrawText(g, row.Note, Theme.Small, new Rectangle(right - nw, r.Y, nw, r.Height), nc,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                right -= nw + Ui.Px(12);
+            }
             bool on = Enabled && !row.Dim;
             int th = TextRenderer.MeasureText("中", Theme.Strong).Height;
             int dh = string.IsNullOrEmpty(row.Detail) ? 0 : TextRenderer.MeasureText("中", Theme.Small).Height;
@@ -853,7 +887,9 @@ namespace ClashGuard
             _tipIndex = i;
             if (i < 0 || i >= Items.Count) { _tip.SetToolTip(this, ""); return; }
             EntryRow row = RowOf(Items[i]);
-            _tip.SetToolTip(this, string.IsNullOrEmpty(row.Detail) ? row.Title : row.Title + "\n" + row.Detail);
+            string tip = string.IsNullOrEmpty(row.Detail) ? row.Title : row.Title + "\n" + row.Detail;
+            if (!string.IsNullOrEmpty(row.NoteTip ?? row.Note)) tip += "\n" + (row.NoteTip ?? row.Note);
+            _tip.SetToolTip(this, tip);
         }
 
         protected override void OnSelectedIndexChanged(EventArgs e)
@@ -862,8 +898,43 @@ namespace ClashGuard
             Invalidate(); // the selected row's look spans the whole row
         }
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        /// <summary>
+        /// True when the wheel has nothing to scroll here: every row fits, or the list is
+        /// already at the top (wheel up) or bottom (wheel down).
+        /// </summary>
+        bool WheelAtEdge(int delta)
+        {
+            if (ItemHeight <= 0) return true;
+            int visible = Math.Max(1, ClientSize.Height / ItemHeight);
+            if (Items.Count <= visible) return true;
+            return delta > 0 ? TopIndex <= 0 : TopIndex + visible >= Items.Count;
+        }
+
         protected override void WndProc(ref Message m)
         {
+            // A list box keeps every wheel message, even with nothing to scroll, so the page
+            // around it stops scrolling under the mouse. Hand it to the scrolling page instead.
+            if (m.Msg == 0x020A) // WM_MOUSEWHEEL
+            {
+                int delta = (short)((long)m.WParam >> 16 & 0xFFFF);
+                if (WheelAtEdge(delta))
+                {
+                    for (Control p = Parent; p != null; p = p.Parent)
+                    {
+                        var sc = p as ScrollableControl;
+                        if (sc != null && sc.AutoScroll && sc.VerticalScroll.Visible)
+                        {
+                            SendMessage(p.Handle, m.Msg, m.WParam, m.LParam);
+                            break;
+                        }
+                    }
+                    m.Result = IntPtr.Zero;
+                    return;
+                }
+            }
             base.WndProc(ref m);
             if (m.Msg == 0x000F && Items.Count == 0 && !string.IsNullOrEmpty(EmptyText)) // WM_PAINT
             {

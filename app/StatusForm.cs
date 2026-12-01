@@ -12,7 +12,10 @@ namespace ClashGuard
     sealed class StatusForm : Form
     {
         readonly TrayApp _app;
-        readonly FlowLayoutPanel _banner;
+        readonly ScrollPanel _scroll;
+        readonly FlowLayoutPanel _root;
+        readonly FlowLayoutPanel _banner, _notice;
+        readonly Callout _noticeText;
         readonly Card _hero;
         readonly PictureBox _icon;
         readonly Label _headline, _advice;
@@ -36,15 +39,15 @@ namespace ClashGuard
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.Manual;
-            AutoSize = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            Padding = Ui.Pad(14, 14, 14, 10);
 
+            // The content sizes itself; the window fits it, and scrolls when the screen is
+            // shorter (1080p at 150% has about 690 px of height to give).
             int w = Ui.Px(440);
-            var root = new FlowLayoutPanel
+            _scroll = new ScrollPanel { Dock = DockStyle.Fill, AutoScrollMargin = new Size(0, Ui.Px(10)) };
+            var root = _root = new FlowLayoutPanel
             {
                 AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown,
-                WrapContents = false, Margin = Padding.Empty, Location = new Point(Padding.Left, Padding.Top),
+                WrapContents = false, Margin = Padding.Empty, Location = new Point(Ui.Px(14), Ui.Px(14)),
             };
 
             // Shown only when antivirus is boxing the exe in (see TrayApp.Restricted).
@@ -57,6 +60,20 @@ namespace ClashGuard
             _banner.Controls.Add(bannerText);
             _banner.Controls.Add(bannerLink);
             root.Controls.Add(_banner);
+
+            // Shown when the overseas exit IP changed without a switch in 管理节点, until dismissed.
+            _notice = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = Padding.Empty, Visible = false };
+            _noticeText = new Callout(w) { Margin = Ui.Pad(0, 0, 0, 4) };
+            var noticeRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 0, 0, 8) };
+            var noticeOk = new FlatButton("知道了", ButtonKind.Ghost, Theme.GlyphCheck) { Margin = Ui.Pad(0, 0, 4, 0) };
+            noticeOk.Click += (s, e) => { if (_app != null) _app.DismissExitNotice(); };
+            var noticeNodes = new FlatButton("打开管理节点", ButtonKind.Ghost, Theme.GlyphSwitch) { Margin = Padding.Empty };
+            noticeNodes.Click += (s, e) => { if (_app != null) _app.ShowNodes(); };
+            noticeRow.Controls.Add(noticeOk);
+            noticeRow.Controls.Add(noticeNodes);
+            _notice.Controls.Add(_noticeText);
+            _notice.Controls.Add(noticeRow);
+            root.Controls.Add(_notice);
 
             // 1. the verdict: shield, headline, what to do
             _hero = new Card { Width = w, Padding = Ui.Pad(16, 16, 16, 16) };
@@ -121,7 +138,27 @@ namespace ClashGuard
             ver.Location = new Point(w - ver.PreferredWidth, (foot.Height - ver.PreferredHeight) / 2);
             root.Controls.Add(foot);
 
-            Controls.Add(root);
+            _scroll.Controls.Add(root);
+            Controls.Add(_scroll);
+            FitToScreen();
+        }
+
+        /// <summary>For previews: pretend the screen's working area is this tall.</summary>
+        public static int TestScreenHeight;
+
+        /// <summary>Sizes the window to the content, capped at the screen height (the content then scrolls).</summary>
+        void FitToScreen()
+        {
+            Size content = _root.GetPreferredSize(Size.Empty);
+            int cw = _root.Left + content.Width + Ui.Px(14);
+            int ch = _root.Top + content.Height + Ui.Px(10);
+            Rectangle wa = (IsHandleCreated ? Screen.FromControl(this) : Screen.PrimaryScreen).WorkingArea;
+            int screenH = TestScreenHeight > 0 ? TestScreenHeight : wa.Height;
+            int chrome = Height - ClientSize.Height;
+            int maxH = Math.Max(Ui.Px(240), screenH - Ui.Px(24) - chrome);
+            bool scroll = ch > maxH;
+            var size = new Size(cw + (scroll ? SystemInformation.VerticalScrollBarWidth : 0), Math.Min(ch, maxH));
+            if (ClientSize != size) ClientSize = size;
         }
 
         static ActionTile Tile(char glyph, string title, string desc, int width, Action click)
@@ -180,10 +217,13 @@ namespace ClashGuard
             if (x != Left || y != Top) Location = new Point(Math.Max(wa.Left, x), Math.Max(wa.Top, y));
         }
 
-        public void Render(LocalState l, ExitState x, Verdict v, bool busy, bool restricted)
+        public void Render(LocalState l, ExitState x, Verdict v, bool busy, bool restricted, string exitNotice = null)
         {
             SuspendLayout();
             _banner.Visible = restricted;
+            bool notice = !string.IsNullOrEmpty(exitNotice); // (Visible reads false until the window is shown)
+            _notice.Visible = notice;
+            if (notice) _noticeText.Set(Mark.Warn, exitNotice);
 
             // verdict
             Color soft, edge;
@@ -248,6 +288,7 @@ namespace ClashGuard
             }
             _tileAcceptance.Enabled = Paths.ScriptsDir != null;
             ResumeLayout(true);
+            FitToScreen();
         }
 
         static void SetExit(StatusLine line, ExitInfo e, bool busy, bool leak)

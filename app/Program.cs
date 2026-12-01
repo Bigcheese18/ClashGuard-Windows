@@ -33,6 +33,10 @@ namespace ClashGuard
             // 「用这个」 does to the real one). Writes <profiles.yaml>.result.txt.
             if (args.Length >= 3 && args[0] == "--forget-selected") return ForgetSelected(args[1], args[2]);
 
+            // ClashGuard.exe --exit-watch <in.txt> <out.txt>: feeds the exit-IP change logic one check per
+            // line ("<ip> <country> <0|1 switching in 管理节点>") and writes one event per line.
+            if (args.Length >= 3 && args[0] == "--exit-watch") return ExitWatchTest(args[1], args[2]);
+
             // ClashGuard.exe --preview-nodes <profile.yaml> [<out.png> [ops.txt]]: the node manager
             // without the tray; never writes. With a png path it renders one screenshot and exits.
             if (args.Length >= 2 && args[0] == "--preview-nodes") return PreviewNodes(args);
@@ -67,7 +71,7 @@ namespace ClashGuard
                 return 0;
             }
 
-            // Screenshots with sample data (nothing runs): --preview-status <png> [good|off|bad|new|leak|restricted],
+            // Screenshots with sample data (nothing runs): --preview-status <png> [good|off|bad|new|leak|restricted|ipchange|short],
             // --preview-run <png> [running|pass|fail|off], --preview-menu <png>, --preview-glyphs <png>.
             if (args.Length >= 2 && (args[0] == "--preview-status" || args[0] == "--preview-run" || args[0] == "--preview-menu" || args[0] == "--preview-glyphs"))
             {
@@ -221,6 +225,30 @@ namespace ClashGuard
             catch (Exception e)
             {
                 try { File.WriteAllText(file + ".result.txt", "error=" + e.Message, new System.Text.UTF8Encoding(false)); } catch { }
+                return 1;
+            }
+        }
+
+        static int ExitWatchTest(string input, string output)
+        {
+            try
+            {
+                var w = new ExitWatch();
+                var sb = new System.Text.StringBuilder();
+                foreach (string raw in File.ReadAllLines(input))
+                {
+                    string[] p = raw.Trim().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (p.Length < 3) continue;
+                    ExitEvent ev = w.Observe(p[0], p[1], p[2] == "1");
+                    sb.AppendLine(ev + (ev == ExitEvent.Changed || ev == ExitEvent.ChangedExpected ? " " + w.PrevIp + "->" + w.LastIp : ""));
+                }
+                sb.AppendLine("last=" + w.LastIp + " " + w.LastCountry);
+                File.WriteAllText(output, sb.ToString(), new System.Text.UTF8Encoding(false));
+                return 0;
+            }
+            catch (Exception e)
+            {
+                try { File.WriteAllText(output, "error=" + e.Message, new System.Text.UTF8Encoding(false)); } catch { }
                 return 1;
             }
         }

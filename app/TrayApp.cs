@@ -20,7 +20,8 @@ namespace ClashGuard
         readonly Control _ui; // marshals background results onto the UI thread
         readonly NotifyIcon _tray;
         readonly ContextMenuStrip _menu, _more;
-        readonly ToolStripMenuItem _miHeadline, _miToggle, _miRestore, _miAcceptance, _miAutostart, _miRestore2, _miAutostart2;
+        readonly ToolStripMenuItem _miHeadline, _miToggle, _miRestore, _miAcceptance, _miAutostart, _miRestore2, _miAutostart2,
+                                   _miIpAlert, _miIpAlert2;
         readonly Timer _timer;
         readonly EventWaitHandle _showSignal;
         RegisteredWaitHandle _showWait;
@@ -68,6 +69,8 @@ namespace ClashGuard
             sub.DropDownItems.Add(new ToolStripSeparator());
             _miAutostart = Item("开机自动启动", '\0', ToggleAutostart);
             sub.DropDownItems.Add(_miAutostart);
+            _miIpAlert = Item("海外出口 IP 变了就提醒", '\0', ToggleIpAlert);
+            sub.DropDownItems.Add(_miIpAlert);
             sub.DropDownItems.Add(Item("在桌面创建「恢复网络」快捷方式", Theme.GlyphLink, () => CreateShortcut(true)));
             sub.DropDownItems.Add(Item("关于 ClashGuard " + App.Version, Theme.GlyphInfo, () => Shell.Open(Paths.RepoUrl)));
             _menu.Items.Add(sub);
@@ -84,6 +87,8 @@ namespace ClashGuard
             _more.Items.Add(new ToolStripSeparator());
             _miAutostart2 = Item("开机自动启动", '\0', ToggleAutostart);
             _more.Items.Add(_miAutostart2);
+            _miIpAlert2 = Item("海外出口 IP 变了就提醒", '\0', ToggleIpAlert);
+            _more.Items.Add(_miIpAlert2);
             _more.Items.Add(Item("在桌面创建「恢复网络」快捷方式", Theme.GlyphLink, () => CreateShortcut(true)));
             _more.Items.Add(Item("关于 ClashGuard " + App.Version, Theme.GlyphInfo, () => Shell.Open(Paths.RepoUrl)));
             _more.Items.Add(new ToolStripSeparator());
@@ -178,9 +183,89 @@ namespace ClashGuard
             }
         }
 
+        // ------------------------------------------------------------ exit IP changes
+
+        static string LastExitPath { get { return Path.Combine(Paths.DataDir, "last-exit.txt"); } }
+        static string IpAlertOffPath { get { return Path.Combine(Paths.DataDir, "ip-alert.off"); } }
+
+        ExitWatch _watch;                     // the overseas IP last seen working (kept across restarts)
+        DateTime _expectExitChangeUntil;
+        string _exitNotice;
+
+        static bool IpAlertEnabled { get { return !File.Exists(IpAlertOffPath); } }
+
+        void ToggleIpAlert()
+        {
+            try
+            {
+                if (IpAlertEnabled) File.WriteAllText(IpAlertOffPath, "");
+                else File.Delete(IpAlertOffPath);
+            }
+            catch (Exception e) { MessageBox.Show("设置失败：" + e.Message, "ClashGuard"); }
+        }
+
+        /// <summary>管理节点 is about to switch or save: an IP change in the next few minutes is expected.</summary>
+        public void ExpectExitChange()
+        {
+            _expectExitChangeUntil = DateTime.Now.AddMinutes(3);
+        }
+
+        public void DismissExitNotice()
+        {
+            _exitNotice = null;
+            if (_form != null && _form.Visible) Render();
+        }
+
+        static string Where(string ip, string country)
+        {
+            return ip + (string.IsNullOrEmpty(country) ? "" : "（" + country + "）");
+        }
+
+        /// <summary>
+        /// The overseas exit IP changed without a switch in 管理节点 (the residential
+        /// provider rotated it, or a node was picked elsewhere): sites and accounts now see
+        /// another IP. A new IP counts once a second check (15 s later) sees it too.
+        /// </summary>
+        void CheckExitChange(ExitState x)
+        {
+            ExitInfo o = x.Overseas;
+            if (o == null || !o.Ok || string.IsNullOrEmpty(o.Ip) || Probe.IsLeak(x)) return; // a leak has its own alarm
+            if (_watch == null)
+            {
+                _watch = new ExitWatch();
+                try
+                {
+                    string[] saved = File.Exists(LastExitPath) ? File.ReadAllLines(LastExitPath) : new string[0];
+                    if (saved.Length > 0 && saved[0].Trim().Length > 0)
+                    {
+                        _watch.LastIp = saved[0].Trim();
+                        _watch.LastCountry = saved.Length > 1 ? saved[1].Trim() : "";
+                    }
+                }
+                catch (Exception e) { App.Log("last exit: " + e.Message); }
+            }
+            ExitEvent ev = _watch.Observe(o.Ip, o.Country, DateTime.Now < _expectExitChangeUntil);
+            if (ev == ExitEvent.Unconfirmed)
+            {
+                var t = new Timer { Interval = 15000 };
+                t.Tick += (s, a) => { t.Stop(); t.Dispose(); RefreshNow(); };
+                t.Start();
+                return;
+            }
+            if (ev != ExitEvent.Recorded && ev != ExitEvent.Changed && ev != ExitEvent.ChangedExpected) return;
+            App.Log("exit ip " + ev + " country=" + (ev == ExitEvent.Recorded ? "" : _watch.PrevCountry + "->") + _watch.LastCountry);
+            try { File.WriteAllLines(LastExitPath, new[] { _watch.LastIp, _watch.LastCountry }); } catch (Exception e) { App.Log("last exit: " + e.Message); }
+            if (ev != ExitEvent.Changed || !IpAlertEnabled) return;
+            string from = Where(_watch.PrevIp, _watch.PrevCountry), to = Where(_watch.LastIp, _watch.LastCountry);
+            _exitNotice = DateTime.Now.ToString("HH:mm") + " 海外出口 IP 变了：" + from + " → " + to + "\n" +
+                          "不是你切换的话，先别登录重要账号：可能是住宅服务商换了 IP，或者在 Clash Verge 里选了别的节点。";
+            _tray.ShowBalloonTip(10000, "海外出口 IP 变了", from + " → " + to + "\n不是你切换的话，先别登录重要账号，打开主界面看看。", ToolTipIcon.Warning);
+        }
+
         void OnExits(ExitState x)
         {
             _exits = x;
+            CheckExitChange(x);
             if (x.Overseas != null && !x.Overseas.Ok)
             {
                 _overseasFailStreak++;
@@ -236,7 +321,7 @@ namespace ClashGuard
 
         void Render()
         {
-            _form.Render(_local, _exits, _verdict, _exitBusy == 1, Restricted);
+            _form.Render(_local, _exits, _verdict, _exitBusy == 1, Restricted, _exitNotice);
         }
 
         void Notify()
@@ -333,6 +418,7 @@ namespace ClashGuard
             bool auto = false;
             try { auto = Shell.AutostartEnabled; } catch { }
             _miAutostart.Checked = _miAutostart2.Checked = auto;
+            _miIpAlert.Checked = _miIpAlert2.Checked = IpAlertEnabled;
         }
 
         public void RunAcceptance(IWin32Window owner)

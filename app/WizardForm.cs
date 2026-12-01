@@ -100,6 +100,7 @@ namespace ClashGuard
             w._tbJ2.Text = "vless://not-a-uuid@203.0.113.10:443?security=reality";
             w._tbRes.Text = "192.0.2.5:1080:user1:example";
             w.Go(Math.Max(0, Math.Min(page, Steps.Length - 1)));
+            w.Shown += (s, e) => w.ActiveControl = null; // no focused box with its text selected in screenshots
             return w;
         }
 

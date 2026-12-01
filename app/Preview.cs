@@ -21,16 +21,25 @@ namespace ClashGuard
             Application.DoEvents();
             if (afterShow != null) afterShow();
             for (int i = 0; i < 3; i++) Application.DoEvents();
-            using (var bmp = new Bitmap(f.Width, f.Height))
+            // The window's content only (the title bar renders in an old style off screen), framed.
+            Point origin = f.PointToScreen(Point.Empty);
+            var client = new Rectangle(origin.X - f.Left, origin.Y - f.Top, f.ClientSize.Width, f.ClientSize.Height);
+            using (var whole = new Bitmap(f.Width, f.Height))
+            using (var bmp = new Bitmap(client.Width, client.Height))
             {
-                f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                f.DrawToBitmap(whole, new Rectangle(0, 0, f.Width, f.Height));
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.DrawImage(whole, new Rectangle(0, 0, client.Width, client.Height), client, GraphicsUnit.Pixel);
+                    using (var pen = new Pen(Theme.BorderStrong)) g.DrawRectangle(pen, 0, 0, client.Width - 1, client.Height - 1);
+                }
                 bmp.Save(png, ImageFormat.Png);
             }
             f.Dispose();
             return 0;
         }
 
-        /// <summary>ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|restricted]</summary>
+        /// <summary>ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|restricted|ipchange|short]</summary>
         public static int Status(string png, string state)
         {
             var l = new LocalState
@@ -54,8 +63,12 @@ namespace ClashGuard
                 case "leak": x.Overseas = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "中国 上海 电信", Country = "CN" }; break;
             }
             Verdict v = Probe.Evaluate(l, x, streak);
+            if (state == "short") StatusForm.TestScreenHeight = Ui.Px(600); // a screen too short for the window: it scrolls
             var f = new StatusForm(null);
-            f.Render(l, x, v, false, state == "restricted");
+            string notice = state == "ipchange"
+                ? "14:05 海外出口 IP 变了：203.0.113.12（US）→ 203.0.113.45（US）\n不是你切换的话，先别登录重要账号：可能是住宅服务商换了 IP，或者在 Clash Verge 里选了别的节点。"
+                : null;
+            f.Render(l, x, v, false, state == "restricted", notice);
             return Shot(f, png);
         }
 
@@ -102,7 +115,7 @@ namespace ClashGuard
                 Theme.GlyphDown, Theme.GlyphRight, Theme.GlyphPower, Theme.GlyphRepair, Theme.GlyphSwitch, Theme.GlyphWarning,
                 Theme.GlyphInfo, Theme.GlyphPackage, Theme.GlyphTasks, Theme.GlyphHome, Theme.GlyphUndo, Theme.GlyphSave,
                 Theme.GlyphRocket, Theme.GlyphLink, Theme.GlyphLog, Theme.GlyphPlay, Theme.GlyphHistory, Theme.GlyphPin,
-                Theme.GlyphGlobe, Theme.GlyphServer,
+                Theme.GlyphGlobe, Theme.GlyphServer, Theme.GlyphSpeed,
             };
             int cell = 64;
             using (var bmp = new Bitmap(cell * 8, cell * ((glyphs.Length + 7) / 8)))

@@ -262,6 +262,22 @@ if ($selOk) {
 }
 if ($selOk) { Write-Host 'PASS forget-selected (only the current item''s records removed)' } else { $fail++ }
 
+# Exit IP change alert: the first IP is only recorded, a new one needs a second sighting,
+# an odd answer that goes back is no change, and a switch in the node manager is no alert.
+$watchIn = Join-Path $work 'exit-watch.txt'
+$watchOut = Join-Path $work 'exit-watch.out.txt'
+Set-Content -LiteralPath $watchIn -Encoding UTF8 -Value @(
+    '203.0.113.1 US 0', '203.0.113.1 US 0', '203.0.113.2 US 0', '203.0.113.1 US 0', '203.0.113.2 US 0',
+    '203.0.113.2 US 0', '203.0.113.3 JP 1', '203.0.113.4 JP 0', '203.0.113.5 JP 0', '203.0.113.5 JP 0')
+$psi = New-Object System.Diagnostics.ProcessStartInfo($exe, ('--exit-watch "' + $watchIn + '" "' + $watchOut + '"'))
+$psi.UseShellExecute = $false
+$p = [System.Diagnostics.Process]::Start($psi)
+if (-not $p.WaitForExit(30000)) { $p.Kill() }
+$want = 'Recorded|None|Unconfirmed|Reverted|Unconfirmed|Changed 203.0.113.1->203.0.113.2|ChangedExpected 203.0.113.2->203.0.113.3|' +
+        'Unconfirmed|Unconfirmed|Changed 203.0.113.3->203.0.113.5|last=203.0.113.5 JP'
+$got = if (Test-Path -LiteralPath $watchOut) { ((Get-Content -LiteralPath $watchOut -Encoding UTF8) | Where-Object { $_ }) -join '|' } else { '(no output)' }
+if ($got -eq $want) { Write-Host 'PASS exit-watch (record, confirm, revert, expected switch)' } else { Write-Host "FAIL exit-watch : $got"; $fail++ }
+
 if ($fail -gt 0) { Write-Host "$fail failed"; exit 1 }
 Write-Host 'all passed'
 exit 0

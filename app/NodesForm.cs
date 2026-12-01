@@ -58,7 +58,17 @@ namespace ClashGuard
         readonly StatusLine _hintMode, _hintJump, _hintExit, _hintRoute;
         readonly ChoiceCard _rbVia, _rbOnly;
         readonly FlatButton _btnUseJump, _btnRemoveJump, _btnAddJump, _btnUseExit, _btnRemoveExit, _btnAddExit, _btnExit,
-                        _btnRemoveRoute, _btnAddRoute, _btnSave, _btnUndo, _btnClose;
+                        _btnRemoveRoute, _btnAddRoute, _btnSave, _btnUndo, _btnClose, _btnTestJumps, _btnTestExits;
+
+        /// <summary>A 测速 result for one node, shown in its row.</summary>
+        sealed class DelayResult
+        {
+            public Mark Mark;
+            public string Text, Tip;
+        }
+
+        readonly Dictionary<string, DelayResult> _delays = new Dictionary<string, DelayResult>();
+        int _testsRunning;
 
         public NodesForm(TrayApp app, string profilePath)
         {
@@ -122,7 +132,8 @@ namespace ClashGuard
             jump.Add(_lstJumps);
             _btnUseJump = Btn("用这个", (s, e) => UseJump(), ButtonKind.Primary, Theme.GlyphCheck);
             _btnRemoveJump = Btn("删除", (s, e) => RemoveJump(), ButtonKind.Danger, Theme.GlyphDelete);
-            _jumpListRow = Row(_btnUseJump, _btnRemoveJump);
+            _btnTestJumps = Btn("测速", (s, e) => TestDelays(true), ButtonKind.Secondary, Theme.GlyphSpeed);
+            _jumpListRow = Row(_btnUseJump, _btnRemoveJump, _btnTestJumps);
             jump.Add(_jumpListRow);
             _lbJumpAdd = Ui.Text("", jw, Theme.Muted, Ui.Pad(0, 10, 0, 4), Theme.Small);
             jump.Add(_lbJumpAdd);
@@ -140,7 +151,8 @@ namespace ClashGuard
             exit.Add(_lstExits);
             _btnUseExit = Btn("用这个", (s, e) => UseExit(), ButtonKind.Primary, Theme.GlyphCheck);
             _btnRemoveExit = Btn("删除", (s, e) => RemoveExit(), ButtonKind.Danger, Theme.GlyphDelete);
-            exit.Add(Row(_btnUseExit, _btnRemoveExit));
+            _btnTestExits = Btn("测速", (s, e) => TestDelays(false), ButtonKind.Secondary, Theme.GlyphSpeed);
+            exit.Add(Row(_btnUseExit, _btnRemoveExit, _btnTestExits));
             exit.Add(Ui.Text("添加或更换：host:端口:用户名:密码，或 socks5:// 链接", xw, Theme.Muted, Ui.Pad(0, 10, 0, 4), Theme.Small));
             _btnAddExit = Btn("添加为新出口", (s, e) => AddExit(), ButtonKind.Secondary, Theme.GlyphAdd);
             _btnExit = Btn("更换选中的", (s, e) => ReplaceExit(), ButtonKind.Secondary, Theme.GlyphSwitch);
@@ -231,18 +243,18 @@ namespace ClashGuard
             return l;
         }
 
-        static EntryList List(int width, int rows, string empty)
+        EntryList List(int width, int rows, string empty)
         {
             var l = new EntryList(width, rows) { EmptyText = empty, Margin = Ui.Pad(0, 0, 0, 8) };
             l.Describe = Describe;
             return l;
         }
 
-        static EntryRow Describe(object o)
+        EntryRow Describe(object o)
         {
             var j = o as JumpEntry;
             if (j != null)
-                return new EntryRow
+                return WithDelay(new EntryRow
                 {
                     Title = j.Name,
                     Detail = j.Dead ? "验收测试 9 用的死节点，不会被选用，不能删" : !j.IsProxy ? "是一个组" :
@@ -250,21 +262,78 @@ namespace ClashGuard
                     Badge = j.InUse ? "正在用" : j.Pending ? "保存后用" : null,
                     BadgeMark = j.InUse ? Mark.Ok : Mark.Info,
                     Dim = j.Dead,
-                };
+                }, j.Name);
             var x = o as ExitEntry;
             if (x != null)
-                return new EntryRow
+                return WithDelay(new EntryRow
                 {
                     Title = x.Name,
                     Detail = "住宅 SOCKS5 · " + x.Host + ":" + x.Port.ToString(System.Globalization.CultureInfo.InvariantCulture) +
                              (x.User.Length > 0 ? " · 账号 " + x.User : " · 无账号"),
                     Badge = x.InUse ? "正在用" : x.Pending ? "保存后用" : null,
                     BadgeMark = x.InUse ? Mark.Ok : Mark.Info,
-                };
+                }, x.Name);
             var r = o as RouteEntry;
             if (r != null)
                 return new EntryRow { Title = r.Host, Detail = r.IsExit ? "住宅出口的地址，不能删" : "连它时先走跳板", Badge = r.IsExit ? "出口" : null, BadgeMark = Mark.None };
             return null;
+        }
+
+        EntryRow WithDelay(EntryRow row, string name)
+        {
+            DelayResult d;
+            if (_delays.TryGetValue(name, out d)) { row.Note = d.Text; row.NoteMark = d.Mark; row.NoteTip = d.Tip; }
+            return row;
+        }
+
+        /// <summary>
+        /// 测速: the latency through each jump, or through each residential (by way of the
+        /// jump in use), asked of the running core. It only measures: nothing is selected,
+        /// so the way out in use stays as it is.
+        /// </summary>
+        void TestDelays(bool jumps)
+        {
+            if (_ed == null || _ed.Problem != null) return;
+            StatusLine hint = jumps ? _hintJump : _hintExit;
+            if (_preview) { SetHint(hint, null, "预览模式不测速。"); return; }
+            if (_liveState != 1) { SetHint(hint, false, "连不上 Clash 内核，测不了（Clash Verge 开着吗？）"); return; }
+            List<string> names = jumps ? _ed.Jumps.Where(j => !j.Dead && j.IsProxy).Select(j => j.Name).ToList()
+                                       : _ed.Exits.Select(x => x.Name).ToList();
+            List<string> live = jumps ? _liveJumps : _liveExits;
+            int started = 0;
+            foreach (string name in names)
+            {
+                if (live == null || !live.Contains(name))
+                {
+                    _delays[name] = new DelayResult { Mark = Mark.None, Text = "保存后才能测" };
+                    continue;
+                }
+                _delays[name] = new DelayResult { Mark = Mark.Wait, Text = "测速中…" };
+                started++;
+                _testsRunning++;
+                string n = name;
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    string why;
+                    int? ms = Verge.Delay(n, out why);
+                    OnUi(() =>
+                    {
+                        _delays[n] = ms.HasValue
+                            ? new DelayResult { Mark = ms.Value < 500 ? Mark.Ok : Mark.Warn, Text = ms.Value + " ms" }
+                            : new DelayResult { Mark = Mark.Fail, Text = "不通", Tip = "测速没通过：" + why };
+                        _testsRunning--;
+                        _lstJumps.Invalidate();
+                        _lstExits.Invalidate();
+                        UpdateButtons();
+                    });
+                });
+            }
+            SetHint(hint, null, started == 0 ? "没有能测的节点（新加的要先「保存并生效」）。" :
+                jumps ? "测的是经这个跳板打开网站要多久；只测不切换，正在用的跳板不变。"
+                      : "测的是经现在的跳板、再经这个住宅打开网站要多久；只测不切换，正在用的住宅不变。");
+            _lstJumps.Invalidate();
+            _lstExits.Invalidate();
+            UpdateButtons();
         }
 
         /// <summary>A text box with its buttons on the right, filling the section width.</summary>
@@ -309,6 +378,7 @@ namespace ClashGuard
         {
             _addedJumps.Clear();
             _addedExits.Clear();
+            _delays.Clear(); // after a save the route (and so every latency) may differ
             _switchJumpAfterSave = _switchExitAfterSave = null;
             _migrated = null;
             try { _ed = ProfileEditor.Load(_path); }
@@ -580,6 +650,9 @@ namespace ClashGuard
             _btnExit.Enabled = ok && (x != null || _ed.Exits.Count == 1);
             _btnRemoveRoute.Enabled = ok && r != null && !r.IsExit;
             _btnAddRoute.Enabled = ok;
+            _btnTestJumps.Enabled = jumps && _testsRunning == 0;
+            _btnTestExits.Enabled = ok && _testsRunning == 0 && _ed.Exits.Count > 0;
+            _btnTestJumps.Text = _btnTestExits.Text = _testsRunning > 0 ? "测速中…" : "测速";
             _btnSave.Enabled = ok && Pending;
             _btnUndo.Enabled = !_busy && Pending;
             _btnClose.Enabled = !_busy;
@@ -810,6 +883,7 @@ namespace ClashGuard
                 (jump != null || IsJumpOnly(exitAfter) ? "这个跳板可能连不上" : "这个住宅可能连不上（账号密码不对或过期）") +
                 "，换回原来的线路试试。断网保护开着，不会漏出真实 IP。";
 
+            if (_app != null) _app.ExpectExitChange(); // a switch here is no surprise: no IP-change alert
             SetBusy(true);
             Status("正在切换…");
             ThreadPool.QueueUserWorkItem(_ =>
@@ -884,7 +958,7 @@ namespace ClashGuard
                     Status(msg, good);
                     QueryLive();
                     Render();
-                    if (_app != null) _app.RefreshNow();
+                    if (_app != null) { _app.ExpectExitChange(); _app.RefreshNow(); }
                 });
             });
         }
@@ -973,6 +1047,7 @@ namespace ClashGuard
                     "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            if (_app != null) _app.ExpectExitChange();
             SetBusy(true);
             Status("正在用 Clash Verge 的内核校验新配置…");
             byte[] next = _ed.ToBytes(), prev = _ed.OriginalBytes;
@@ -1227,7 +1302,7 @@ namespace ClashGuard
             Reload();
             SetBusy(false);
             Status(message, ok);
-            if (_app != null) _app.RefreshNow();
+            if (_app != null) { _app.ExpectExitChange(); _app.RefreshNow(); }
         }
 
         protected override void OnShown(EventArgs e)
@@ -1283,6 +1358,11 @@ namespace ClashGuard
                 if (((ExitEntry)_lstExits.Items[i]).Name == name) _lstExits.SelectedIndex = i;
         }
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        readonly List<string> _wheelReport = new List<string>();
+
         /// <summary>ClashGuard.exe --preview-nodes &lt;profile&gt; [png]: no tray, never writes.</summary>
         public static NodesForm Preview(string profile) { return new NodesForm(null, profile); }
 
@@ -1328,6 +1408,35 @@ namespace ClashGuard
                     _liveExits = new List<string>(_ed.ExitMembers);
                     _liveState = 1;
                     Render();
+                }
+                else if (k == "wheel")
+                {
+                    // Turn the wheel 3 notches down over a control and note whether the page
+                    // scrolled (checks that no control keeps the wheel; previews only).
+                    Control c = v == "jumps" ? _lstJumps : v == "exits" ? _lstExits : v == "routes" ? _lstRoutes :
+                                v == "input" ? _tbJump : v == "mode" ? (Control)_rbVia : v == "card" ? _lbJumpAdd : null;
+                    if (c == null) continue;
+                    int before = _body.VerticalScroll.Value;
+                    Point at = c.PointToScreen(new Point(c.Width / 2, Math.Min(c.Height / 2, Ui.Px(20))));
+                    SendMessage(c.Handle, 0x020A, (IntPtr)((-120 * 3) << 16), (IntPtr)((at.Y << 16) | (at.X & 0xFFFF)));
+                    Application.DoEvents();
+                    _wheelReport.Add(v + " " + before + "->" + _body.VerticalScroll.Value);
+                    _body.AutoScrollPosition = new Point(0, 0);
+                    Application.DoEvents();
+                }
+                else if (k == "wheel-report") File.WriteAllLines(v, _wheelReport);
+                else if (k == "delay")
+                {
+                    // Pretend a 测速 result, "name:123" or "name:fail" (screenshots only).
+                    int c = v.LastIndexOf(':');
+                    if (c <= 0) continue;
+                    string name = v.Substring(0, c), r = v.Substring(c + 1);
+                    int ms;
+                    _delays[name] = int.TryParse(r, out ms)
+                        ? new DelayResult { Mark = ms < 500 ? Mark.Ok : Mark.Warn, Text = ms + " ms" }
+                        : new DelayResult { Mark = Mark.Fail, Text = "不通", Tip = "测速没通过：" + r };
+                    _lstJumps.Invalidate();
+                    _lstExits.Invalidate();
                 }
                 else if (k == "add-route") { _tbRoute.Text = v; AddRoute(); }
                 else if (k == "type-jump") _tbJump.Text = v;
