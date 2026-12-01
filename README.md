@@ -233,7 +233,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
 | # | 验证什么 | 结果 |
 |---|---|---|
 | 1 | 规则模式、TUN 开、开机自启、IPv6 关、strict-route、stack=mixed、dns-mode=hijack | PASS |
-| 2 | 最后一条规则 `MATCH` 指向海外组；海外组里只有住宅 SOCKS5（链式代理经跳板，直连没有 `dialer-proxy`），没有 DIRECT | PASS |
+| 2 | 最后一条规则 `MATCH` 指向海外组；海外组里只有住宅 SOCKS5（链式代理经跳板，直连没有 `dialer-proxy`），没有 DIRECT；「只用跳板」选项可以留在组里，正在用它时不通过 | PASS |
 | 3 | 国内站直连，myip 显示中国 | PASS |
 | 4 | ipify / ipinfo / httpbin 三个源看到同一个海外 IP | PASS |
 | 5 | DNS：fake-ip、不返回 AAAA、DoH 查询走海外出口 | PASS |

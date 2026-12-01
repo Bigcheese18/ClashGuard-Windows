@@ -78,6 +78,22 @@ function Get-ConnEvidence([string]$text, [string]$hostPattern) {
     }
     return $out
 }
+# The member a select group is using now ("now" of GET /proxies/<group>); '' when unknown.
+function Get-ClashNow([string]$pipeName, [string]$secret, [string]$group) {
+    try {
+        $c = New-Object System.IO.Pipes.NamedPipeClientStream('.', $pipeName, [System.IO.Pipes.PipeDirection]::InOut)
+        $c.Connect(3000)
+        $req = "GET /proxies/" + [uri]::EscapeDataString($group) + " HTTP/1.1`r`nHost: localhost`r`nAuthorization: Bearer $secret`r`nConnection: close`r`n`r`n"
+        $b = [Text.Encoding]::ASCII.GetBytes($req)
+        $c.Write($b, 0, $b.Length)
+        $c.Flush()
+        $text = Read-ClashLogStream $c 3
+        $c.Dispose()
+        $m = [regex]::Match($text, '"now"\s*:\s*("(?:[^"\\]|\\.)*")')
+        if ($m.Success) { return [string]($m.Groups[1].Value | ConvertFrom-Json) }
+    } catch { }
+    return ''
+}
 
 Log 'acceptance start'
 
@@ -112,6 +128,9 @@ Add-Result 1 $t1 ("mode=$ruleMode auto=$auto ipv6=$topIpv6 dnsIpv6=$dnsIpv6 tun=
 # (one in use, the IP never changes by itself), all taking the same way out.
 # Chained mode: routed through a jump (dialer-proxy). Direct mode: no
 # dialer-proxy. -Mode chain|direct makes the detected mode part of the check.
+# The group the residentials dial through may also be a member: that is the
+# node manager's 「只用跳板」 option (本机 → 跳板 → 网站). Having the option is
+# fine; using it fails this test, since overseas traffic then skips the residential.
 # Group/proxy names are not hardcoded, so both the Chinese profile and the
 # English config/guard*.example.yaml pass.
 $prof = $cfg
@@ -133,9 +152,16 @@ if ($matchTarget) {
     $groupProxies = @($proxiesBlock -split "`n" | Where-Object { $_ -match '^\s*-\s*' } | ForEach-Object { ($_ -replace '^\s*-\s*', '').Trim().Trim('"') })
 }
 $allProxies = ($prof -split '(?m)^proxies:')[1] -split '(?m)^proxy-groups:' | Select-Object -First 1
-$resOk = $groupProxies.Count -ge 1
+# 「只用跳板」: a member that is the proxy group some residential member dials through.
+$jumpGroup = ''
+foreach ($m in $groupProxies) {
+    $d = [regex]::Match((Get-YamlEntry $allProxies $m), '(?m)^\s*dialer-proxy:\s*["'']?([^"''\r\n]+?)["'']?\s*$').Groups[1].Value
+    if ($d -and $d -ne 'DIRECT' -and $d -in $groupProxies -and (Get-YamlEntry $groupBlock $d)) { $jumpGroup = $d; break }
+}
+$resOk = @($groupProxies | Where-Object { $_ -ne $jumpGroup }).Count -ge 1
 $resModes = @()
 foreach ($resName in $groupProxies) {
+    if ($resName -eq $jumpGroup) { continue }
     $resEntry = if ($resName -in 'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS') { '' } else { Get-YamlEntry $allProxies $resName }
     $dialerDirect = $resEntry -match '(?m)^\s*dialer-proxy:\s*"?DIRECT"?\s*$'
     if (-not $resEntry -or $resEntry -notmatch 'type:\s*"?socks5' -or $dialerDirect) { $resOk = $false }
@@ -145,9 +171,14 @@ $selectOk = ($groupProxies.Count -le 1) -or ($ov -match '(?m)^\s*type:\s*"?selec
 $sameWay = @($resModes | Select-Object -Unique).Count -le 1
 $exitMode = if ($resModes.Count -gt 0) { $resModes[0] } else { 'direct' }
 $modeOk = ($Mode -eq 'auto') -or ($Mode -eq $exitMode)
-$t2 = ($matchTarget -ne '') -and $resOk -and $selectOk -and $sameWay -and $modeOk
+$inUse = if ($clashPipe -and $matchTarget -and $groupProxies.Count -gt 1) { Get-ClashNow $clashPipe $clashSecret $matchTarget } else { '' }
+$jumpOnlyInUse = $jumpGroup -and ($inUse -eq $jumpGroup)
+$t2 = ($matchTarget -ne '') -and $resOk -and $selectOk -and $sameWay -and $modeOk -and -not $jumpOnlyInUse
 Add-Result 2 $t2 ("lastRule=" + $lastRule + " proxies=" + ($groupProxies -join ',') + " mode=$exitMode expected=$Mode" +
-    $(if ($groupProxies.Count -gt 1) { " select=$selectOk sameWay=$sameWay" } else { '' }))
+    $(if ($groupProxies.Count -gt 1) { " select=$selectOk sameWay=$sameWay" } else { '' }) +
+    $(if ($jumpGroup) { " jumpOnlyOption=$jumpGroup" } else { '' }) +
+    $(if ($inUse) { " inUse=$inUse" } else { '' }) +
+    $(if ($jumpOnlyInUse) { ' (只用跳板 in use: overseas traffic skips the residential; pick 经过住宅 in 管理节点)' } else { '' }))
 
 # Test 3: domestic direct, myip shows a China address; core log proves DIRECT.
 $lc3 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }

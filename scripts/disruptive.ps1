@@ -113,8 +113,8 @@ function Test-11 {
     return $pass
 }
 
-# Same parsing as acceptance test 2: MATCH -> exit group -> its single proxy.
-# Mode is chain when that proxy has a dialer-proxy, direct otherwise.
+# Same parsing as acceptance test 2: MATCH -> exit group -> its residential nodes.
+# Mode is chain when the first one has a dialer-proxy, direct otherwise.
 function Get-ExitInfo {
     # Servers: every residential in the exit group (any of them may be the one in use).
     $info = [pscustomobject]@{ Mode = ''; Server = ''; Servers = @(); Dialer = '' }
@@ -132,8 +132,10 @@ function Get-ExitInfo {
     $g = & $entry $groups $target
     $pb = [regex]::Match($g, 'proxies:\s*([\s\S]*?)(?=\n\s*[a-z-]+:|\z)').Groups[1].Value
     $members = @($pb -split "`n" | Where-Object { $_ -match '^\s*-\s*' } | ForEach-Object { ($_ -replace '^\s*-\s*', '').Trim().Trim('"') })
-    if ($members.Count -lt 1) { return $info }
     $all = ($cfg -split '(?m)^proxies:')[1] -split '(?m)^proxy-groups:' | Select-Object -First 1
+    # Only the residential nodes: the jump group may also be a member (「只用跳板」).
+    $members = @($members | Where-Object { & $entry $all $_ })
+    if ($members.Count -lt 1) { return $info }
     $e = & $entry $all $members[0]
     if (-not $e) { return $info }
     $info.Mode = if ($e -match '(?m)^\s*dialer-proxy:') { 'chain' } else { 'direct' }

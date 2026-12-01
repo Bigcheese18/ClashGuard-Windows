@@ -136,7 +136,7 @@ namespace ClashGuard
         static readonly Dictionary<int, string> TestNames = new Dictionary<int, string>
         {
             { 1, "Clash Verge 设置：规则模式、TUN、开机自启、IPv6 关" },
-            { 2, "兜底规则走海外组，海外组里只有住宅" },
+            { 2, "兜底规则走海外组，正在用的是住宅出口" },
             { 3, "国内网站直连" },
             { 4, "多个海外查询源看到同一个海外 IP" },
             { 5, "DNS 不泄漏（fake-ip、无 AAAA、DoH 走海外）" },

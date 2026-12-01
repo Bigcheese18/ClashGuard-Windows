@@ -233,7 +233,7 @@ Adding jump nodes or another residential IP: [`docs/manual.md`](docs/manual.md) 
 | # | What is verified | Result |
 |---|---|---|
 | 1 | Rule mode, TUN on, auto-launch, IPv6 off, strict-route, stack=mixed, dns-mode=hijack | PASS |
-| 2 | Last rule `MATCH` → overseas group; that group holds only the residential SOCKS5 (chained: via jump; direct: no `dialer-proxy`), no DIRECT | PASS |
+| 2 | Last rule `MATCH` → overseas group; that group holds only the residential SOCKS5 (chained: via jump; direct: no `dialer-proxy`), no DIRECT; the "只用跳板" (jump only) option may stay in the group, but this fails while it is in use | PASS |
 | 3 | CN sites direct; myip shows China | PASS |
 | 4 | ipify / ipinfo / httpbin see the same overseas IP | PASS |
 | 5 | DNS: fake-ip, no AAAA, DoH via the overseas exit | PASS |

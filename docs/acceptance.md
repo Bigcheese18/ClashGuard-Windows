@@ -5,7 +5,7 @@
 | # | 项目 | 期望 |
 |---|---|---|
 | 1 | 规则模式/TUN/自启/IPv6 off/strict-route/mixed/hijack | PASS |
-| 2 | 最后规则 `MATCH` 指向唯一海外组；组内只有住宅 SOCKS5（可以有几个，此时组必须是 `select`、连法一致）；无 DIRECT；链式代理有 `dialer-proxy`，直连没有 | PASS |
+| 2 | 最后规则 `MATCH` 指向唯一海外组；组内只有住宅 SOCKS5（可以有几个，此时组必须是 `select`、连法一致）；无 DIRECT；链式代理有 `dialer-proxy`，直连没有。组里还可以有住宅所经过的跳板组（管理节点的「只用跳板」选项），但当前选中它时判失败（海外流量没经过住宅） | PASS |
 | 3 | 国内直连，myip 显示中国；核心日志 `loyalsoldier-direct -> DIRECT` | PASS |
 | 4 | ipify/ipinfo/httpbin 三源一致，country 不是 CN/HK/MO；核心日志 `DomainSuffix(claude.ai) -> 海外出口` | PASS |
 | 5 | fake-ip/无 AAAA/DoH；DoH 查询的连接日志走海外出口 | PASS |
