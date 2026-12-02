@@ -22,7 +22,7 @@ namespace ClashGuard
         readonly Control _ui; // marshals background results onto the UI thread
         readonly NotifyIcon _tray;
         readonly ContextMenuStrip _menu;
-        readonly ToolStripMenuItem _miHeadline, _miToggle, _miRestore, _miAcceptance, _miAutostart, _miIpAlert;
+        readonly ToolStripMenuItem _miHeadline, _miToggle, _miRestore, _miAcceptance, _miAutostart, _miIpAlert, _miUpdate;
         readonly Timer _timer;
         readonly EventWaitHandle _showSignal;
         RegisteredWaitHandle _showWait;
@@ -53,6 +53,9 @@ namespace ClashGuard
             _menu.Items.Add(Item("打开主界面", Theme.GlyphHome, ShowStatus));
             _menu.Items.Add(Item("管理节点（换住宅 / 加跳板）…", Theme.GlyphSwitch, ShowNodes));
             _menu.Items.Add(Item("立即检查", Theme.GlyphRefresh, RefreshNow));
+            _miUpdate = Item("更新", Theme.GlyphDownload, () => StartUpdate(null));
+            _miUpdate.Visible = false; // once a newer release is found
+            _menu.Items.Add(_miUpdate);
             _menu.Items.Add(new ToolStripSeparator());
             _miToggle = Item("关闭断网保护（临时）", Theme.GlyphPower, () => ToggleProtection(null));
             _menu.Items.Add(_miToggle);
@@ -73,6 +76,7 @@ namespace ClashGuard
             _miIpAlert = Item("海外出口 IP 变了就提醒", '\0', ToggleIpAlert);
             sub.DropDownItems.Add(_miIpAlert);
             sub.DropDownItems.Add(Item("在桌面创建「恢复网络」快捷方式", Theme.GlyphLink, () => CreateShortcut(true)));
+            sub.DropDownItems.Add(Item("检查更新", Theme.GlyphRefresh, () => CheckForUpdate(true, null)));
             sub.DropDownItems.Add(Item("关于 ClashGuard " + App.Version, Theme.GlyphInfo, () => Shell.Open(Paths.RepoUrl)));
             _menu.Items.Add(sub);
             _menu.Items.Add(Item("断网了怎么办？", Theme.GlyphHelp, () => ShowOfflineHelp(null)));
@@ -113,7 +117,10 @@ namespace ClashGuard
                 App.Log("not deployed: opening the deploy wizard");
                 Post(ShowWizard);
             }
+            History.Mark("start");
+            SystemEvents.SessionEnding += OnSessionEnding;
             Tick(true);
+            StartUpdateChecks();
         }
 
         void FirstRun()
@@ -135,8 +142,14 @@ namespace ClashGuard
             Post(() => CheckSoon(3000, false));
         }
 
+        void OnSessionEnding(object sender, SessionEndingEventArgs e)
+        {
+            History.Mark("stop"); // signing out or shutting down: ExitThread may not get to run
+        }
+
         void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
         {
+            if (e.Mode == PowerModes.Suspend) History.Mark("sleep");
             // Back from sleep: the TUN and the core may still be coming up, and the last
             // results are from before the sleep. Check everything, the slow checks too.
             if (e.Mode == PowerModes.Resume) Post(() => CheckSoon(5000, true));
@@ -191,7 +204,12 @@ namespace ClashGuard
                 ThreadPool.QueueUserWorkItem(_ =>
                 {
                     ExitState x = null;
-                    try { x = Probe.Exits(slow, known, knownPure, knownTrust); }
+                    try
+                    {
+                        x = Probe.Exits(slow, known, knownPure, knownTrust);
+                        try { x.Route = Probe.Route(); }
+                        catch (Exception e) { App.Log("route: " + e.Message); }
+                    }
                     catch (Exception e) { App.Log("probe exits: " + e); }
                     finally { Interlocked.Exchange(ref _exitBusy, 0); }
                     if (x != null) Post(() => OnExits(x));
@@ -219,7 +237,7 @@ namespace ClashGuard
                 if (IpAlertEnabled) File.WriteAllText(IpAlertOffPath, "");
                 else File.Delete(IpAlertOffPath);
             }
-            catch (Exception e) { MessageBox.Show("设置失败：" + e.Message, "ClashGuard"); }
+            catch (Exception e) { Dialog.Show("设置失败：" + e.Message, "ClashGuard"); }
         }
 
         /// <summary>管理节点 is about to switch or save: an IP change in the next few minutes is expected.</summary>
@@ -273,6 +291,7 @@ namespace ClashGuard
             if (ev != ExitEvent.Recorded && ev != ExitEvent.Changed && ev != ExitEvent.ChangedExpected) return;
             App.Log("exit ip " + ev + " country=" + (ev == ExitEvent.Recorded ? "" : _watch.PrevCountry + "->") + _watch.LastCountry);
             try { File.WriteAllLines(LastExitPath, new[] { _watch.LastIp, _watch.LastCountry }); } catch (Exception e) { App.Log("last exit: " + e.Message); }
+            if (ev != ExitEvent.Recorded) History.Mark("exit", ev == ExitEvent.ChangedExpected ? "switched" : "");
             if (ev != ExitEvent.Changed || !IpAlertEnabled) return;
             string from = Where(_watch.PrevIp, _watch.PrevCountry), to = Where(_watch.LastIp, _watch.LastCountry);
             _exitNotice = DateTime.Now.ToString("HH:mm") + " 海外出口 IP 变了：" + from + " → " + to + "\n" +
@@ -336,6 +355,7 @@ namespace ClashGuard
                 _tray.ShowBalloonTip(10000, "ClashGuard 被安全软件限制了", FirstLine(RestrictedText.Replace("\n", " ")), ToolTipIcon.Warning);
             }
             _verdict = Probe.Evaluate(_local, _exits, _overseasFailStreak);
+            History.State(_verdict.State);
             _tray.Icon = IconFor(_verdict, SystemInformation.SmallIconSize.Width);
             string tip = "ClashGuard · " + _verdict.Headline;
             _tray.Text = tip.Length > 63 ? tip.Substring(0, 62) + "…" : tip;
@@ -443,6 +463,8 @@ namespace ClashGuard
             try { auto = Shell.AutostartEnabled; } catch { }
             _miAutostart.Checked = auto;
             _miIpAlert.Checked = IpAlertEnabled;
+            _miUpdate.Visible = _update != null;
+            if (_update != null) _miUpdate.Text = "更新到 " + _update.Tag + "…";
         }
 
         public void RunAcceptance(IWin32Window owner)
@@ -480,13 +502,13 @@ namespace ClashGuard
         /// </summary>
         public bool ConfirmOff(IWin32Window owner)
         {
-            DialogResult r = MessageBox.Show(owner,
-                "确定要关闭断网保护吗？\n\n" +
+            DialogResult r = Dialog.Show(owner,
                 "关闭以后，代理一旦断开，所有程序会直接用你的真实 IP 上网，不会再自动断网。\n\n" +
                 "• 接下来会弹管理员确认（UAC），点「是」后马上开始执行，中途不能停。\n" +
                 "• 关完如果发现点错了，执行窗口里有「重新开启保护」，大约 1-2 分钟恢复。\n\n" +
                 "只是上不了网的话，先试试打开 Clash Verge 等 1 分钟。",
-                "ClashGuard · ⚠ 关闭断网保护", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                "ClashGuard · 确定要关闭断网保护吗？", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
+                "关闭保护", "先不关");
             return r == DialogResult.Yes;
         }
 
@@ -519,13 +541,14 @@ namespace ClashGuard
 
         public void ConfirmRestore(IWin32Window owner)
         {
-            DialogResult r = MessageBox.Show(owner,
+            DialogResult r = Dialog.Show(owner,
                 "恢复到部署 ClashGuard 之前的状态：\n\n" +
                 "• 防火墙恢复原样，删除 ClashGuard 的规则和自愈任务\n" +
                 "• Clash Verge 配置恢复成部署前的备份\n" +
                 "• 原来用 v2rayN 的，会切回 v2rayN\n\n" +
-                "只是想临时关掉保护的话，用「关闭断网保护」就够了。\n\n确定要恢复吗？",
-                "ClashGuard · 恢复到部署前", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                "只是想临时关掉保护的话，用「关闭断网保护」就够了。",
+                "ClashGuard · 恢复到部署前？", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
+                "恢复到部署前", "取消");
             if (r == DialogResult.Yes) RunAction(ScriptAction.Restore(), owner);
         }
 
@@ -542,7 +565,7 @@ namespace ClashGuard
                 {
                     ShowStatus();
                     _form.OpenRunner(_runner);
-                    MessageBox.Show(_form, "还有一个操作没结束（" + _runner.Action.Title + "），等它跑完再试。", "ClashGuard");
+                    Dialog.Show(_form, "还有一个操作没结束（" + _runner.Action.Title + "），等它跑完再试。", "ClashGuard");
                     return false;
                 }
                 _runner.Close(); // finished: its page makes way for the new run
@@ -552,9 +575,9 @@ namespace ClashGuard
                 string extra = a.Key == "off"
                     ? "\n\n急着恢复网络的话，双击桌面上的「ClashGuard 恢复网络」，它不受这个限制。"
                     : "";
-                DialogResult r = MessageBox.Show(owner,
+                DialogResult r = Dialog.Show(owner,
                     RestrictedText + "\n\n现在执行「" + a.Title + "」很可能被拦，或者只做一半。" + extra + "\n\n仍要继续吗？",
-                    "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                    "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2, "仍要继续", "取消");
                 if (r != DialogResult.Yes) return false;
             }
             _runner = new RunnerForm(a);
@@ -605,7 +628,7 @@ namespace ClashGuard
             string exe = Paths.FindClashVergeExe();
             if (exe == null)
             {
-                MessageBox.Show("没找到 Clash Verge。", "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Dialog.Show("没找到 Clash Verge。", "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             Shell.Open(exe);
@@ -623,7 +646,7 @@ namespace ClashGuard
         public void ToggleAutostart()
         {
             try { Shell.SetAutostart(!Shell.AutostartEnabled); }
-            catch (Exception e) { MessageBox.Show("设置失败：" + e.Message, "ClashGuard"); }
+            catch (Exception e) { Dialog.Show("设置失败：" + e.Message, "ClashGuard"); }
         }
 
         public void CreateShortcut(bool interactive)
@@ -631,7 +654,7 @@ namespace ClashGuard
             if (!File.Exists(Paths.OffScript))
             {
                 if (interactive)
-                    MessageBox.Show("还没部署 ClashGuard（找不到 " + Paths.OffScript + "），部署后再创建。", "ClashGuard",
+                    Dialog.Show("还没部署 ClashGuard（找不到 " + Paths.OffScript + "），部署后再创建。", "ClashGuard",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -640,30 +663,169 @@ namespace ClashGuard
                 Shell.CreateEmergencyShortcut();
                 App.Log("emergency shortcut " + Shell.EmergencyShortcutPath);
                 if (interactive)
-                    MessageBox.Show("已在桌面创建「ClashGuard 恢复网络」。\n断网且托盘打不开时双击它，在管理员确认里点「是」。",
+                    Dialog.Show("已在桌面创建「ClashGuard 恢复网络」。\n断网且托盘打不开时双击它，在管理员确认里点「是」。",
                         "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception e)
             {
                 App.Log("shortcut: " + e);
-                if (interactive) MessageBox.Show("创建失败：" + e.Message, "ClashGuard");
+                if (interactive) Dialog.Show("创建失败：" + e.Message, "ClashGuard");
             }
         }
 
         public void Quit() { ExitThread(); }
 
+        // ------------------------------------------------------------ updates
+
+        Release _update;     // a release newer than this one, once a check found it
+        bool _updateBusy;
+        Timer _updateTimer;
+
+        public Release UpdateAvailable { get { return _update; } }
+
+        public bool UpdateCheckOn { get { return Updater.AutoCheck; } }
+
+        public void ToggleUpdateCheck()
+        {
+            try { Updater.SetAutoCheck(!Updater.AutoCheck); }
+            catch (Exception e) { Dialog.Show("设置失败：" + e.Message, "ClashGuard"); }
+        }
+
+        /// <summary>
+        /// The daily check: what the last one found right away, then (90 s after start, once
+        /// the network and the TUN are up, and every hour after) a new one if a day has passed.
+        /// </summary>
+        void StartUpdateChecks()
+        {
+            DateTime at;
+            Release cached = Updater.Cached(out at);
+            if (Updater.AutoCheck && Updater.IsNewer(cached)) _update = cached;
+            string last = Updater.TakeLastResult();
+            if (last != null) App.Log("update: " + last);
+            _updateTimer = new Timer { Interval = 90 * 1000 };
+            _updateTimer.Tick += (s, e) =>
+            {
+                _updateTimer.Interval = 60 * 60 * 1000;
+                if (Updater.Due) CheckForUpdate(false, null);
+            };
+            _updateTimer.Start();
+        }
+
+        /// <summary>
+        /// Asks GitHub for the latest release. <paramref name="asked"/> (检查更新): says what it
+        /// found, and offers the update; otherwise a balloon, once per new version.
+        /// </summary>
+        public void CheckForUpdate(bool asked, IWin32Window owner)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                Release r = null;
+                Exception err = null;
+                try { r = Updater.Latest(); }
+                catch (Exception e) { err = e; App.Log("update check: " + e.Message); }
+                Post(() => OnUpdateChecked(r, err, asked, owner));
+            });
+        }
+
+        void OnUpdateChecked(Release r, Exception err, bool asked, IWin32Window owner)
+        {
+            if (r != null)
+            {
+                _update = Updater.IsNewer(r) ? r : null;
+                if (_update != null) App.Log("update: " + r.Tag + " available");
+                if (_form != null && !_form.IsDisposed) _form.UpdateChanged();
+            }
+            if (!asked)
+            {
+                if (_update != null && Updater.FirstNotice(_update))
+                    _tray.ShowBalloonTip(10000, "ClashGuard 有新版本 " + _update.Tag,
+                        "右键托盘图标 →「更新到 " + _update.Tag + "」，或者在主界面左边点「更新」。", ToolTipIcon.Info);
+                return;
+            }
+            if (err != null)
+            {
+                if (Dialog.Show(owner, Updater.Explain(err) + "。\n\n也可以打开发布页，手动下载新版解压覆盖。", "ClashGuard · 检查更新没成功",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2, "打开发布页", "关闭") == DialogResult.Yes)
+                    Shell.Open(Updater.ReleasesPage);
+                return;
+            }
+            if (_update == null)
+                Dialog.Show(owner, "现在用的 " + App.Version + " 就是 GitHub 上最新的版本。", "ClashGuard · 已经是最新版本",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            else StartUpdate(owner);
+        }
+
+        /// <summary>
+        /// 更新到 vX: asks (with what changed), downloads and checks the release, then hands over to
+        /// the script that copies it over this folder and starts it, and exits.
+        /// </summary>
+        public void StartUpdate(IWin32Window owner)
+        {
+            Release r = _update;
+            if (r == null || _updateBusy) return;
+            if (_runner != null && !_runner.IsDisposed && _runner.Busy)
+            {
+                Dialog.Show(owner, "还有一个操作没结束（" + _runner.Action.Title + "），等它跑完再更新。", "ClashGuard");
+                return;
+            }
+            string why = Updater.CannotReplace();
+            if (why != null)
+            {
+                if (Dialog.Show(owner, why, "ClashGuard · 没法自动更新", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2, "打开发布页", "关闭") == DialogResult.Yes)
+                    Shell.Open(r.Page);
+                return;
+            }
+            string notes = Updater.Summary(r);
+            DialogResult go = Dialog.Show(owner,
+                "现在是 " + App.Version + "。" + (notes.Length > 0 ? "这次的改动：\n" + notes : "改动见 GitHub 发布页。") + "\n\n" +
+                "会从 GitHub 下载新版，校验后替换程序文件夹里的文件，再自动重新打开 ClashGuard，大约半分钟。断网保护一直有效，节点和设置都会保留。",
+                "ClashGuard · 更新到 " + r.Tag + "？", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1,
+                "下载并更新", "以后再说");
+            if (go != DialogResult.Yes) return;
+            _updateBusy = true;
+            try
+            {
+                using (var f = new UpdateForm(r))
+                {
+                    DialogResult res = f.ShowDialog();
+                    if (res == DialogResult.OK && f.Folder != null)
+                    {
+                        Updater.Apply(f.Folder, r);
+                        ExitThread();
+                        return;
+                    }
+                    if (res == DialogResult.Cancel) return;
+                    App.Log("update download: " + f.Error);
+                    if (Dialog.Show(owner, (f.Error == null ? "未知错误" : Updater.Explain(f.Error)) + "。\n\n可以再点一次更新，或者打开发布页手动下载新版解压覆盖。",
+                            "ClashGuard · 更新没成功", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
+                            "打开发布页", "关闭") == DialogResult.Yes)
+                        Shell.Open(r.Page);
+                }
+            }
+            catch (Exception e)
+            {
+                App.Log("update: " + e);
+                Dialog.Show(owner, e.Message, "ClashGuard · 更新没成功", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally { _updateBusy = false; }
+        }
+
         protected override void ExitThreadCore()
         {
             if (_runner != null && !_runner.IsDisposed && _runner.Busy)
             {
-                MessageBox.Show("还有脚本在运行，等它结束再退出。", "ClashGuard");
+                Dialog.Show("还有脚本在运行，等它结束再退出。", "ClashGuard");
                 return;
             }
+            History.Mark("stop");
             NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
             SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            SystemEvents.SessionEnding -= OnSessionEnding;
             SystemEvents.TimeChanged -= OnTimeChanged;
             if (_showWait != null) _showWait.Unregister(null);
             _timer.Stop();
+            if (_updateTimer != null) _updateTimer.Dispose();
             _tray.Visible = false;
             _tray.Dispose();
             if (_form != null) _form.Dispose();

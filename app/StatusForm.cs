@@ -38,6 +38,10 @@ namespace ClashGuard
         // side bar (built once; collapses to icons when the window is narrow)
         PictureBox _logo;
         Label _brand, _ver, _sitesLabel, _proxyLabel;
+        NavItem _navUpdate;
+        Section _histCard;
+        HistoryView _history;
+        Release _previewUpdate; // preview only: as if a check had found one
         NavItem _navHome, _navTask, _navWizard, _navNodes, _navVerge, _navHelp, _navSettings;
         readonly List<NavItem> _navSites = new List<NavItem>();
         readonly Dictionary<NavItem, string> _navTips = new Dictionary<NavItem, string>();
@@ -204,7 +208,24 @@ namespace ClashGuard
 
             _navHelp = Nav(Theme.GlyphHelp, "遇到问题", "断网了怎么办（按顺序的应急步骤）、导出诊断包", OpenHelp);
             _navHelp.Tint = Theme.Warn;
-            _navSettings = Nav(Theme.GlyphSettings, "设置", "开机自启、IP 变动提醒、部署向导、恢复到部署前、关于、退出", OpenSettings);
+            _navSettings = Nav(Theme.GlyphSettings, "设置", "开机自启、IP 变动提醒、检查更新、部署向导、恢复到部署前、关于、退出", OpenSettings);
+            // shown while a newer release is out
+            _navUpdate = Nav(Theme.GlyphDownload, "更新", "有新版本：从 GitHub 下载并替换，完成后自动重新打开", () => { if (_app != null) _app.StartUpdate(this); });
+            _navUpdate.Tint = Theme.Good;
+            _navUpdate.Visible = false;
+        }
+
+        /// <summary>Preview only: the overview scrolled to its end.</summary>
+        public void PreviewScrollToEnd() { _scroll.AutoScrollPosition = new Point(0, _scroll.DisplayRectangle.Height); }
+
+        /// <summary>Preview only: as if a check had found <paramref name="r"/>.</summary>
+        public void PreviewUpdate(Release r) { _previewUpdate = r; LayoutSide(); }
+
+        /// <summary>A check found a newer release (or none): the side bar's 更新 and the 设置 page follow.</summary>
+        public void UpdateChanged()
+        {
+            LayoutSide();
+            if (_settingsPage != null && _current == _settingsPage) _settingsPage.Rebuild();
         }
 
         Label GroupLabel(string text)
@@ -250,7 +271,11 @@ namespace ClashGuard
             Place(_navNodes, x, ref y, w);
             Place(_navVerge, x, ref y, w);
             // 遇到问题 and 设置 sit at the bottom (below the rest when the window is short)
-            int bottom = Math.Max(y + Ui.Px(12), _side.Height - Ui.Px(14) - Ui.Px(40) * 2);
+            Release update = _app != null ? _app.UpdateAvailable : _previewUpdate;
+            _navUpdate.Visible = update != null;
+            if (update != null) _navUpdate.Text = "更新到 " + update.Tag;
+            int bottom = Math.Max(y + Ui.Px(12), _side.Height - Ui.Px(14) - Ui.Px(40) * (update != null ? 3 : 2));
+            if (update != null) Place(_navUpdate, x, ref bottom, w);
             Place(_navHelp, x, ref bottom, w);
             Place(_navSettings, x, ref bottom, w);
             foreach (KeyValuePair<NavItem, string> t in _navTips)
@@ -604,6 +629,9 @@ namespace ClashGuard
             var alertT = new ToggleSwitch { Checked = _app == null || _app.IpAlertOn };
             alertT.Click += (s, e) => { if (_app != null) { _app.ToggleIpAlert(); alertT.Checked = _app.IpAlertOn; } };
             general.Add(Setting(general.ContentWidth, "海外出口 IP 变了就提醒", "住宅服务商换了 IP，或者在 Clash Verge 里选了别的节点时弹通知；在「管理节点」里自己换的不提醒。", alertT, false));
+            var updT = new ToggleSwitch { Checked = _app == null || _app.UpdateCheckOn };
+            updT.Click += (s, e) => { if (_app != null) { _app.ToggleUpdateCheck(); updT.Checked = _app.UpdateCheckOn; } };
+            general.Add(Setting(general.ContentWidth, "自动检查更新", "每天看一次 GitHub 上有没有新版本，有就在左边和托盘菜单里提示。只连接 GitHub，不发送这台电脑的任何信息。", updT, false));
             bool shortcut = File.Exists(Shell.EmergencyShortcutPath);
             general.Add(Setting(general.ContentWidth, "桌面「恢复网络」快捷方式",
                 (shortcut ? "已经在桌面上。" : "桌面上还没有。") + "托盘程序打不开时，双击它关闭断网保护。",
@@ -624,7 +652,13 @@ namespace ClashGuard
             col.Controls.Add(deploy);
 
             var about = new Section(w, "关于") { Margin = Padding.Empty };
-            about.Add(Ui.Text("ClashGuard " + App.Version + " · MIT 许可", about.ContentWidth, Theme.Text, Ui.Pad(0, 0, 0, 4)));
+            Release upd = _app != null ? _app.UpdateAvailable : _previewUpdate;
+            FlatButton check = upd != null
+                ? Btn("更新到 " + upd.Tag, ButtonKind.Primary, Theme.GlyphDownload, () => { if (_app != null) _app.StartUpdate(this); })
+                : Btn("检查更新", ButtonKind.Secondary, Theme.GlyphRefresh, () => { if (_app != null) _app.CheckForUpdate(true, this); });
+            about.Add(Setting(about.ContentWidth, "ClashGuard " + App.Version + " · MIT 许可",
+                upd != null ? "GitHub 上有新版本 " + upd.Tag + "。更新会替换程序文件夹里的文件，节点和设置都保留。" : "新版本发布在 GitHub 上；更新会替换程序文件夹里的文件，节点和设置都保留。",
+                check, false));
             about.Add(Ui.Text("程序：" + Paths.ExeDir + "\n数据：" + Paths.DataDir, about.ContentWidth, Theme.Muted, Ui.Pad(0, 0, 0, 12)));
             var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, MaximumSize = new Size(about.ContentWidth, 0), Margin = Padding.Empty };
             row.Controls.Add(Btn("GitHub 主页", ButtonKind.Secondary, Theme.GlyphLink, () => Shell.Open(Paths.RepoUrl)));
@@ -882,6 +916,15 @@ namespace ClashGuard
                 _main.Controls.Add(_exitCard);
             }
 
+            // the last day: when it was protected, cut off, leaking; how often the exit IP changed
+            _histCard = new Section(w, "过去 24 小时", "绿色保护中，橙色断网（保护起作用），红色漏 IP，灰色是 ClashGuard 没运行或电脑在睡眠。指着色条看具体时间。")
+            {
+                Margin = new Padding(0, Gap, 0, 0),
+            };
+            _history = new HistoryView(_histCard.ContentWidth);
+            _histCard.Add(_history);
+            _main.Controls.Add(_histCard);
+
             _scroll.Controls.Add(_main);
             _scroll.ResumeLayout(true);
         }
@@ -1138,6 +1181,7 @@ namespace ClashGuard
 
             DrawProtection(l);
             ShowWizardNav();
+            _history.Refresh24();
 
             // runtime
             if (l != null)
@@ -1273,6 +1317,8 @@ namespace ClashGuard
             else if (tun && ovs != null && !ovs.Ok) { links[1] = RouteMap.Link.Cut; marks[1] = guard ? Mark.Warn : Mark.Fail; notes[1] = "出口连不上"; }
             if (exitOk) links[2] = RouteMap.Link.Flow;
             _route.Set(new[] { pc, nic, exit, site }, links, marks, notes, leak ? "绕过了代理：海外网站看到的是国内 IP" : null);
+            RouteInfo nodes = x == null ? null : x.Route;
+            _route.SetHops(nodes == null ? null : nodes.Jump, nodes == null ? null : nodes.Residential);
         }
 
         /// <summary>住宅, 移动网络, 机房, or "" for the overseas exit (IPPure and ip-api.com, as in the 类型 row).</summary>

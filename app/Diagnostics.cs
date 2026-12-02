@@ -126,6 +126,10 @@ namespace ClashGuard
                     list.Add(new KeyValuePair<string, string>(Path.GetFileName(f), f));
             }
             if (File.Exists(App.LogPath)) list.Add(new KeyValuePair<string, string>("tray-app.log", App.LogPath));
+            // 过去 24 小时 and before: states and times only
+            string history = Path.Combine(Paths.DataDir, "history.log");
+            if (File.Exists(history)) list.Add(new KeyValuePair<string, string>("history.log", history));
+            if (File.Exists(Updater.LogPath)) list.Add(new KeyValuePair<string, string>("update.log", Updater.LogPath));
             return list;
         }
 

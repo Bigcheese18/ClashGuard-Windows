@@ -82,6 +82,9 @@ namespace ClashGuard
         StatusLine[] _p4Checks;
         string[] _p4Names;
         StatusLine _p4Hint;
+        // 一直过不去: the diagnostics export on the install, TUN and deploy pages
+        Control _p3Help, _p4Help, _p5Help;
+        DateTime? _p4FailSince;
         bool _p4Ok;
         int _p4Busy;
         // page 5
@@ -104,7 +107,7 @@ namespace ClashGuard
         {
             if (_app == null)
             {
-                MessageBox.Show(this, "预览模式不执行任何操作（" + a.Title + "）。", "ClashGuard");
+                Dialog.Show(this, "预览模式不执行任何操作（" + a.Title + "）。", "ClashGuard");
                 return false;
             }
             return _app.RunAction(a, this, done);
@@ -130,8 +133,20 @@ namespace ClashGuard
                 w.PickMode(Mode.Direct);
                 w._fakeOthers = new List<string> { "sing-box", "v2rayN", "xray" };
             }
+            else if (variant == "stuck") w._fakeOthers = new List<string>(); // page 4 failing for minutes, page 5 failed
             w.Go(Math.Max(0, Math.Min(page, Steps.Length - 1)));
-            if (w._fakeOthers != null && w._page == 4)
+            if (variant == "stuck" && w._page == 4)
+            {
+                w._p4FailSince = DateTime.Now.AddMinutes(-2);
+                w.RenderTun(new CoreCheck.Readiness { Service = true, Tun = false, Port = true }, w._fakeOthers);
+            }
+            else if (variant == "stuck" && w._page == 5) w.DeployDone(3);
+            if (variant == "stuck" && (w._page == 4 || w._page == 5))
+            {
+                Control help = w._page == 4 ? w._p4Help : w._p5Help;
+                w.Shown += (s, e) => ((ScrollableControl)w._pages[w._page]).ScrollControlIntoView(help);
+            }
+            else if (w._fakeOthers != null && w._page == 4)
                 w.RenderTun(new CoreCheck.Readiness { Service = true, Tun = true, Port = true, EgressDetail = "超时" }, w._fakeOthers);
             w.Shown += (s, e) => w.ActiveControl = null; // no focused box with its text selected in screenshots
             return w;
@@ -292,8 +307,54 @@ namespace ClashGuard
 
         StatusLine CheckLine(int width = 0)
         {
-            var l = new StatusLine(width > 0 ? width : _cw - Ui.Px(32), Theme.Strong) { AutoHide = false, Margin = Ui.Pad(0, 4, 0, 4) };
+            var l = new StatusLine(width > 0 ? width : _cw - Ui.Px(32), Theme.Strong) { AutoHide = false, Margin = Ui.Pad(0, 4, 0, 4), QuietTail = true, TailFont = Theme.Body };
             return l;
+        }
+
+        /// <summary>
+        /// 一直过不去: export the diagnostics zip (to the desktop) right here, for whoever helps with
+        /// the setup. Hidden until the page's step fails, or keeps failing.
+        /// </summary>
+        Control HelpBox(int width)
+        {
+            var box = new FlowLayoutPanel
+            {
+                AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Visible = false,
+                Margin = Ui.Pad(0, 14, 0, 0),
+            };
+            var line = new StatusLine(width) { AutoHide = false, QuietTail = true, TailFont = Theme.Small, Margin = Ui.Pad(0, 0, 0, 6) };
+            line.Set(Mark.Info, "一直过不去？导出诊断包，发给帮你部署的人\n他能从包里看到卡在哪一步。包里没有节点密码和地址，公网 IP 只留前两段。");
+            box.Controls.Add(line);
+            var export = Btn("导出诊断包", null, ButtonKind.Secondary, Theme.GlyphPackage);
+            var reveal = Btn("在文件夹中显示", null, ButtonKind.Ghost, Theme.GlyphFolder);
+            reveal.Visible = false;
+            var result = new StatusLine(width - Ui.Px(24)) { Margin = Ui.Pad(24, 6, 0, 0) };
+            result.Set(null, "");
+            string zip = null;
+            export.Click += (s, e) =>
+            {
+                if (_app == null) { result.Set(Mark.Ok, "已保存到桌面：ClashGuard-diagnostics-preview.zip"); return; }
+                Cursor = Cursors.WaitCursor;
+                try
+                {
+                    zip = _app.ExportDiagnosticsZip();
+                    result.Set(Mark.Ok, "已保存到桌面：" + Path.GetFileName(zip));
+                    export.Text = "再导出一份";
+                    reveal.Visible = true;
+                }
+                catch (Exception ex)
+                {
+                    App.Log("diagnostics failed: " + ex);
+                    result.Set(Mark.Fail, "导出失败：" + ex.Message);
+                }
+                finally { Cursor = Cursors.Default; }
+            };
+            reveal.Click += (s, e) => { if (zip != null) Shell.RevealInExplorer(zip); };
+            FlowLayoutPanel row = Row(export, reveal);
+            row.Margin = Ui.Pad(24, 0, 0, 0);
+            box.Controls.Add(row);
+            box.Controls.Add(result);
+            return box;
         }
 
         static FlowLayoutPanel Row(params Control[] cs)
@@ -379,8 +440,9 @@ namespace ClashGuard
                     ? "配置已经写进 Clash Verge，但断网保护还没开启，真实 IP 还没有保护。\n下次打开 ClashGuard 会回到这里，从「服务和 TUN」接着做，不用重新填节点。"
                     : "还没部署完，ClashGuard 现在还不能保护这台电脑。\n下次打开 ClashGuard 会回到这里接着做" +
                       (typed ? "（填了的节点信息还没写进配置，到时要重新粘贴）" : "") + "。";
-                DialogResult r = MessageBox.Show(this, what + "\n\n先关掉部署向导吗？",
-                    "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                DialogResult r = Dialog.Show(this, what,
+                    "ClashGuard · 先关掉部署向导吗？", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2,
+                    "关掉向导", "继续部署");
                 if (r != DialogResult.Yes) { e.Cancel = true; return; }
             }
             base.OnFormClosing(e);
@@ -495,12 +557,12 @@ namespace ClashGuard
         /// <summary>「关掉它们」 / 「清掉系统代理」 on the welcome page.</summary>
         void StopOthers()
         {
-            if (_preview) { MessageBox.Show(this, "预览模式不执行任何操作（关掉其他代理软件）。", "ClashGuard"); return; }
+            if (_preview) { Dialog.Show(this, "预览模式不执行任何操作（关掉其他代理软件）。", "ClashGuard"); return; }
             List<string> left = CoreCheck.StopOtherProxyClients();
             // With TUN on, v2rayN / sing-box run as administrator: end them with one UAC prompt.
             if (left.Count > 0 && CoreCheck.KillElevated(left)) left = CoreCheck.StopOtherProxyClients();
             if (left.Count > 0)
-                MessageBox.Show(this,
+                Dialog.Show(this,
                     string.Join("、", left) + " 还在运行（是用管理员权限开的，没能关掉）。\n\n" +
                     "在它的托盘图标上（v2rayN 是右下角的 V 字图标）右键 →「退出」。关掉后这一页会自动打勾。",
                     "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Information);
@@ -665,8 +727,10 @@ namespace ClashGuard
             _p3Install.Margin = Ui.Pad(0, 4, 0, 4);
             what.Add(_p3Install);
             _p3Status = new StatusLine(what.ContentWidth) { Margin = Ui.Pad(0, 10, 0, 0) };
+            _p3Help = HelpBox(what.ContentWidth);
             _p3Status.Set(null, "");
             what.Add(_p3Status);
+            what.Add(_p3Help);
             p.Controls.Add(what);
             return p;
         }
@@ -690,6 +754,7 @@ namespace ClashGuard
         void Status3(string text, bool? ok)
         {
             _p3Status.Set(ok == null ? Mark.Wait : Marks.Of(ok), text);
+            if (ok != false) _p3Help.Visible = false;
         }
 
         void DeletePending()
@@ -744,14 +809,15 @@ namespace ClashGuard
             Process[] gui = Process.GetProcessesByName("clash-verge");
             if (gui.Length > 0)
             {
-                DialogResult r = MessageBox.Show(this,
+                DialogResult r = Dialog.Show(this,
                     "写配置前需要先退出 Clash Verge（装了服务的话，内核和网络不受影响）。\n现在退出吗？",
-                    "ClashGuard", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+                    "ClashGuard", MessageBoxButtons.OKCancel, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1,
+                    "退出 Clash Verge", "取消");
                 if (r != DialogResult.OK)
                 {
                     foreach (Process p in gui) p.Dispose();
                     DeletePending();
-                    FailInstall("已取消：Clash Verge 还开着。");
+                    FailInstall("已取消：Clash Verge 还开着。", false);
                     return;
                 }
                 foreach (Process p in gui)
@@ -776,21 +842,22 @@ namespace ClashGuard
                 }
                 else
                 {
-                    FailInstall(note + "写入没成功（退出码 " + (code.HasValue ? code.Value.ToString() : "无") + "），看执行窗口里的报错。");
+                    FailInstall(note + "写入没成功（退出码 " + (code.HasValue ? code.Value.ToString() : "无") + "）。执行窗口里有具体报错，改好后再点一次「检查并写入」。");
                 }
             });
             if (!started)
             {
                 DeletePending();
-                FailInstall("没能开始写入（另一个操作还在运行？）。");
+                FailInstall("没能开始写入：另一个操作还在运行。等它跑完再点一次「检查并写入」。", false);
             }
         }
 
-        void FailInstall(string message)
+        void FailInstall(string message, bool help = true)
         {
             _busy = false;
             _p3Install.Enabled = true;
             Status3(message, false);
+            _p3Help.Visible = help;
             UpdateButtons();
         }
 
@@ -836,6 +903,8 @@ namespace ClashGuard
             _p4Hint = new StatusLine(checks.ContentWidth) { Margin = Ui.Pad(0, 8, 0, 0) };
             _p4Hint.Set(null, "");
             checks.Add(_p4Hint);
+            _p4Help = HelpBox(checks.ContentWidth);
+            checks.Add(_p4Help);
             p.Controls.Add(checks);
             return p;
         }
@@ -859,23 +928,38 @@ namespace ClashGuard
         void RenderTun(CoreCheck.Readiness r, List<string> others)
         {
             bool[] ok = { r.Service, r.Tun, r.Port, r.Rules, r.Egress };
+            // What to do, under the first check that failed only: the later ones mostly fail because of it.
+            string[] fix =
+            {
+                "在 Clash Verge：设置 → 虚拟网卡模式 → 安装服务，弹出 UAC 时点「是」。",
+                "在 Clash Verge 设置里打开「虚拟网卡模式」开关。刚装完服务的话，要再打开一次。",
+                "Clash Verge 没打开，或者内核还没启动：点上面的「打开 Clash Verge」，等它启动完。",
+                "第一次下载要几十秒，先等一会儿。一直没有的话，在 Clash Verge「规则」页手动更新。",
+                UsesJumps
+                    ? "多半是节点信息不对：在 Clash Verge「代理」页看 Jump 组节点的延迟。要改节点，点「上一步」回到「节点信息」重新写入。"
+                    : "在 Clash Verge「代理」页看 Overseas 组住宅的延迟。一直不通，多半是服务商不支持从你的网络直连住宅（跨境 SOCKS5 常被干扰），可以回到「连接方式」改用链式代理，或者先用直连（只走跳板）。",
+            };
+            bool told = false;
             for (int i = 0; i < ok.Length; i++)
             {
                 string name = _p4Names[i];
                 if (i == 4 && !r.Egress && r.EgressDetail.Length > 0) name += "：" + r.EgressDetail;
+                if (!ok[i] && !told)
+                {
+                    name += "\n" + (others.Count > 0 ? string.Join("、", others) + " 还在运行，占着网络。按下面的提示先关掉它。" : fix[i]);
+                    told = true;
+                }
                 SetCheck(_p4Checks[i], ok[i], name);
             }
             string hint = "";
             if (!r.All && others.Count > 0)
                 hint = string.Join("、", others) + " 还在运行，它的虚拟网卡和系统代理会抢走 Clash Verge 的网络，规则集下载不了、外网也不通。" +
                        "在它的托盘图标上右键 →「退出」（v2rayN 是右下角的 V 字图标），或者点「上一步」回到第 1 步点「关掉它们」。";
-            else if (!r.Service || !r.Tun) hint = "服务或 TUN 还没好：按上面 1-3 步在 Clash Verge 里操作。装完服务后要再打开一次「虚拟网卡模式」开关。";
-            else if (!r.Egress)
-                hint = UsesJumps
-                    ? "外网不通，多半是节点信息不对：在 Clash Verge「代理」页看 Jump 组节点的延迟。改节点就回到「节点信息」那一步重新写入。"
-                    : "外网不通：在 Clash Verge「代理」页看 Overseas 组住宅的延迟。只用住宅一直不通，多半是服务商不支持从你的网络直接连住宅（跨境 SOCKS5 常被干扰），可以回到「连接方式」改用链式代理，或者先用直连（只走跳板）。";
-            else if (!r.Rules) hint = "规则集第一次下载要几十秒。一直没有的话，在 Clash Verge「规则」页手动更新 rule providers。";
             _p4Hint.Set(hint.Length > 0 ? Mark.Info : Mark.None, hint);
+            // Still failing after 45 seconds of checks: offer the diagnostics.
+            if (r.All) _p4FailSince = null;
+            else if (_p4FailSince == null) _p4FailSince = DateTime.Now;
+            _p4Help.Visible = !r.All && (DateTime.Now - _p4FailSince.Value).TotalSeconds >= 45;
             _p4Ok = r.All;
             UpdateButtons();
         }
@@ -893,9 +977,11 @@ namespace ClashGuard
             _p5Deploy = Btn("开始部署", (s, e) => Deploy(), ButtonKind.Primary, Theme.GlyphShield);
             _p5Deploy.Margin = Ui.Pad(0, 8, 0, 4);
             what.Add(_p5Deploy);
-            _p5Status = new StatusLine(what.ContentWidth) { Margin = Ui.Pad(0, 10, 0, 0) };
+            _p5Status = new StatusLine(what.ContentWidth) { Margin = Ui.Pad(0, 10, 0, 0), QuietTail = true };
             _p5Status.Set(null, "");
             what.Add(_p5Status);
+            _p5Help = HelpBox(what.ContentWidth);
+            what.Add(_p5Help);
             p.Controls.Add(what);
             return p;
         }
@@ -906,29 +992,36 @@ namespace ClashGuard
             _p5Deploy.Enabled = false;
             UpdateButtons();
             _p5Status.Set(Mark.Wait, "正在部署，进度看执行窗口…");
-            bool started = Run(ScriptAction.On(ModeArg), code =>
-            {
-                _busy = false;
-                _p5Deploy.Enabled = true;
-                if (code == 0)
-                {
-                    _deployed = true;
-                    _p5Status.Set(Mark.Ok, "部署完成，验收 1-8、12 全部通过。");
-                    UpdateButtons();
-                    Go(6);
-                    return;
-                }
-                if (code == null) _p5Status.Set(Mark.Warn, "没有开始（UAC 里没点「是」）。可以再点一次「开始部署」。");
-                else _p5Status.Set(Mark.Fail, "没有全部成功（退出码 " + code + "）。看执行窗口里标红的项和 FAIL 行。\n只是个别验收没过的话，保护本身可能已经开着，可以在主界面确认；修好后可以再点一次。");
-                UpdateButtons();
-            });
+            _p5Help.Visible = false;
+            bool started = Run(ScriptAction.On(ModeArg), DeployDone);
             if (!started)
             {
                 _busy = false;
                 _p5Deploy.Enabled = true;
-                _p5Status.Set(Mark.Warn, "没能开始（另一个操作还在运行？）。");
+                _p5Status.Set(Mark.Warn, "没能开始：另一个操作还在运行\n等它跑完（看执行窗口），再点一次「开始部署」。");
                 UpdateButtons();
             }
+        }
+
+        void DeployDone(int? code)
+        {
+            _busy = false;
+            _p5Deploy.Enabled = true;
+            if (code == 0)
+            {
+                _deployed = true;
+                _p5Status.Set(Mark.Ok, "部署完成，验收 1-8、12 全部通过。");
+                UpdateButtons();
+                Go(6);
+                return;
+            }
+            if (code == null) _p5Status.Set(Mark.Warn, "没有开始：管理员确认（UAC）里没点「是」\n再点一次「开始部署」，弹出确认时点「是」。");
+            else
+            {
+                _p5Status.Set(Mark.Fail, "部署没有全部成功（退出码 " + code + "）\n执行窗口里标红的就是没过的那一项。只是个别验收没过的话，保护可能已经开着，可以在主界面确认；改好后再点一次「开始部署」。");
+                _p5Help.Visible = true;
+            }
+            UpdateButtons();
         }
 
         // ------------------------------------------------------------ 6. done

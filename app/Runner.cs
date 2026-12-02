@@ -333,7 +333,7 @@ namespace ClashGuard
             if (_running && _action.MustNotInterrupt)
             {
                 e.Cancel = true;
-                MessageBox.Show(this, "脚本还在改防火墙，中途停下可能导致断网。请等它跑完。", "ClashGuard",
+                Dialog.Show(this, "脚本还在改防火墙，中途停下可能导致断网。请等它跑完。", "ClashGuard",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }

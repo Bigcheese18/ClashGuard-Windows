@@ -42,7 +42,7 @@ Set-Content -LiteralPath $ops -Encoding UTF8 -Value @(
 )
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir 'ui-main.png')), 'good')
+Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir 'ui-main.png')), 'good', '1140x1270')
 Invoke-Preview @('--preview-nodes', (Q $sampleYaml), (Q (Join-Path $OutDir 'ui-nodes.png')), (Q $ops))
 Invoke-Preview @('--preview-wizard', '2', (Q (Join-Path $OutDir 'ui-wizard.png')))
 Invoke-Preview @('--preview-run', (Q (Join-Path $OutDir 'ui-runner.png')), 'pass')

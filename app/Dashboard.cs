@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq;
 using System.Windows.Forms;
 
 namespace ClashGuard
@@ -178,6 +180,7 @@ namespace ClashGuard
         Mark[] _linkMarks = new Mark[0];
         string[] _linkNotes = new string[0];
         string _leak;
+        string _jump, _res; // the nodes in use, shown under the map
         readonly Timer _timer = new Timer { Interval = 40 };
         float _phase = 0.3f;
 
@@ -208,13 +211,27 @@ namespace ClashGuard
             Invalidate();
         }
 
+        /// <summary>The jump and residential node in use (either may be null; both null: nothing shown).</summary>
+        public void SetHops(string jump, string residential)
+        {
+            if (jump == _jump && residential == _res) return;
+            _jump = jump;
+            _res = residential;
+            Height = HeightNeeded();
+            Invalidate();
+        }
+
+        bool HasHops { get { return _jump != null || _res != null; } }
+        int ChipH { get { return Ui.Px(24); } }
+
         int TopRoom { get { return _leak != null ? Ui.Px(40) : Ui.Px(6); } }
         int D { get { return Ui.Px(46); } }
         static int LineH(Font f) { return TextRenderer.MeasureText("中", f).Height; }
 
         int HeightNeeded()
         {
-            return TopRoom + D + Ui.Px(12) + LineH(Theme.Strong) + Ui.Px(2) + LineH(Theme.Body) + LineH(Theme.Small) + Ui.Px(4);
+            return TopRoom + D + Ui.Px(12) + LineH(Theme.Strong) + Ui.Px(2) + LineH(Theme.Body) + LineH(Theme.Small) + Ui.Px(4) +
+                   (HasHops ? Ui.Px(14) + ChipH : 0);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -274,6 +291,56 @@ namespace ClashGuard
                 y += bh;
                 TextRenderer.DrawText(g, s.Line2, Theme.Small, new Rectangle(tx, y, tw, sh), Theme.Muted, one);
             }
+            if (HasHops) DrawHops(g);
+        }
+
+        /// <summary>正在用  [跳板 · name] → [住宅 · name], centered under the map.</summary>
+        void DrawHops(Graphics g)
+        {
+            const TextFormatFlags one = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            var parts = new List<Tuple<string, Color, Color>>();
+            if (_jump != null) parts.Add(Tuple.Create("跳板 · " + Short(_jump), Theme.Info, Theme.InfoSoft2));
+            if (_res != null) parts.Add(Tuple.Create("住宅 · " + Short(_res), Theme.GoodText, Theme.GoodSoft2));
+            if (_jump != null && _res == null) parts.Add(Tuple.Create("直连，不经过住宅", Theme.Muted, Theme.Hover));
+            string label = "正在用";
+            int h = ChipH, gap = Ui.Px(8), arrow = Ui.Px(14), padX = Ui.Px(12);
+            var widths = new List<int>();
+            int total = TextRenderer.MeasureText(label, Theme.Small, new Size(int.MaxValue, int.MaxValue), one).Width + gap;
+            foreach (var p in parts)
+            {
+                int w = TextRenderer.MeasureText(p.Item1, Theme.Small, new Size(int.MaxValue, int.MaxValue), one).Width + padX * 2;
+                widths.Add(w);
+                total += w;
+            }
+            total += (parts.Count - 1) * (arrow + gap * 2);
+            int x = Math.Max(0, (Width - total) / 2), y = Height - h - Ui.Px(2);
+            int lw = total - widths.Sum() - (parts.Count - 1) * (arrow + gap * 2);
+            TextRenderer.DrawText(g, label, Theme.Small, new Rectangle(x, y, lw, h), Theme.Faint, one | TextFormatFlags.VerticalCenter);
+            x += lw;
+            for (int i = 0; i < parts.Count; i++)
+            {
+                if (i > 0)
+                {
+                    // a drawn arrow (the text arrow is full width in this font); none before the 直连 note
+                    float cy = y + h / 2f, x0 = x + gap, x1 = x0 + arrow, head = Ui.Px(4);
+                    if (!(parts[i].Item2 == Theme.Muted))
+                        using (var pen = new Pen(Theme.Faint, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                        {
+                            g.DrawLine(pen, x0, cy, x1, cy);
+                            g.DrawLines(pen, new[] { new PointF(x1 - head, cy - head), new PointF(x1, cy), new PointF(x1 - head, cy + head) });
+                        }
+                    x += arrow + gap * 2;
+                }
+                var r = new Rectangle(x, y, widths[i], h);
+                Theme.FillRound(g, r, h / 2, parts[i].Item3);
+                TextRenderer.DrawText(g, parts[i].Item1, Theme.Small, r, parts[i].Item2, one | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                x += widths[i];
+            }
+        }
+
+        static string Short(string name)
+        {
+            return name.Length <= 28 ? name : name.Substring(0, 27) + "…";
         }
 
         void DrawFlow(Graphics g, float x0, float x1, float cy, int index)

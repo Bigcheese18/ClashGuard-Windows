@@ -56,6 +56,14 @@ namespace ClashGuard
         public IpType Type;     // ip-api.com on the overseas exit; looked up again when that IP changes
         public IpPure Pure;     // IPPure on the overseas exit; same schedule as Type
         public IpTrust Trust;   // ip.net.coffee's Claude trust score for the overseas exit; same schedule
+        public RouteInfo Route; // the nodes in use, read with the exits; null when unknown
+    }
+
+    /// <summary>The nodes overseas traffic goes through now, by name.</summary>
+    sealed class RouteInfo
+    {
+        public string Jump;         // the jump node in use; null with 只用住宅
+        public string Residential;  // the residential node in use; null with 直连 (只走跳板)
     }
 
     /// <summary>What ip-api.com says about the IP a request came from (the overseas exit).</summary>
@@ -171,6 +179,30 @@ namespace ClashGuard
     static class Probe
     {
         public const int WatchdogStaleMinutes = 5;
+
+        /// <summary>
+        /// Which jump and which residential node overseas traffic uses now: the groups from Clash
+        /// Verge's current profile (as 管理节点 reads it), the members from the running core.
+        /// Only reads; null when the profile or the core cannot tell.
+        /// </summary>
+        public static RouteInfo Route()
+        {
+            string err;
+            string path = ProfileEditor.CurrentProfilePath(out err);
+            if (path == null || !File.Exists(path)) return null;
+            ProfileEditor ed = ProfileEditor.Load(path);
+            if (ed.Problem != null || string.IsNullOrEmpty(ed.ExitGroup)) return null;
+            List<string> all;
+            string now = Verge.GroupNow(ed.ExitGroup, out all);
+            if (string.IsNullOrEmpty(now)) return null;
+            string jg = ed.JumpProblem == null ? ed.JumpGroup : null;
+            var r = new RouteInfo();
+            if (jg != null && now == jg) { r.Jump = Verge.GroupNow(jg, out all) ?? jg; return r; } // 直连: the jump group itself
+            if (ed.Jumps.Any(j => j.Name == now)) { r.Jump = now; return r; }                      // an old-style jump node in the exit group
+            r.Residential = now;
+            if (ed.Chain && jg != null) r.Jump = Verge.GroupNow(jg, out all);
+            return r;
+        }
 
         // ---------------------------------------------------------------- local
 

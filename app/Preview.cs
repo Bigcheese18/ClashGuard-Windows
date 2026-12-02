@@ -145,6 +145,8 @@ namespace ClashGuard
                     Overseas = new[] { new StunReply { Server = "stun.l.google.com:19302", Error = "无响应" }, new StunReply { Server = "stun.cloudflare.com:3478", Error = "无响应" } },
                 },
             };
+            x.Route = state == "jumponly" ? new RouteInfo { Jump = "HY2-Tokyo" } : new RouteInfo { Jump = "HY2-Tokyo", Residential = "US-Residential-NJ" };
+            History.PreviewEvents = SampleHistory(state);
             int streak = 0;
             switch (state)
             {
@@ -184,6 +186,7 @@ namespace ClashGuard
             }
             f.ClientSize = Ui.Size(w, h);
             f.PreviewHideIps(state == "hideip");
+            if (state == "update") f.PreviewUpdate(new Release { Tag = "v0.4.2", Version = new Version(0, 4, 2) });
             string notice = state == "ipchange"
                 ? "14:05 海外出口 IP 变了：203.0.113.12（US）→ 203.0.113.45（US）\n不是你切换的话，先别登录重要账号：可能是住宅服务商换了 IP，或者在 Clash Verge 里选了别的节点。"
                 : null;
@@ -198,6 +201,7 @@ namespace ClashGuard
                 case "diag": open = () => f.OpenDiagnostics(false); break;
                 case "help": open = () => f.OpenHelp(); break;
                 case "settings": open = () => f.OpenSettings(); break;
+                case "end": open = f.PreviewScrollToEnd; break;
             }
             if (web)
             {
@@ -208,10 +212,65 @@ namespace ClashGuard
             return Shot(f, png, open);
         }
 
+        /// <summary>A day of sample history: a night's sleep, two short cuts, an exit change and a switch.</summary>
+        static System.Collections.Generic.List<HistoryEvent> SampleHistory(string state)
+        {
+            DateTime n = DateTime.Now;
+            Func<double, string, string, HistoryEvent> at = (h, k, a) => new HistoryEvent { Time = n.AddHours(-h), Kind = k, Arg = a ?? "" };
+            var list = new System.Collections.Generic.List<HistoryEvent>
+            {
+                at(30, "start", null), at(29.9, "ok", null),
+                at(19, "sleep", null), at(11.5, "start", null), at(11.49, "ok", null),
+                at(9.2, "cut", null), at(9.15, "ok", null),
+                at(6.4, "exit", "switched"),
+                at(4.1, "exit", ""),
+                at(2.05, "cut", null), at(1.98, "ok", null),
+            };
+            if (state == "leak") { list.Add(at(0.3, "leak", null)); }
+            if (state == "new") list.Clear();
+            return list;
+        }
+
         /// <summary>ClashGuard.exe --preview-run &lt;png&gt; [running|pass|fail|off]</summary>
         public static int Runner(string png, string state)
         {
             return Shot(RunnerForm.Preview(state), png);
+        }
+
+        /// <summary>ClashGuard.exe --preview-dialog &lt;png&gt; [off|close|info|error]: the themed message box with sample text.</summary>
+        public static int Dialog(string png, string kind)
+        {
+            DialogForm f;
+            switch (kind)
+            {
+                case "close":
+                    f = new DialogForm("这些改动还没生效：\n• 新增住宅「美国 住宅 2」\n• 出口方式改成链式代理", "ClashGuard · 不保存就关闭吗？",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2, "不保存，关闭", "返回");
+                    break;
+                case "update":
+                    var r = new Release { Tag = "v0.4.2", Notes = "## 新功能\n- **一键更新**：有新版本时在左边和托盘菜单提示\n- 部署向导卡住时可以直接导出诊断包\n- 深色界面，概览改成线路图\n\n## 修复\n- 直连（只走跳板）部署时不再要求住宅" };
+                    f = new DialogForm("现在是 0.4.1。这次的改动：\n" + Updater.Summary(r) + "\n\n会从 GitHub 下载新版，校验后替换程序文件夹里的文件，再自动重新打开 ClashGuard，大约半分钟。断网保护一直有效，节点和设置都会保留。",
+                        "ClashGuard · 更新到 v0.4.2？", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, "下载并更新", "以后再说");
+                    break;
+                case "info":
+                    f = new DialogForm("已在桌面创建「ClashGuard 恢复网络」。\n断网且托盘打不开时双击它，在管理员确认里点「是」。", "ClashGuard",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, null, null);
+                    break;
+                case "error":
+                    f = new DialogForm("ClashGuard 出错了：未将对象引用设置到对象的实例。\n\n详情记在 C:\\Users\\me\\AppData\\Roaming\\ClashGuard\\app.log\n断网保护本身不受影响（它由系统计划任务维持）。",
+                        "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Error, MessageBoxDefaultButton.Button1, null, null);
+                    break;
+                default:
+                    f = new DialogForm(
+                        "关闭以后，代理一旦断开，所有程序会直接用你的真实 IP 上网，不会再自动断网。\n\n" +
+                        "• 接下来会弹管理员确认（UAC），点「是」后马上开始执行，中途不能停。\n" +
+                        "• 关完如果发现点错了，执行窗口里有「重新开启保护」，大约 1-2 分钟恢复。\n\n" +
+                        "只是上不了网的话，先试试打开 Clash Verge 等 1 分钟。",
+                        "ClashGuard · 确定要关闭断网保护吗？", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
+                        "关闭保护", "先不关");
+                    break;
+            }
+            return Shot(f, png);
         }
 
         /// <summary>ClashGuard.exe --preview-menu &lt;png&gt;: the tray menu items on a white strip.</summary>

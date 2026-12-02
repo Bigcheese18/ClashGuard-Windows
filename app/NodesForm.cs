@@ -772,13 +772,14 @@ namespace ClashGuard
 
         bool ConfirmJumpOnly()
         {
-            return MessageBox.Show(this,
-                "直连：本机 → 跳板 → 网站，不连住宅。\n\n" +
+            return Dialog.Show(this,
+                "本机 → 跳板 → 网站，不连住宅。\n\n" +
                 "• 网站看到的是跳板服务器的 IP（一般是机房 IP，不是住宅 IP），看重 IP 的网站和账号可能会受影响\n" +
                 "• 用哪个跳板，在「跳板节点」里选（就是现在标着「正在用」的那个）\n" +
                 "• 住宅都还在，选「链式代理」再点「保存并生效」就切回去\n\n" +
-                "断网保护全程开着，不会漏出真实 IP。确定吗？",
-                "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+                "断网保护全程开着，不会漏出真实 IP。",
+                "ClashGuard · 切换到直连？", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
+                "切到直连", "取消") == DialogResult.Yes;
         }
 
         /// <summary>
@@ -1087,14 +1088,14 @@ namespace ClashGuard
             if (!Pending || _busy) return;
             if (_preview)
             {
-                MessageBox.Show(this, "预览模式不写入。改动：\n• " + string.Join("\n• ", PendingItems()), "ClashGuard");
+                Dialog.Show(this, "预览模式不写入。改动：\n• " + string.Join("\n• ", PendingItems()), "ClashGuard");
                 return;
             }
             // Only a jump or exit picked: the profile stays as it is.
             if (!_ed.Dirty) { ApplySwitches(); return; }
             if (_ed.ChangedOnDisk())
             {
-                MessageBox.Show(this,
+                Dialog.Show(this,
                     "配置文件刚刚被别的程序改过（比如在 Clash Verge 里编辑过）。\n为了不把那些改动覆盖掉，这次没有保存。\n\n点「撤销改动」重新读取配置，再改一次。",
                     "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
@@ -1318,9 +1319,10 @@ namespace ClashGuard
             string what = !o.Loaded
                 ? "Clash Verge 在 " + WaitSeconds + " 秒内没有加载新配置。"
                 : "新配置已加载，但 " + WaitSeconds + " 秒内外网一直不通（" + o.Detail + "）。";
-            DialogResult r = MessageBox.Show(this,
+            DialogResult r = Dialog.Show(this,
                 what + "\n断网保护一直开着，不会漏出真实 IP，只是现在海外网站可能打不开。\n\n要恢复成修改前的配置吗？（推荐）",
-                "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1);
+                "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1,
+                "恢复修改前的配置", "保留现在的");
             if (r != DialogResult.Yes)
             {
                 Done(false, what + "\n保留了新配置。修改前的配置备份在 " + Path.GetFileName(backup) + "。");
@@ -1367,14 +1369,15 @@ namespace ClashGuard
         {
             if (_busy && e.CloseReason == CloseReason.UserClosing)
             {
-                MessageBox.Show(this, "正在保存和检查，等它结束再关。", "ClashGuard");
+                Dialog.Show(this, "正在保存和检查，等它结束再关。", "ClashGuard");
                 e.Cancel = true;
                 return;
             }
             if (Pending && !_preview && e.CloseReason == CloseReason.UserClosing)
             {
-                DialogResult r = MessageBox.Show(this, "有改动还没生效：\n• " + string.Join("\n• ", PendingItems()) + "\n\n不保存直接关闭吗？",
-                    "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+                DialogResult r = Dialog.Show(this, "这些改动还没生效：\n• " + string.Join("\n• ", PendingItems()),
+                    "ClashGuard · 不保存就关闭吗？", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2,
+                    "不保存，关闭", "返回");
                 if (r != DialogResult.Yes) { e.Cancel = true; return; }
             }
             base.OnFormClosing(e);

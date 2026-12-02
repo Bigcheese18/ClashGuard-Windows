@@ -46,6 +46,12 @@ namespace ClashGuard
             // line ("<ip> <country> <0|1 switching in 管理节点>") and writes one event per line.
             if (args.Length >= 3 && args[0] == "--exit-watch") return ExitWatchTest(args[1], args[2]);
 
+            // ClashGuard.exe --update-selftest <outdir>: the whole update path against the latest release,
+            // whatever its version: check, download, verify, unpack, and copy it over this folder once
+            // this process exits; the copied exe then renders --preview-glyphs into <outdir>\started.png.
+            // For a scratch copy of the program only (it replaces the folder it runs from).
+            if (args.Length >= 2 && args[0] == "--update-selftest") return UpdateSelfTest(args[1]);
+
             // ClashGuard.exe --preview-nodes <profile.yaml> [<out.png> [ops.txt]]: the node manager
             // without the tray; never writes. With a png path it renders one screenshot and exits.
             if (args.Length >= 2 && args[0] == "--preview-nodes") return PreviewNodes(args);
@@ -82,11 +88,13 @@ namespace ClashGuard
 
             // Screenshots with sample data (nothing runs): --preview-status <png> [state] [WxH] (states in Previews.Status),
             // --preview-run <png> [running|pass|fail|off], --preview-menu <png>, --preview-glyphs <png>.
-            if (args.Length >= 2 && (args[0] == "--preview-status" || args[0] == "--preview-run" || args[0] == "--preview-menu" || args[0] == "--preview-glyphs"))
+            if (args.Length >= 2 && (args[0] == "--preview-status" || args[0] == "--preview-run" || args[0] == "--preview-menu" || args[0] == "--preview-glyphs" ||
+                                     args[0] == "--preview-dialog"))
             {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 string state = args.Length >= 3 ? args[2] : "";
+                if (args[0] == "--preview-dialog") return Previews.Dialog(args[1], state);
                 if (args[0] == "--preview-status")
                     return Previews.Status(args[1], state, args.Length >= 4 ? args[3] : null, args.Length >= 5 ? args[4] : null, args.Length >= 6 ? args[5] : null);
                 if (args[0] == "--preview-run") return Previews.Runner(args[1], state);
@@ -341,14 +349,39 @@ namespace ClashGuard
             }
         }
 
+        static int UpdateSelfTest(string outDir)
+        {
+            var sb = new System.Text.StringBuilder();
+            try
+            {
+                Release r = Updater.Latest();
+                sb.AppendLine("tag=" + r.Tag + " version=" + r.Version + " newer=" + Updater.IsNewer(r));
+                sb.AppendLine("zip=" + r.ZipName + " size=" + r.ZipSize + " sha256=" + (r.Sha256 ?? "(none)"));
+                sb.AppendLine("summary:\n" + Updater.Summary(r));
+                string why = Updater.CannotReplace();
+                sb.AppendLine("cannotReplace=" + (why ?? "null"));
+                string folder = Updater.Download(r, (got, total) => { }, () => false);
+                sb.AppendLine("unpacked=" + folder);
+                if (why == null) Updater.Apply(folder, r, "--preview-glyphs \"" + Path.Combine(outDir, "started.png") + "\"");
+                sb.AppendLine("applied=" + (why == null));
+                File.WriteAllText(Path.Combine(outDir, "selftest.txt"), sb.ToString(), new System.Text.UTF8Encoding(false));
+                return 0;
+            }
+            catch (Exception e)
+            {
+                File.WriteAllText(Path.Combine(outDir, "selftest.txt"), sb + "\nERROR " + e, new System.Text.UTF8Encoding(false));
+                return 1;
+            }
+        }
+
         static void Crash(Exception e)
         {
             App.Log("crash: " + e);
             try
             {
-                MessageBox.Show("ClashGuard 出错了：" + (e == null ? "未知错误" : e.Message) + "\n\n详情记在 " + App.LogPath +
+                Dialog.Show((e == null ? "未知错误" : e.Message) + "\n\n详情记在 " + App.LogPath +
                                 "\n断网保护本身不受影响（它由系统计划任务维持）。",
-                    "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    "ClashGuard · ClashGuard 出错了", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             catch { }
         }

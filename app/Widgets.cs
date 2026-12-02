@@ -610,6 +610,8 @@ namespace ClashGuard
         public Color? TextColor;
         /// <summary>Lines after the first in gray: the result first, the details under it.</summary>
         public bool QuietTail;
+        /// <summary>The font of the gray lines (default: the head's).</summary>
+        public Font TailFont;
 
         public StatusLine(int width, Font font = null)
         {
@@ -650,7 +652,7 @@ namespace ClashGuard
         {
             string head, tail;
             int tw = width - TextLeft;
-            int th = Split(out head, out tail) ? TextHeight(head, Font, tw) + TextHeight(tail, Font, tw) : TextHeight(Text, Font, tw);
+            int th = Split(out head, out tail) ? TextHeight(head, Font, tw) + TextHeight(tail, TailFont ?? Font, tw) : TextHeight(Text, Font, tw);
             return Math.Max(th, _mark == Mark.None || Text.Length == 0 ? th : MarkSize) + Ui.Px(2);
         }
 
@@ -670,7 +672,7 @@ namespace ClashGuard
             }
             DrawWrapped(g, head, Font, Enabled ? c : Theme.Faint, r);
             int hh = TextHeight(head, Font, r.Width);
-            DrawWrapped(g, tail, Font, Enabled ? Theme.Muted : Theme.Faint, new Rectangle(r.X, r.Y + hh, r.Width, Math.Max(0, r.Height - hh)));
+            DrawWrapped(g, tail, TailFont ?? Font, Enabled ? Theme.Muted : Theme.Faint, new Rectangle(r.X, r.Y + hh, r.Width, Math.Max(0, r.Height - hh)));
         }
     }
 
