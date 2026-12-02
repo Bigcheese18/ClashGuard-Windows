@@ -32,6 +32,11 @@ $cases = [ordered]@{
         'residential=192.0.2.5:1080')
     'chain-vmess-ws-tls' = @('mode=chain', "jump=vmess://$vmess", 'residential=socks5://a:b@192.0.2.5:1080')
     'direct-domain' = @('mode=direct', 'residential=socks5://u%40x:pw@res.example.com:1080')
+    # 只用跳板: no residential yet; Overseas holds the Jump group.
+    'jump-only' = @(
+        'mode=jump',
+        'jump=hysteria2://p%40ss:word@hy.example.com:443/?sni=hy.example.com&obfs=salamander&obfs-password=ob#HY2%20Tokyo',
+        "jump=vless://11111111-2222-3333-4444-555555555555@203.0.113.10:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=$reality&sid=ab12&type=tcp#VLESS-R")
     'same-names-get-suffix' = @(
         'mode=chain',
         'jump=hysteria2://a@one.example.com:443#Jump',
@@ -43,6 +48,9 @@ $mustFail = [ordered]@{
     'bad-uuid' = @('mode=chain', 'jump=vless://nope@h.example.com:443?security=reality&pbk=x', 'residential=192.0.2.5:1080:a:b')
     'user-without-pass' = @('mode=direct', 'residential=192.0.2.5:1080:onlyuser')
     'chain-without-jump' = @('mode=chain', 'residential=192.0.2.5:1080:a:b')
+    'jump-without-jump' = @('mode=jump')
+    'jump-with-residential' = @('mode=jump', 'jump=hysteria2://a@one.example.com:443#H', 'residential=192.0.2.5:1080:a:b')
+    'direct-without-residential' = @('mode=direct')
 }
 
 if ($Core) {
@@ -81,6 +89,11 @@ foreach ($k in $cases.Keys) {
     if ($k -like 'chain*' -or $k -like 'same*') {
         if ($text -notmatch 'dialer-proxy: "Jump"') { Write-Host "FAIL $k : no dialer-proxy"; $fail++; continue }
     } elseif ($text -match 'dialer-proxy') { Write-Host "FAIL $k : direct has dialer-proxy"; $fail++; continue }
+    if ($k -eq 'jump-only' -and ($text -match 'ResidentialSOCKS5' -or
+        $text -notmatch '(?m)^  - name: "Overseas"\r?\n    type: select\r?\n    proxies:\r?\n      - "Jump"\r?\n(?!      - )' -or
+        $text -match 'IP-CIDR,[^,]+/32,Jump' -or $text -notmatch '\(jump-only\)')) {
+        Write-Host "FAIL $k : residential left, or Overseas is not just the Jump group"; $fail++; continue
+    }
     if ($k -eq 'same-names-get-suffix' -and ($text -notmatch 'name: "Jump-2"' -or $text -notmatch 'name: "Jump-3"')) {
         Write-Host "FAIL $k : reserved/duplicate names not renamed"; $fail++; continue
     }
@@ -131,6 +144,14 @@ if (Test-Path $chainYaml) {
     [IO.File]::WriteAllText($noUdpYaml, $t, (New-Object Text.UTF8Encoding($false)))
 }
 # The layout an earlier dev build wrote for "use a jump directly": jump nodes listed in the exit group one by one.
+# Deployed with 只用跳板 (no residential), and the same without the dead node: not a ClashGuard profile then.
+$jumpYaml = Join-Path $work 'jump-only.yaml'
+$noDeadYaml = Join-Path $work 'jump-only-no-dead.yaml'
+if (Test-Path $jumpYaml) {
+    $t = (Get-Content $jumpYaml -Raw -Encoding UTF8) -replace '(?m)^      - "Dead"\r?\n', ''
+    if ($t -match '      - "Dead"') { throw 'could not build the no-dead-node fixture' }
+    [IO.File]::WriteAllText($noDeadYaml, $t, (New-Object Text.UTF8Encoding($false)))
+}
 $legacyYaml = Join-Path $work 'chain-legacy-jump-members.yaml'
 if (Test-Path $chainYaml) {
     $t = (Get-Content $chainYaml -Raw -Encoding UTF8) -replace '(      - "ResidentialSOCKS5"\r?\n)', ('$1' + "      - `"HY2 Tokyo`"`n      - `"VLESS-R`"`n")
@@ -186,6 +207,26 @@ $edits = [ordered]@{
     'edit-remove-exit-jump-group' = @($chainYaml, @('jump-only=1', 'remove-exit=Jump'), @('exitMembers=ResidentialSOCKS5 jumpOnly=no$'))
     'edit-cn-jump-only' = @($cnYaml, @('jump-only=1'),
         @('mode=chain', 'exits=[^(,]+\(192\.x\.x\.77:8476\)$', 'exitMembers=[^,]+,[^,]+ jumpOnly=yes$', 'routes=192\.x\.x\.77\(exit\)$'))
+    # Deployed with 只用跳板: read without a residential, then a residential added (through the jump, used after the save).
+    'edit-jumpdeploy-read' = @($jumpYaml, @('check'),
+        @('mode=jump', 'exits=$', 'exitMembers=Jump jumpOnly=yes$', 'jumpGroup=Jump$', 'jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),Dead\(dead\)$',
+          'routes=$', 'groups=Jump,Overseas$', 'udpGuard=ok$', 'changes=0$'))
+    'edit-jumpdeploy-add-exit' = @($jumpYaml, @('add-exit=192.0.2.5:1080:user1:pw'),
+        @('mode=chain', 'exitName=ResidentialSOCKS5$', 'exits=ResidentialSOCKS5\(192\.x\.x\.5:1080\)$', 'exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$',
+          'routes=192\.x\.x\.5\(exit\)$', 'proxies=HY2 Tokyo,VLESS-R,ResidentialSOCKS5,Dead$'))
+    'edit-jumpdeploy-add-two-exits' = @($jumpYaml, @('add-exit=192.0.2.5:1080:user1:pw', 'add-exit=203.0.113.70:2080'),
+        @('exits=ResidentialSOCKS5\(192\.x\.x\.5:1080\),ResidentialSOCKS5-2\(203\.x\.x\.70:2080\)$', 'exitMembers=ResidentialSOCKS5,ResidentialSOCKS5-2,Jump jumpOnly=yes$'))
+    'edit-jumpdeploy-add-remove-exit' = @($jumpYaml, @('add-exit=192.0.2.5:1080:user1:pw', 'remove-exit=ResidentialSOCKS5'),
+        @('mode=jump', 'exitMembers=Jump jumpOnly=yes$', 'routes=192\.x\.x\.5$', 'proxies=HY2 Tokyo,VLESS-R,Dead$'))
+    'edit-jumpdeploy-add-exit-to-direct' = @($jumpYaml, @('add-exit=192.0.2.5:1080:user1:pw', 'to-direct=1'),
+        @('mode=direct', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$', 'proxies=ResidentialSOCKS5$', 'groups=Overseas$'))
+    'edit-jumpdeploy-add-exit-only-off' = @($jumpYaml, @('add-exit=192.0.2.5:1080:user1:pw', 'jump-only=0'),
+        @('mode=chain', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$'))
+    'edit-jumpdeploy-jumps-routes' = @($jumpYaml, @('add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ', 'remove-jump=HY2 Tokyo', 'add-route=203.0.113.9'),
+        @('mode=jump', 'jumps=VLESS-R\(vless\),TJ\(trojan\),Dead\(dead\)$', 'routes=203\.x\.x\.9$'))
+    'edit-cn-jumpdeploy-via-remove-exit' = @($cnYaml, @('jump-only=1', ('remove-exit=' + [regex]::Unescape('住宅SOCKS5')), 'add-exit=203.0.113.80:7000:a:b'),
+        @('mode=chain', 'exits=住宅\(203\.x\.x\.80:7000\)$', 'exitMembers=住宅,跳板 jumpOnly=yes$', 'routes=192\.x\.x\.77,203\.x\.x\.80\(exit\)$'))
+    'edit-jump-only-remove-last-exit' = @($chainYaml, @('jump-only=1', 'remove-exit=ResidentialSOCKS5'), @('mode=jump', 'exitMembers=Jump jumpOnly=yes$'))
     # The earlier dev build's layout: still read, converted by jump-only=1, cleaned up by to-direct.
     'edit-legacy-read' = @($legacyYaml, @('check'), @('exitMembers=ResidentialSOCKS5,HY2 Tokyo,VLESS-R jumpOnly=no legacy=HY2 Tokyo,VLESS-R$'))
     'edit-legacy-convert' = @($legacyYaml, @('jump-only=1'), @('exitMembers=ResidentialSOCKS5,Jump jumpOnly=yes$', 'changes=2$'))
@@ -219,6 +260,11 @@ $editMustFail = [ordered]@{
     'edit-jump-only-off-none' = @($chainYaml, @('jump-only=0'))
     'edit-replace-jump-group' = @($chainYaml, @('jump-only=1', 'replace-exit=Jump | 203.0.113.71:3080:u4:p4'))
     'edit-udp-guard-twice' = @($chainYaml, @('udp-guard=1'))
+    'edit-jumpdeploy-only-off' = @($jumpYaml, @('jump-only=0'))
+    'edit-jumpdeploy-to-direct' = @($jumpYaml, @('to-direct=1'))
+    'edit-jumpdeploy-replace-exit' = @($jumpYaml, @('exit=192.0.2.5:1080:a:b'))
+    'edit-jumpdeploy-last-jump' = @($jumpYaml, @('remove-jump=HY2 Tokyo', 'remove-jump=VLESS-R'))
+    'edit-group-without-dead-node' = @($noDeadYaml, @('check'))
 }
 foreach ($k in $edits.Keys) {
     $c = $edits[$k]

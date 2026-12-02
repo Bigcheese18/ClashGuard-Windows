@@ -8,9 +8,9 @@
 用户发给 AI 的话（模板）：
 
 > 请按 https://github.com/Bigcheese18/ClashGuard-Windows 仓库里的 AI_DEPLOY.md，在这台 Windows 11 上部署 ClashGuard。
-> 连接方式：链式代理 / 直连（不写的话 AI 会先问）
-> 跳板节点：`<分享链接或 host/port/密码>`（直连不用填）
-> 住宅 SOCKS5：`<host:port:user:pass>`
+> 连接方式：链式代理 / 直连（只走跳板）/ 只用住宅（不写的话 AI 会先问）
+> 跳板节点：`<分享链接或 host/port/密码>`（只用住宅不用填）
+> 住宅 SOCKS5：`<host:port:user:pass>`（直连不用填）
 > 部署完跑 acceptance.ps1（1-8、12）和 disruptive.ps1（9-11），把 12 项结果用表格给我。
 
 ---
@@ -46,7 +46,7 @@ Set-Location $repo
 - **成功判据**：`$repo\scripts\deploy.ps1` 存在。
 - **失败时**：GitHub 连不上（全新电脑在国内常见）→ **【停：问用户】** 请用户临时开手机热点/已有代理，或手动下载 zip 放到 `$repo`。
 
-然后读一遍：`README.md`、本文件、`docs/architecture.md`、`config/guard.example.yaml`（链式代理模板）、`config/guard.direct.example.yaml`（直连模板）。
+然后读一遍：`README.md`、本文件、`docs/architecture.md`、`config/guard.example.yaml`（链式代理模板）、`config/guard.direct.example.yaml`（只用住宅模板）。
 
 ## 第 1 步：环境体检（只读，不改任何东西）
 
@@ -76,22 +76,25 @@ Get-ScheduledTask -TaskName 'ClashGuard*' -ErrorAction SilentlyContinue
 >
 > **A. 链式代理（推荐）**：本机 → 跳板节点 → 住宅 SOCKS5 → 网站。需要跳板节点 + 住宅 SOCKS5。住宅服务商只看到跳板的 IP；本地网络只看到你在连跳板节点。
 >
-> **B. 直连**：本机 → 住宅 SOCKS5 → 网站。只需要住宅 SOCKS5，前提是服务商支持从你的网络直接连。SOCKS5 本身不加密：账号密码和你访问的域名会明文经过本地网络，住宅服务商能看到你的真实 IP，跨境 SOCKS5 也更容易被干扰、断流。
+> **C. 只用住宅（不用跳板）**：本机 → 住宅 SOCKS5 → 网站。只需要住宅 SOCKS5，前提是服务商支持从你的网络直接连住宅。SOCKS5 本身不加密：账号密码和你访问的域名会明文经过本地网络，住宅服务商能看到你的真实 IP，跨境 SOCKS5 也更容易被干扰、断流。
 >
-> 不确定服务商支不支持直连，就选 A。你选 A 还是 B？
+> **B. 直连（只走跳板，不用住宅）**：本机 → 跳板节点 → 网站。只需要跳板节点，网站看到的是跳板的 IP（一般是机房 IP，不是住宅 IP）。断网保护照样有效；以后有了住宅，在 ClashGuard「管理节点」里加上就变成 A，不用重新部署。
+>
+> 不确定就选 A；还没买住宅，选 B。你选哪个？
 
 | 选择 | 模板 | 需要的信息 | `$mode`（第 6 步用） |
 |---|---|---|---|
 | A 链式代理 | `config/guard.example.yaml` | 跳板节点 + 住宅 SOCKS5 | `chain` |
-| B 直连 | `config/guard.direct.example.yaml` | 只要住宅 SOCKS5 | `direct` |
+| B 直连 | `config/guard.example.yaml`，按第 4 步删掉住宅 | 只要跳板节点 | `jump` |
+| C 只用住宅 | `config/guard.direct.example.yaml` | 只要住宅 SOCKS5 | `direct` |
 
 记下选择：
 
 ```powershell
-$mode = 'chain'   # 用户选 B 时改成 'direct'
+$mode = 'chain'   # 用户选 B（直连）时改成 'jump'，选 C（只用住宅）时改成 'direct'
 ```
 
-然后确认信息，用户需要提供（直连没有跳板那一行）：
+然后确认信息，用户需要提供（B 没有住宅那一行，C 没有跳板那一行）：
 
 | 项 | 必需字段 |
 |---|---|
@@ -137,11 +140,12 @@ Test-Path "$env:APPDATA\io.github.clash-verge-rev.clash-verge-rev"
 
 ## 第 4 步：生成并安装 profile
 
-1. 按第 2 步的选择复制模板到 `$env:TEMP\guard.yaml`（链式代理：`config\guard.example.yaml`；直连：`config\guard.direct.example.yaml`），用第 2 步的信息替换**所有** `<...>`：
+1. 按第 2 步的选择复制模板到 `$env:TEMP\guard.yaml`（链式代理：`config\guard.example.yaml`；只用住宅：`config\guard.direct.example.yaml`；直连也用链式代理模板），用第 2 步的信息替换**所有** `<...>`：
    - `<JUMP_NODE_1>`/`<JUMP_NODE_2>`（仅链式代理）：节点显示名（自己起，例如 `HY2-Tokyo`），proxies 和 `Jump` 组里要一致。
-   - `<RESIDENTIAL_IP>`：住宅服务器的 IP。如果住宅 host 是域名，把整行 `IP-CIDR,<RESIDENTIAL_IP>/32,...,no-resolve` 换成 `DOMAIN,<住宅域名>,Jump`（直连模板里是 `DIRECT`）。
+   - `<RESIDENTIAL_IP>`：住宅服务器的 IP。如果住宅 host 是域名，把整行 `IP-CIDR,<RESIDENTIAL_IP>/32,...,no-resolve` 换成 `DOMAIN,<住宅域名>,Jump`（只用住宅模板里是 `DIRECT`）。
    - 链式代理不要删 `Dead` 节点（验收 9 要用）；两种模板都不要改组名 `Jump`/`Overseas`，不要改规则顺序。
-   - 直连模板里住宅**没有** `dialer-proxy`，不要加；链式代理模板里的 `dialer-proxy: "Jump"` 不要删。
+   - 只用住宅模板里住宅**没有** `dialer-proxy`，不要加；链式代理模板里的 `dialer-proxy: "Jump"` 不要删。
+   - 选 B（直连）：用链式代理模板，只填跳板；然后删掉整个 `ResidentialSOCKS5` 节点（`- name: "ResidentialSOCKS5"` 和它下面缩进的几行），`Overseas` 组的成员从 `"ResidentialSOCKS5"` 改成 `"Jump"`（组里只剩这一项），再删掉 `IP-CIDR,<RESIDENTIAL_IP>/32,Jump,no-resolve` 这条规则。`Jump` 组和里面的 `Dead` 节点都要留着。以后加住宅用 ClashGuard「管理节点」→「住宅出口」→「添加为新出口」。
 2. 自检（只输出数量，不输出内容）：
 
    ```powershell
@@ -185,8 +189,9 @@ curl.exe --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.goo
 - **成功判据**：五项全部满足。
 - **失败时**：
   - 服务不是 Running / 没有 Meta → 用户没装服务或没开 TUN，请用户再操作一次。
-  - 不是 204 → 节点信息错了。看 Clash Verge「代理」页里 `Jump` 组节点延迟（直连看 `Overseas` 组住宅延迟）；改 `%TEMP%\guard.yaml` 后回第 4 步。直连一直不通，多半是服务商不支持从你的网络直接连：**【停：问用户】**是否改用链式代理。
+  - 不是 204 → 节点信息错了。看 Clash Verge「代理」页里 `Jump` 组节点延迟（只用住宅看 `Overseas` 组住宅延迟）；改 `%TEMP%\guard.yaml` 后回第 4 步。只用住宅一直不通，多半是服务商不支持从你的网络直接连住宅：**【停：问用户】**是否改用链式代理。
   - ruleset 没有 → 规则集下载失败（`cdn.jsdelivr.net` 不通），在 Clash Verge「规则」页手动更新 rule providers。
+  - ruleset 没有**而且**不是 204，同时第 1 步看到 v2rayN / sing-box / xray 还在运行（`Get-NetAdapter` 里还有 `singbox_tun` 是 Up，系统代理指向 `127.0.0.1:10808` 之类）→ 别的代理软件的虚拟网卡和系统代理抢走了流量，Clash Verge 根本没在用。部署脚本到第 6 步才会停掉它们，所以这一步会一直过不去。**【停：问用户】**请用户在 v2rayN 托盘图标上右键 →「退出」（或者经用户同意后 `Get-Process v2rayN, sing-box, xray -ErrorAction SilentlyContinue | Stop-Process -Force`，以管理员运行的要用管理员 PowerShell），然后重新检查。
 
 ## 第 6 步：一键部署（需要管理员）
 
@@ -213,7 +218,7 @@ Get-Content "$repo\scripts\acceptance.log" -Tail 15
 
 ## 第 7 步：破坏性验收 9-11（需要管理员，约 2-5 分钟）
 
-依次测试 11（退 GUI）、9（链式代理：跳板切到 `Dead`；直连：没有跳板，临时加一条防火墙 Block 挡住住宅服务器地址，测完删掉）、10（停 `clash_verge_service` 让 TUN 消失）。脚本自己识别连接方式，不用传参。9/10 期间断网，每项结束都会自动恢复。
+依次测试 11（退 GUI）、9（链式代理：跳板切到 `Dead`；只用住宅：没有跳板，临时加一条防火墙 Block 挡住住宅服务器地址，测完删掉）、10（停 `clash_verge_service` 让 TUN 消失）。脚本自己识别连接方式，不用传参。9/10 期间断网，每项结束都会自动恢复。
 
 ```powershell
 $p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList @(
@@ -238,7 +243,7 @@ ClashGuard 部署完成
 | 1 | 规则模式/TUN/自启/IPv6 off/strict-route | PASS | |
 | ... 共 11 行 ... |
 
-- 连接方式：链式代理 / 直连
+- 连接方式：链式代理 / 直连 / 只用住宅
 - 海外出口：<国家/ISP>   国内直连：中国
 - 关杀开关：管理员运行  C:\Program Files\ClashGuard\off.ps1
 - 回到部署前：管理员运行  C:\Program Files\ClashGuard\restore.ps1
@@ -268,6 +273,6 @@ Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList '-NoProfile','-Exec
 
 - 不要把 `guard.yaml`、`profiles/`、`clash-verge.yaml`、任何 `.log`、备份目录提交到 git 或上传到任何地方。
 - 不要在终端、日志、聊天里打印节点密码、UUID、REALITY 公钥、住宅账号密码、真实 IP 全文。
-- 不要在用户选好连接方式（链式代理 / 直连）、确认节点信息之前写 profile；用户没选直连时，不要替用户改成直连，也不要去掉 `dialer-proxy`；不要在 TUN 起来之前跑 `deploy.ps1` 或 `killswitch_install.ps1`。
+- 不要在用户选好连接方式（链式代理 / 直连 / 只用住宅）、确认节点信息之前写 profile；用户没选只用住宅时，不要替用户改成只用住宅，也不要去掉 `dialer-proxy`；不要在 TUN 起来之前跑 `deploy.ps1` 或 `killswitch_install.ps1`。
 - 不要跳过 preflight，不要自己用 `Set-NetFirewallProfile` 设默认 Block，也不要手动删 `ClashGuard` 防火墙规则（顺序错会断网，用 `off.ps1`）。
 - 不要修改 `scripts/` 里的脚本来“绕过”某个失败；把失败原因报告给用户。

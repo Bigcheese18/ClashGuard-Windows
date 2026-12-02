@@ -137,14 +137,14 @@ namespace ClashGuard
         static readonly Dictionary<int, string> TestNames = new Dictionary<int, string>
         {
             { 1, "Clash Verge 设置：规则模式、TUN、开机自启、IPv6 关" },
-            { 2, "兜底规则走海外组，正在用的是住宅出口" },
-            { 3, "国内网站直连" },
+            { 2, "兜底规则走海外组，出口是住宅（或直连跳板）" },
+            { 3, "国内网站不走代理" },
             { 4, "多个海外查询源看到同一个海外 IP" },
             { 5, "DNS 不泄漏（fake-ip、无 AAAA、DoH 走海外）" },
-            { 6, "直接访问 1.1.1.1 也走住宅出口" },
+            { 6, "直接访问 1.1.1.1 也走海外出口" },
             { 7, "杀开关安装日志没有失败" },
             { 8, "防火墙阻断、放行规则、自愈任务都在" },
-            { 9, "出口挂掉时海外失败、不回落直连" },
+            { 9, "出口挂掉时海外失败、不会绕过代理" },
             { 10, "停掉代理服务后普通程序被拦" },
             { 11, "退出 Clash Verge 界面不泄漏" },
             { 12, "海外 UDP（WebRTC、QUIC）不漏真实 IP" },
@@ -204,7 +204,7 @@ namespace ClashGuard
             if (Height > wa.Height - Ui.Px(20)) Height = Math.Max(MinimumSize.Height, wa.Height - Ui.Px(20));
 
             // header: what runs, and how it is going
-            _header = new Panel { Dock = DockStyle.Top, BackColor = Theme.Surface, Height = Ui.Px(76) };
+            _header = new Panel { Dock = DockStyle.Top, BackColor = Theme.Rail, Height = Ui.Px(76) };
             _mark = new MarkBox { Location = new Point(Ui.Px(20), Ui.Px(18)), Size = Ui.Size(28, 28) };
             _title = new Label { Text = action.Title, AutoSize = true, Font = Theme.H2, Location = new Point(Ui.Px(62), Ui.Px(16)) };
             _status = new Label { Text = action.Running, AutoSize = true, ForeColor = Theme.Muted, UseMnemonic = false };
@@ -241,9 +241,10 @@ namespace ClashGuard
             _log = new TextBox
             {
                 Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true,
-                Font = new Font("Consolas", 9f), BackColor = Theme.Surface, ForeColor = Color.FromArgb(55, 65, 81), BorderStyle = BorderStyle.None,
+                Font = new Font("Consolas", 9f), BackColor = Theme.Surface, ForeColor = Theme.Text2, BorderStyle = BorderStyle.None,
                 TabStop = false, // focus would select the whole log
             };
+            Theme.DarkScroll(_log);
             _tests.TabStop = false;
             logCard.Controls.Add(_log);
             body.Controls.Add(logCard);
@@ -483,7 +484,7 @@ namespace ClashGuard
             _mark.Mark = mark;
             _title.Text = _action.Title + (ok ? "：完成" : code == null ? "：没有开始" : "：没有全部成功");
             _status.Text = message;
-            _status.ForeColor = ok ? Theme.Text : code == null ? Theme.Muted : Color.FromArgb(153, 27, 27);
+            _status.ForeColor = ok ? Theme.Text : code == null ? Theme.Muted : Theme.BadText;
             LayoutHeader();
             _close.Enabled = true;
             _diag.Visible = code != null && !ok;
@@ -531,7 +532,7 @@ namespace ClashGuard
             }
             _tests.EndUpdate();
             _testsTitle.Text = "验收结果 · 通过 " + pass + " 项" + (fail > 0 ? "，失败 " + fail + " 项" : "");
-            _testsTitle.ForeColor = fail > 0 ? Theme.Bad : Theme.Text;
+            _testsTitle.ForeColor = fail > 0 ? Theme.BadText : Theme.Text;
             _testsCard.Visible = true;
             FitTests();
         }

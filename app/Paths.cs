@@ -12,6 +12,8 @@ namespace ClashGuard
 
         public static string OffScript { get { return Path.Combine(GuardDir, "off.ps1"); } }
         public static string RestoreScript { get { return Path.Combine(GuardDir, "restore.ps1"); } }
+        /// <summary>Left by 恢复到部署前 (restore.ps1); with no off.ps1 it means the user undid the deployment.</summary>
+        public static string RestoreLog { get { return Path.Combine(GuardDir, "restore.log"); } }
         public static string WatchdogScript { get { return Path.Combine(GuardDir, "watchdog.ps1"); } }
         public static string OffFlag { get { return Path.Combine(GuardDir, "off.flag"); } }
         public static string WatchdogLog { get { return Path.Combine(GuardDir, "watchdog.log"); } }

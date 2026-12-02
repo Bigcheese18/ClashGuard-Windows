@@ -86,7 +86,7 @@ namespace ClashGuard
             if (Height > wa.Height - Ui.Px(20)) Height = Math.Max(MinimumSize.Height, wa.Height - Ui.Px(20));
 
             int cw = Ui.Px(640);
-            var header = new Panel { Dock = DockStyle.Top, Height = Ui.Px(78), BackColor = Theme.Surface };
+            var header = new Panel { Dock = DockStyle.Top, Height = Ui.Px(78), BackColor = Theme.Rail };
             _lbTitle = new Label { Text = "管理节点", AutoSize = true, Font = Theme.Title, Location = new Point(Ui.Px(20), Ui.Px(12)) };
             header.Controls.Add(_lbTitle);
             _lbInfo = new Label
@@ -115,8 +115,8 @@ namespace ClashGuard
             _lbModeTitle = Ui.Text("出口方式（选好后点「保存并生效」）", mw, Theme.Text, Ui.Pad(0, 10, 0, 6), Theme.Strong);
             mode.Add(_lbModeTitle);
             int half = (mw - Ui.Px(10)) / 2;
-            _rbVia = Choice("经过住宅", "本机 → 跳板 → 住宅 → 网站\n网站看到的是住宅 IP", half, (s, e) => UseMode(false, true));
-            _rbOnly = Choice("只用跳板", "本机 → 跳板 → 网站\n网站看到的是跳板的 IP", half, (s, e) => UseMode(true, true));
+            _rbVia = Choice("链式代理", "本机 → 跳板 → 住宅 → 网站\n网站看到的是住宅 IP", half, (s, e) => UseMode(false, true));
+            _rbOnly = Choice("直连", "本机 → 跳板 → 网站\n不用住宅，网站看到的是跳板的 IP", half, (s, e) => UseMode(true, true));
             _rbVia.Margin = Ui.Pad(0, 0, 10, 4);
             _rbOnly.Margin = Ui.Pad(0, 0, 0, 4);
             _modeRow = Row(_rbVia, _rbOnly);
@@ -181,7 +181,7 @@ namespace ClashGuard
             _body.Controls.Add(routes);
 
             // bottom: what 保存并生效 will do (or the result), and the buttons
-            _bottom = new Panel { Dock = DockStyle.Bottom, Height = Ui.Px(120), BackColor = Theme.Surface };
+            _bottom = new Panel { Dock = DockStyle.Bottom, Height = Ui.Px(120), BackColor = Theme.Rail };
             _bottom.Controls.Add(new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Theme.Border });
             _lbStatus = new Callout(cw) { Margin = Padding.Empty };
             _btnClose = Btn("关闭", (s, e) => Close(), ButtonKind.Ghost);
@@ -490,7 +490,7 @@ namespace ClashGuard
         /// <summary>An exit-group member for messages.</summary>
         string ExitLabel(string name)
         {
-            return IsJumpOnly(name) ? "「只用跳板」" : "住宅「" + name + "」";
+            return IsJumpOnly(name) ? "「直连」（只走跳板）" : "住宅「" + name + "」";
         }
 
         /// <summary>A jump or exit picked, waiting for 保存并生效.</summary>
@@ -555,8 +555,8 @@ namespace ClashGuard
             if (_liveState == 0) return "正在读取现在用的线路…";
             if (_liveState == 2 || _liveNow == null) return "连不上 Clash 内核，看不出现在用的线路（Clash Verge 开着吗？）";
             known = true;
-            if (!_ed.Chain) return "现在用的线路（直连，没有跳板）：";
-            if (IsJumpOnly(_liveNow)) return "现在用的线路（只用跳板，不连住宅，网站看到的是跳板的 IP）：";
+            if (!_ed.Chain) return "现在用的线路（只用住宅，没有跳板）：";
+            if (IsJumpOnly(_liveNow)) return "现在用的线路（直连，不连住宅，网站看到的是跳板的 IP）：";
             return "现在用的线路：";
         }
 
@@ -567,9 +567,10 @@ namespace ClashGuard
             {
                 _lbInfo.Text = _ed.Problem != null
                     ? "这个配置没法在这里改：" + _ed.Problem + "\n（" + Path.GetFileName(_path) + "）"
-                    : "配置文件 " + Path.GetFileName(_path) + " · " + (_ed.Chain ? "链式代理（本机 → 跳板 → 住宅）" : "直连（本机 → 住宅）") +
+                    : "配置文件 " + Path.GetFileName(_path) + " · " +
+                      (_ed.NoResidential ? "直连（本机 → 跳板 → 网站，还没有住宅）" : _ed.Chain ? "链式代理（本机 → 跳板 → 住宅）" : "只用住宅（本机 → 住宅，没有跳板）") +
                       " · 改动点「保存并生效」才会用上";
-                _lbInfo.ForeColor = _ed.Problem != null ? Theme.Bad : Theme.Muted;
+                _lbInfo.ForeColor = _ed.Problem != null ? Theme.BadText : Theme.Muted;
             }
             _body.Enabled = ok;
 
@@ -581,7 +582,7 @@ namespace ClashGuard
             bool jumpsOk = chain && _ed.JumpProblem == null;
             bool known;
             _lbPath.Text = PathNote(out known);
-            _lbPath.ForeColor = known ? Theme.Muted : _liveState == 2 ? Theme.Warn : Theme.Muted;
+            _lbPath.ForeColor = known ? Theme.Muted : _liveState == 2 ? Theme.WarnText : Theme.Muted;
             _lbPath.Visible = _lbPath.Text.Length > 0;
             if (known) _routeNow.Set(Hops(_liveNow, _liveJumpNow));
             _routeNow.Visible = known;
@@ -602,6 +603,11 @@ namespace ClashGuard
             _modeRow.Visible = _lbModeTitle.Visible = jumpsOk;
             _rbOnly.Checked = only;
             _rbVia.Checked = !only && ok && pick != null && _ed.Exits.Any(x => x.Name == pick);
+            // Deployed with 「只用跳板」: 经过住宅 waits for a residential.
+            string via = ok && _ed.Exits.Count == 0
+                ? "本机 → 跳板 → 住宅 → 网站\n还没有住宅：先在下面「住宅出口」里加一个"
+                : "本机 → 跳板 → 住宅 → 网站\n网站看到的是住宅 IP";
+            if (_rbVia.Description != via) _rbVia.Description = via;
             int jsel = _lstJumps.SelectedIndex;
             _lstJumps.BeginUpdate();
             _lstJumps.Items.Clear();
@@ -616,7 +622,7 @@ namespace ClashGuard
             _lstJumps.EndUpdate();
             if (direct)
             {
-                _lbJumpHelp.Text = "现在是直连，没有跳板。粘贴一个跳板的分享链接，点「改成链式代理」再保存，就变成 本机 → 跳板 → 住宅。";
+                _lbJumpHelp.Text = "现在是只用住宅，没有跳板。粘贴一个跳板的分享链接，点「改成链式代理」再保存，就变成 本机 → 跳板 → 住宅。";
                 _lbJumpHelp.ForeColor = Theme.Muted;
                 _lbJumpAdd.Text = "跳板分享链接";
                 _btnAddJump.Text = "改成链式代理";
@@ -625,7 +631,7 @@ namespace ClashGuard
             {
                 // Only a problem is shown here; the route and 「正在用」 say the rest.
                 _lbJumpHelp.Text = ok && _ed.JumpProblem != null ? _ed.JumpProblem : "";
-                _lbJumpHelp.ForeColor = Theme.Bad;
+                _lbJumpHelp.ForeColor = Theme.BadText;
                 _lbJumpAdd.Text = "添加跳板：粘贴分享链接";
                 _btnAddJump.Text = "添加";
             }
@@ -643,6 +649,7 @@ namespace ClashGuard
                 }
             if (sel >= 0 && sel < _lstExits.Items.Count) _lstExits.SelectedIndex = sel;
             else if (_lstExits.Items.Count == 1) _lstExits.SelectedIndex = 0;
+            _lstExits.EmptyText = ok && _ed.JumpOnlyOption ? "还没有住宅出口，现在是直连（只走跳板）。在下面粘贴住宅，点「添加为新出口」" : "还没有住宅出口";
             _lstExits.EndUpdate();
 
             _lstRoutes.BeginUpdate();
@@ -680,9 +687,11 @@ namespace ClashGuard
             _btnRemoveJump.Enabled = jumps && j != null && !j.Dead;
             _btnAddJump.Enabled = jumps || (ok && !_ed.Chain);
             _tbJump.Enabled = _btnAddJump.Enabled;
-            _rbVia.Enabled = _rbOnly.Enabled = jumps;
+            _rbOnly.Enabled = jumps;
+            _rbVia.Enabled = jumps && _ed.Exits.Count > 0;
             _btnUseExit.Enabled = ok && x != null && (x.InUse ? _switchExitAfterSave != null : x.Name != _switchExitAfterSave);
-            _btnRemoveExit.Enabled = ok && x != null && _ed.Exits.Count > 1;
+            // The last residential may go when 「只用跳板」 is there to fall back on.
+            _btnRemoveExit.Enabled = ok && x != null && (_ed.Exits.Count > 1 || _ed.JumpOnlyOption);
             _btnAddExit.Enabled = ok;
             _btnExit.Enabled = ok && (x != null || _ed.Exits.Count == 1);
             _btnRemoveRoute.Enabled = ok && r != null && !r.IsExit;
@@ -764,10 +773,10 @@ namespace ClashGuard
         bool ConfirmJumpOnly()
         {
             return MessageBox.Show(this,
-                "只用跳板：本机 → 跳板 → 网站，不连住宅。\n\n" +
+                "直连：本机 → 跳板 → 网站，不连住宅。\n\n" +
                 "• 网站看到的是跳板服务器的 IP（一般是机房 IP，不是住宅 IP），看重 IP 的网站和账号可能会受影响\n" +
                 "• 用哪个跳板，在「跳板节点」里选（就是现在标着「正在用」的那个）\n" +
-                "• 住宅都还在，选「经过住宅」再点「保存并生效」就切回去\n\n" +
+                "• 住宅都还在，选「链式代理」再点「保存并生效」就切回去\n\n" +
                 "断网保护全程开着，不会漏出真实 IP。确定吗？",
                 "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
@@ -783,6 +792,7 @@ namespace ClashGuard
             if (!jumpOnly)
             {
                 if (_rbVia.Checked) return;
+                if (_ed.Exits.Count == 0) { SetHint(_hintMode, false, "还没有住宅：先在下面「住宅出口」里加一个"); return; }
                 bool liveVia = _liveState == 1 && _ed.Exits.Any(x => x.Name == _liveNow);
                 PickExit(liveVia ? _liveNow : (_lstExits.SelectedItem as ExitEntry ?? _ed.Exits[0]).Name);
                 return;
@@ -860,10 +870,15 @@ namespace ClashGuard
             try
             {
                 Residential r = LinkParser.ParseResidential(_tbExit.Text);
+                bool first = _ed.Exits.Count == 0;
                 string name = _ed.AddExit(r);
                 _addedExits.Add(name);
                 _tbExit.Clear();
-                SetHint(_hintExit, true, "已加入「" + name + "」，点「保存并生效」写进配置");
+                // The first residential of a 「只用跳板」 deploy is what it was added for: use it
+                // after the save (picking 「只用跳板」 again takes that back).
+                if (first) _switchExitAfterSave = name;
+                SetHint(_hintExit, true, "已加入「" + name + "」，点「保存并生效」写进配置" +
+                    (first ? "，保存后改成链式代理（本机 → 跳板 → 住宅 → 网站）" : ""));
             }
             catch (FormatException e) { SetHint(_hintExit, false, "认不出来：" + e.Message); }
             catch (Exception e) { SetHint(_hintExit, false, e.Message); }
@@ -881,7 +896,7 @@ namespace ClashGuard
                 _addedExits.Remove(x.Name);
                 if (_switchExitAfterSave == x.Name) _switchExitAfterSave = null;
                 SetHint(_hintExit, true, "已删除「" + x.Name + "」，点「保存并生效」写进配置" +
-                    (inUse ? "（保存后改用「" + _ed.Exits[0].Name + "」）" : ""));
+                    (!inUse ? "" : _ed.Exits.Count > 0 ? "（保存后改用「" + _ed.Exits[0].Name + "」）" : "（保存后改成直连，只走跳板）"));
             }
             catch (Exception e) { SetHint(_hintExit, false, e.Message); }
             Render();
@@ -1374,7 +1389,7 @@ namespace ClashGuard
         /// </summary>
         sealed class RepaintingFlowPanel : FlowLayoutPanel
         {
-            public RepaintingFlowPanel() { DoubleBuffered = true; ResizeRedraw = true; }
+            public RepaintingFlowPanel() { DoubleBuffered = true; ResizeRedraw = true; Theme.DarkScroll(this); }
 
             protected override void OnScroll(ScrollEventArgs se)
             {
@@ -1412,13 +1427,13 @@ namespace ClashGuard
                 if (eq < 0) continue;
                 string k = op.Substring(0, eq).Trim(), v = op.Substring(eq + 1).Trim();
                 if (k == "add-jump" || k == "to-chain") { _tbJump.Text = v; AddJump(); }
-                else if (k == "to-direct") { _ed.SwitchToDirect(); SetHint(_hintJump, true, "会改成直连，点「保存并生效」写进配置"); Render(); }
+                else if (k == "to-direct") { _ed.SwitchToDirect(); SetHint(_hintJump, true, "会改成只用住宅，点「保存并生效」写进配置"); Render(); }
                 else if (k == "jump-now")
                 {
                     // Pretend the core uses this jump-group member (screenshots only).
                     _liveJumpNow = v;
                     _liveJumps = _ed.Jumps.Select(j => j.Name).ToList();
-                    if (_liveState != 1) { _liveNow = _ed.ExitName; _liveExits = new List<string>(_ed.ExitMembers); _liveState = 1; }
+                    if (_liveState != 1) { _liveNow = _ed.ExitName ?? _ed.JumpGroup; _liveExits = new List<string>(_ed.ExitMembers); _liveState = 1; }
                     Render();
                 }
                 else if (k == "use-jump")

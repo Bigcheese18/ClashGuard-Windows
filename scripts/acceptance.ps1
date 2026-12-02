@@ -1,8 +1,9 @@
 ﻿param(
     [switch]$Disruptive,
     # chain = residential SOCKS5 through a jump (dialer-proxy); direct = the
-    # core dials the residential SOCKS5 itself. auto accepts either and logs it.
-    [ValidateSet('auto', 'chain', 'direct')][string]$Mode = 'auto',
+    # core dials the residential SOCKS5 itself; jump = 只用跳板, no residential yet
+    # (the exit group holds only the jump group). auto accepts any and logs it.
+    [ValidateSet('auto', 'chain', 'direct', 'jump')][string]$Mode = 'auto',
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge'
 )
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -129,8 +130,9 @@ Add-Result 1 $t1 ("mode=$ruleMode auto=$auto ipv6=$topIpv6 dnsIpv6=$dnsIpv6 tun=
 # Chained mode: routed through a jump (dialer-proxy). Direct mode: no
 # dialer-proxy. -Mode chain|direct makes the detected mode part of the check.
 # The group the residentials dial through may also be a member: that is the
-# node manager's 「只用跳板」 option (本机 → 跳板 → 网站). Having the option is
-# fine; using it fails this test, since overseas traffic then skips the residential.
+# node manager's 「只用跳板」 option (本机 → 跳板 → 网站), and a deploy without a
+# residential has only that member (the jump group holding the Dead node of
+# test 9). Using it passes with a note: sites then see the jump's IP.
 # Group/proxy names are not hardcoded, so both the Chinese profile and the
 # English config/guard*.example.yaml pass.
 $prof = $cfg
@@ -158,7 +160,17 @@ foreach ($m in $groupProxies) {
     $d = [regex]::Match((Get-YamlEntry $allProxies $m), '(?m)^\s*dialer-proxy:\s*["'']?([^"''\r\n]+?)["'']?\s*$').Groups[1].Value
     if ($d -and $d -ne 'DIRECT' -and $d -in $groupProxies -and (Get-YamlEntry $groupBlock $d)) { $jumpGroup = $d; break }
 }
-$resOk = @($groupProxies | Where-Object { $_ -ne $jumpGroup }).Count -ge 1
+# No residential yet: the one member is a group (not a proxy) with the dead node 127.0.0.1:1 in it.
+if (-not $jumpGroup -and $groupProxies.Count -eq 1 -and -not (Get-YamlEntry $allProxies $groupProxies[0])) {
+    $jg = Get-YamlEntry $groupBlock $groupProxies[0]
+    $jgBlock = [regex]::Match($jg, 'proxies:\s*([\s\S]*?)(?=\n\s*[a-z-]+:|\z)').Groups[1].Value
+    foreach ($x in @($jgBlock -split "`n" | Where-Object { $_ -match '^\s*-\s*' } | ForEach-Object { ($_ -replace '^\s*-\s*', '').Trim().Trim('"') })) {
+        $xe = Get-YamlEntry $allProxies $x
+        if ($xe -match '(?m)^\s*server:\s*"?127\.0\.0\.1"?\s*$' -and $xe -match '(?m)^\s*port:\s*1\s*$') { $jumpGroup = $groupProxies[0]; break }
+    }
+}
+$noResidential = $jumpGroup -and $groupProxies.Count -eq 1 -and $groupProxies[0] -eq $jumpGroup
+$resOk = $noResidential -or @($groupProxies | Where-Object { $_ -ne $jumpGroup }).Count -ge 1
 $resModes = @()
 foreach ($resName in $groupProxies) {
     if ($resName -eq $jumpGroup) { continue }
@@ -169,16 +181,16 @@ foreach ($resName in $groupProxies) {
 }
 $selectOk = ($groupProxies.Count -le 1) -or ($ov -match '(?m)^\s*type:\s*"?select')
 $sameWay = @($resModes | Select-Object -Unique).Count -le 1
-$exitMode = if ($resModes.Count -gt 0) { $resModes[0] } else { 'direct' }
+$exitMode = if ($noResidential) { 'jump' } elseif ($resModes.Count -gt 0) { $resModes[0] } else { 'direct' }
 $modeOk = ($Mode -eq 'auto') -or ($Mode -eq $exitMode)
 $inUse = if ($clashPipe -and $matchTarget -and $groupProxies.Count -gt 1) { Get-ClashNow $clashPipe $clashSecret $matchTarget } else { '' }
-$jumpOnlyInUse = $jumpGroup -and ($inUse -eq $jumpGroup)
-$t2 = ($matchTarget -ne '') -and $resOk -and $selectOk -and $sameWay -and $modeOk -and -not $jumpOnlyInUse
+$jumpOnlyInUse = $jumpGroup -and (($inUse -eq $jumpGroup) -or $noResidential)
+$t2 = ($matchTarget -ne '') -and $resOk -and $selectOk -and $sameWay -and $modeOk
 Add-Result 2 $t2 ("lastRule=" + $lastRule + " proxies=" + ($groupProxies -join ',') + " mode=$exitMode expected=$Mode" +
     $(if ($groupProxies.Count -gt 1) { " select=$selectOk sameWay=$sameWay" } else { '' }) +
     $(if ($jumpGroup) { " jumpOnlyOption=$jumpGroup" } else { '' }) +
     $(if ($inUse) { " inUse=$inUse" } else { '' }) +
-    $(if ($jumpOnlyInUse) { ' (只用跳板 in use: overseas traffic skips the residential; pick 经过住宅 in 管理节点)' } else { '' }))
+    $(if ($jumpOnlyInUse) { ' (直连, jump only: sites see the jump''s IP, not a residential; add or pick one under 管理节点 for 链式代理)' } else { '' }))
 
 # Test 3: domestic direct, myip shows a China address; core log proves DIRECT.
 $lc3 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
@@ -191,7 +203,7 @@ $log3 = (-not $clashPipe) -or (($eBaidu.Count -gt 0) -and ($eBaidu[0].Chain -mat
 $t3 = ($myip.Body -match '中国') -and ($baidu.Code -match '^(200|301|302)$') -and ($bili.Code -match '^(200|301|302)$') -and $log3
 Add-Result 3 $t3 ("myip=" + ($myip.Body -replace '\s+', ' ').Trim() + " baidu=" + $baidu.Code + " bili=" + $bili.Code + " log=" + $(if ($eBaidu.Count) { $eBaidu[0].Rule + '->' + $eBaidu[0].Chain } else { 'n/a' }))
 
-# Test 4: overseas endpoints all share one residential IP, outside CN/HK/MO.
+# Test 4: overseas endpoints all share one exit IP (residential, or the jump with 只用跳板), outside CN/HK/MO.
 $lc4 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
 $ipify = HttpBody 'https://api.ipify.org'
 $ipinfoIp = HttpBody 'https://ipinfo.io/ip'
@@ -232,7 +244,7 @@ $log5 = (-not $clashPipe) -or (($eDoh.Count -gt 0) -and ($eDoh[0].Chain -notmatc
 $t5 = $fake -and $noAaaa -and $doh -and $dohOk -and $log5
 Add-Result 5 $t5 ("rand=$rand A=" + (($dns | Where-Object IPAddress | Select-Object -ExpandProperty IPAddress) -join ',') + " fake=$fake noAaaa=$noAaaa doh=$doh dohStatus=$dohOk log=" + $(if ($eDoh.Count) { $eDoh[0].Rule + '->' + $eDoh[0].Chain } else { 'n/a' }))
 
-# Test 6: raw IP through TUN, egress is the residential IP, location not CN.
+# Test 6: raw IP through TUN, egress is the overseas exit IP (the residential, or the jump with 只用跳板), location not CN.
 $lc6 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
 $trace = HttpBody 'https://1.1.1.1/cdn-cgi/trace'
 $ev6 = if ($lc6) { $t = Read-ClashLogStream $lc6 5; $lc6.Dispose(); $t } else { '' }

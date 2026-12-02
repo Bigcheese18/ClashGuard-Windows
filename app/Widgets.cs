@@ -25,7 +25,7 @@ namespace ClashGuard
                 case Mark.Ok: return Theme.Good;
                 case Mark.Fail: return Theme.Bad;
                 case Mark.Warn: return Theme.Warn;
-                case Mark.Info: return Theme.Accent;
+                case Mark.Info: return Theme.Info;
                 default: return Theme.Faint;
             }
         }
@@ -37,12 +37,12 @@ namespace ClashGuard
                 case Mark.Ok: return Theme.GoodSoft;
                 case Mark.Fail: return Theme.BadSoft;
                 case Mark.Warn: return Theme.WarnSoft;
-                case Mark.Info: return Theme.AccentSoft;
+                case Mark.Info: return Theme.InfoSoft;
                 default: return Theme.Hover;
             }
         }
 
-        /// <summary>A filled circle with a white check / cross / bang / i; a gray ring for Wait.</summary>
+        /// <summary>A filled circle with a dark check / cross / bang / i; a gray ring for Wait.</summary>
         public static void Draw(Graphics g, Mark m, Rectangle r)
         {
             if (m == Mark.None) return;
@@ -58,8 +58,8 @@ namespace ClashGuard
             }
             using (var b = new SolidBrush(c)) g.FillEllipse(b, rf);
             float s = rf.Width, x = rf.X, y = rf.Y, w = Math.Max(1.4f, s * 0.12f);
-            using (var pen = new Pen(System.Drawing.Color.White, w) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-            using (var wb = new SolidBrush(System.Drawing.Color.White))
+            using (var pen = new Pen(Theme.OnAccent, w) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            using (var wb = new SolidBrush(Theme.OnAccent))
             {
                 switch (m)
                 {
@@ -240,30 +240,32 @@ namespace ClashGuard
             switch (_kind)
             {
                 case ButtonKind.Primary:
-                    fill = !on ? Theme.Mix(Theme.Accent, Color.White, 0.55f) : Down ? Theme.AccentPressed : Hot ? Theme.AccentHover : Theme.Accent;
-                    fore = Color.White;
+                    // disabled: the same quiet look as any disabled button, not a dim green that still reads as "go"
+                    fill = !on ? Theme.Disabled : Down ? Theme.AccentPressed : Hot ? Theme.AccentHover : Theme.Accent;
+                    if (!on) border = Theme.Border;
+                    fore = on ? Theme.OnAccent : Theme.Faint;
                     break;
                 case ButtonKind.Danger:
                     fill = !on ? Theme.Surface : Down ? Theme.BadSoft2 : Hot ? Theme.BadSoft : Theme.Surface;
-                    border = on ? Color.FromArgb(252, 165, 165) : Theme.Border;
-                    fore = on ? Theme.Bad : Theme.Faint;
+                    border = on ? Theme.Tint(Theme.Bad, 0.45f) : Theme.Border;
+                    fore = on ? Theme.BadText : Theme.Faint;
                     break;
                 case ButtonKind.Ghost:
                     fill = !on ? Color.Transparent : Down ? Theme.Pressed : Hot ? Theme.Hover : Color.Transparent;
                     fore = on ? Theme.Accent : Theme.Faint;
                     break;
                 default:
-                    fill = !on ? Color.FromArgb(249, 250, 251) : Down ? Theme.Pressed : Hot ? Theme.Hover : Theme.Surface;
+                    fill = !on ? Theme.Disabled : Down ? Theme.Pressed : Hot ? Theme.Hover : Theme.Surface;
                     border = on ? Theme.BorderStrong : Theme.Border;
                     fore = on ? Theme.Text : Theme.Faint;
                     break;
             }
-            Theme.FillRound(g, ClientRectangle, Ui.Px(6), fill, border);
+            Theme.FillRound(g, ClientRectangle, Ui.Px(Theme.RadiusSm), fill, border);
             if (Focused && ShowFocusCues)
             {
                 var r = ClientRectangle;
                 r.Inflate(-Ui.Px(2), -Ui.Px(2));
-                Theme.FillRound(g, r, Ui.Px(5), Color.Transparent, _kind == ButtonKind.Primary ? Color.White : Theme.Accent, 1.5f);
+                Theme.FillRound(g, r, Ui.Px(5), Color.Transparent, _kind == ButtonKind.Primary ? Theme.OnAccent : Theme.Accent, 1.5f);
             }
 
             string t = Text ?? "";
@@ -312,13 +314,13 @@ namespace ClashGuard
             Graphics g = e.Graphics;
             ClearBack(g);
             bool on = Enabled;
-            Color fill = !on ? Color.FromArgb(249, 250, 251) : Down ? Theme.AccentSoft2 : Hot ? Theme.AccentSoft : Theme.Surface;
-            Color border = on && (Hot || Focused) ? Theme.Mix(Tint, Color.White, 0.45f) : Theme.Border;
-            Theme.FillRound(g, ClientRectangle, Ui.Px(8), fill, border);
+            Color fill = !on ? Theme.Disabled : Down ? Theme.Pressed : Hot ? Theme.Hover : Theme.Surface;
+            Color border = on && (Hot || Focused) ? Theme.Tint(Tint, 0.45f) : Theme.Border;
+            Theme.FillRound(g, ClientRectangle, Ui.Px(Theme.RadiusMd), fill, border);
 
             int pad = Ui.Px(12), box = Ui.Px(36);
             var ib = new Rectangle(pad, (Height - box) / 2, box, box);
-            Theme.FillRound(g, ib, Ui.Px(8), on ? Theme.Mix(Tint, Color.White, 0.88f) : Theme.Hover);
+            Theme.FillRound(g, ib, Ui.Px(8), on ? Theme.Tint(Tint, 0.82f) : Theme.Hover);
             using (Font f = Theme.IconFont(13f))
                 Theme.DrawGlyph(g, Glyph, f, on ? Tint : Theme.Faint, ib);
 
@@ -368,12 +370,12 @@ namespace ClashGuard
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var r = new Rectangle(0, 0, Width, Height);
             int rad = Height / 2;
-            Color track = !Enabled ? Theme.Border : _checked ? (Hot ? Theme.Mix(OnColor, Color.Black, 0.1f) : OnColor) : Theme.Surface;
+            Color track = !Enabled ? Theme.Border : _checked ? (Hot ? Theme.Mix(OnColor, Theme.Text, 0.15f) : OnColor) : Theme.Surface;
             Theme.FillRound(g, r, rad, track, _checked && Enabled ? (Color?)null : (Enabled ? Theme.Muted : Theme.Faint));
             int d = Height - Ui.Px(Hot && Enabled ? 8 : 10);
             int y = (Height - d) / 2;
             int x = _checked ? Width - d - (Height - d) / 2 : (Height - d) / 2;
-            using (var b = new SolidBrush(_checked ? Color.White : Enabled ? Theme.Muted : Theme.Faint))
+            using (var b = new SolidBrush(_checked ? Theme.OnAccent : Enabled ? Theme.Muted : Theme.Faint))
                 g.FillEllipse(b, x, y, d, d);
             if (Focused && ShowFocusCues)
             {
@@ -392,6 +394,8 @@ namespace ClashGuard
     {
         bool _checked;
         string _desc = "";
+        string[] _route;   // a first line "本机 → 跳板 → 网站" drawn as chips
+        string _rest = "";
 
         public ChoiceCard(string title, string description, int width)
         {
@@ -401,6 +405,7 @@ namespace ClashGuard
             TabStop = true;
             Text = title;
             _desc = description ?? "";
+            Split();
             Margin = Ui.Pad(0, 0, 8, 6);
             Width = width;
             Fit();
@@ -415,18 +420,34 @@ namespace ClashGuard
         public string Description
         {
             get { return _desc; }
-            set { _desc = value ?? ""; Fit(); Invalidate(); }
+            set { _desc = value ?? ""; Split(); Fit(); Invalidate(); }
         }
 
-        int Pad { get { return Ui.Px(12); } }
-        int Left0 { get { return Pad + Ui.Px(18) + Ui.Px(10); } }
+        /// <summary>A first line with arrows becomes the route (chips); the rest stays text.</summary>
+        void Split()
+        {
+            _route = null;
+            _rest = _desc;
+            int nl = _desc.IndexOf('\n');
+            string first = nl >= 0 ? _desc.Substring(0, nl) : _desc;
+            if (first.IndexOf('→') < 0) return;
+            var parts = new List<string>();
+            foreach (string p in first.Split('→')) if (p.Trim().Length > 0) parts.Add(p.Trim());
+            if (parts.Count < 2) return;
+            _route = parts.ToArray();
+            _rest = nl >= 0 ? _desc.Substring(nl + 1) : "";
+        }
+
+        int Pad { get { return Ui.Px(16); } }
+        int Left0 { get { return Pad + Ui.Px(18) + Ui.Px(12); } }
+        static int ChipH { get { return TextRenderer.MeasureText("中", Theme.Small).Height + Ui.Px(8); } }
 
         protected override int HeightFor(int width)
         {
             int w = width - Left0 - Pad;
             int th = TextHeight(Text, Theme.Strong, w);
-            int dh = TextHeight(_desc, Theme.Body, w);
-            return Pad + th + (dh > 0 ? Ui.Px(4) + dh : 0) + Pad;
+            int dh = TextHeight(_rest, Theme.Body, w);
+            return Pad + th + (_route != null ? Ui.Px(8) + RouteHeight(w) : 0) + (dh > 0 ? Ui.Px(8) + dh : 0) + Pad;
         }
 
         protected override void OnKeyUp(KeyEventArgs e)
@@ -440,9 +461,9 @@ namespace ClashGuard
             Graphics g = e.Graphics;
             ClearBack(g);
             bool on = Enabled;
-            Color fill = _checked && on ? Theme.AccentSoft : Hot && on ? Color.FromArgb(249, 250, 251) : Theme.Surface;
+            Color fill = _checked && on ? Theme.AccentSoft : Hot && on ? Theme.Hover : Theme.Surface;
             Color border = _checked && on ? Theme.Accent : Hot && on ? Theme.BorderStrong : Theme.Border;
-            Theme.FillRound(g, ClientRectangle, Ui.Px(8), fill, border, _checked && on ? 1.5f : 1f);
+            Theme.FillRound(g, ClientRectangle, Ui.Px(Theme.RadiusMd), fill, border, _checked && on ? 1.5f : 1f);
 
             int pad = Pad, d = Ui.Px(18);
             int th = TextHeight(Text, Theme.Strong, Width - Left0 - pad);
@@ -454,19 +475,92 @@ namespace ClashGuard
                 using (var b = new SolidBrush(on ? Theme.Accent : Theme.Faint))
                     g.FillEllipse(b, dot.X + d * 0.27f, dot.Y + d * 0.27f, d * 0.46f, d * 0.46f);
 
-            int x = Left0, w = Width - Left0 - pad;
-            DrawWrapped(g, Text, Theme.Strong, on ? Theme.Text : Theme.Faint, new Rectangle(x, pad, w, th + 2));
-            if (_desc.Length > 0)
-                DrawWrapped(g, _desc, Theme.Body, on ? Theme.Muted : Theme.Faint,
-                    new Rectangle(x, pad + th + Ui.Px(4), w, Height - pad - th - Ui.Px(4)));
+            int x = Left0, w = Width - Left0 - pad, y = pad;
+            DrawWrapped(g, Text, Theme.Strong, on ? Theme.Text : Theme.Faint, new Rectangle(x, y, w, th + 2));
+            y += th;
+            if (_route != null)
+            {
+                y += Ui.Px(8);
+                DrawRoute(g, x, y, w, on);
+                y += RouteHeight(w);
+            }
+            if (_rest.Length > 0)
+                DrawWrapped(g, _rest, Theme.Body, on ? Theme.Muted : Theme.Faint, new Rectangle(x, y + Ui.Px(8), w, Height - y - Ui.Px(8)));
             if (Focused && ShowFocusCues)
             {
                 // keyboard focus: a dotted ring, so it never reads as a second selected card
                 var fr = ClientRectangle;
                 fr.Inflate(-Ui.Px(4), -Ui.Px(4));
-                using (GraphicsPath p = Theme.Round(fr, Ui.Px(5)))
+                using (GraphicsPath p = Theme.Round(fr, Ui.Px(Theme.RadiusMd - 3)))
                 using (var pen = new Pen(Theme.Muted, 1f) { DashStyle = DashStyle.Dot })
                     g.DrawPath(pen, p);
+            }
+        }
+
+        /// <summary>
+        /// Where each chip and arrow goes in <paramref name="w"/> from (x0, y0): with full spacing,
+        /// tighter when that does not fit on one line, wrapped when even that does not.
+        /// </summary>
+        void LayoutRoute(int x0, int y0, int w, List<Rectangle> chips, List<Rectangle> arrows)
+        {
+            const TextFormatFlags one = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            int h = ChipH;
+            var az = new Size(Ui.Px(12), h); // a drawn arrow: the text arrow is full width in this font
+            for (int pass = 0; pass < 2; pass++)
+            {
+                int padX = Ui.Px(pass == 0 ? 16 : 12), gap = Ui.Px(pass == 0 ? 7 : 4);
+                chips.Clear();
+                arrows.Clear();
+                int x = x0, y = y0;
+                bool wrapped = false;
+                for (int i = 0; i < _route.Length; i++)
+                {
+                    int cw = TextRenderer.MeasureText(_route[i], Theme.Small, new Size(int.MaxValue, int.MaxValue), one).Width + padX;
+                    int need = (i > 0 ? az.Width + gap : 0) + cw;
+                    if (i > 0 && x + need > x0 + w) { x = x0; y += h + Ui.Px(6); wrapped = true; }
+                    if (i > 0) { arrows.Add(new Rectangle(x, y, az.Width, h)); x += az.Width + gap; }
+                    chips.Add(new Rectangle(x, y, cw, h));
+                    x += cw + gap;
+                }
+                if (!wrapped) return;
+            }
+        }
+
+        int RouteHeight(int w)
+        {
+            var chips = new List<Rectangle>();
+            LayoutRoute(0, 0, w, chips, new List<Rectangle>());
+            return chips.Count == 0 ? 0 : chips[chips.Count - 1].Bottom;
+        }
+
+        /// <summary>The route as chips: jumps sky blue, residentials green (as in the route views elsewhere).</summary>
+        void DrawRoute(Graphics g, int x, int y, int w, bool on)
+        {
+            const TextFormatFlags one = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            var chips = new List<Rectangle>();
+            var arrows = new List<Rectangle>();
+            LayoutRoute(x, y, w, chips, arrows);
+            SmoothingMode old = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var pen = new Pen(Theme.Faint, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                foreach (Rectangle a in arrows)
+                {
+                    float cy = a.Y + a.Height / 2f, head = Ui.Px(4);
+                    g.DrawLine(pen, a.X, cy, a.Right, cy);
+                    g.DrawLines(pen, new[] { new PointF(a.Right - head, cy - head), new PointF(a.Right, cy), new PointF(a.Right - head, cy + head) });
+                }
+            g.SmoothingMode = old;
+            for (int i = 0; i < _route.Length; i++)
+            {
+                string part = _route[i];
+                Color fore, back;
+                if (!on) { fore = Theme.Faint; back = Theme.Hover; }
+                else if (part.Contains("跳板")) { fore = Theme.Info; back = Theme.InfoSoft2; }
+                else if (part.Contains("住宅")) { fore = Theme.GoodText; back = Theme.GoodSoft2; }
+                else { fore = Theme.Text2; back = Theme.Hover; }
+                Rectangle r = chips[i];
+                Theme.FillRound(g, r, r.Height / 2, back);
+                TextRenderer.DrawText(g, part, Theme.Small, r, fore, one | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
         }
     }
@@ -566,7 +660,7 @@ namespace ClashGuard
             ClearBack(g);
             int line = TextRenderer.MeasureText("中", Font).Height;
             Marks.Draw(g, _mark, new Rectangle(0, Math.Max(0, (line - MarkSize) / 2) + Ui.Px(1), MarkSize, MarkSize));
-            Color c = TextColor ?? (_mark == Mark.Fail ? Theme.Bad : _mark == Mark.None || _mark == Mark.Wait ? Theme.Muted : Theme.Text);
+            Color c = TextColor ?? (_mark == Mark.Fail ? Theme.BadText : _mark == Mark.None || _mark == Mark.Wait ? Theme.Muted : Theme.Text);
             var r = new Rectangle(TextLeft, Ui.Px(1), Width - TextLeft, Height);
             string head, tail;
             if (!Split(out head, out tail))
@@ -615,10 +709,10 @@ namespace ClashGuard
         {
             Graphics g = e.Graphics;
             ClearBack(g);
-            Theme.FillRound(g, ClientRectangle, Ui.Px(8), Marks.Soft(_mark), Theme.Mix(Marks.Soft(_mark), Marks.Color(_mark), 0.18f));
+            Theme.FillRound(g, ClientRectangle, Ui.Px(Theme.RadiusMd), Marks.Soft(_mark), Theme.Mix(Marks.Soft(_mark), Marks.Color(_mark), 0.3f));
             int line = TextRenderer.MeasureText("中", Font).Height;
             Marks.Draw(g, _mark, new Rectangle(Pad, Ui.Px(10) + Math.Max(0, (line - Ui.Px(16)) / 2) + Ui.Px(1), Ui.Px(16), Ui.Px(16)));
-            Color c = _mark == Mark.Warn ? Theme.WarnText : _mark == Mark.Fail ? Color.FromArgb(153, 27, 27) : Theme.Text;
+            Color c = _mark == Mark.Warn ? Theme.WarnText : _mark == Mark.Fail ? Theme.BadText : Theme.Text;
             DrawWrapped(g, Text, Font, c, new Rectangle(TextLeft, Ui.Px(10), Width - TextLeft - Pad, Height - Ui.Px(10)));
         }
     }
@@ -655,8 +749,8 @@ namespace ClashGuard
                 Color fore, back;
                 switch (hops[i].Key)
                 {
-                    case Hop.Jump: fore = Theme.AccentPressed; back = Theme.AccentSoft2; break;
-                    case Hop.Residential: fore = Color.FromArgb(21, 128, 61); back = Theme.GoodSoft2; break;
+                    case Hop.Jump: fore = Theme.Info; back = Theme.InfoSoft2; break;
+                    case Hop.Residential: fore = Theme.GoodText; back = Theme.GoodSoft2; break;
                     default: fore = Theme.Text; back = Theme.Hover; break;
                 }
                 var p = new Pill(hops[i].Value, fore, back, Theme.Body) { Margin = Ui.Pad(0, 0, 6, 4) };
@@ -669,7 +763,7 @@ namespace ClashGuard
 
     // ------------------------------------------------------------ containers
 
-    /// <summary>A white rounded card.</summary>
+    /// <summary>A rounded card on the window background.</summary>
     class Card : Panel
     {
         public Color BorderColor = Theme.Border;
@@ -686,7 +780,7 @@ namespace ClashGuard
         protected override void OnPaintBackground(PaintEventArgs e)
         {
             e.Graphics.Clear(Parent != null ? Theme.BackOf(Parent) : Theme.Bg);
-            Theme.FillRound(e.Graphics, ClientRectangle, Ui.Px(10), BackColor, BorderColor);
+            Theme.FillRound(e.Graphics, ClientRectangle, Ui.Px(Theme.RadiusMd), BackColor, BorderColor);
         }
     }
 
@@ -738,7 +832,7 @@ namespace ClashGuard
         public void Add(params Control[] cs) { foreach (Control c in cs) Body.Controls.Add(c); }
     }
 
-    /// <summary>A text box in a rounded border (blue when focused), with gray placeholder text.</summary>
+    /// <summary>A text box in a rounded border (green when focused), with gray placeholder text.</summary>
     sealed class InputBox : Panel
     {
         public readonly TextBox Box;
@@ -758,7 +852,7 @@ namespace ClashGuard
             Box.LostFocus += (s, e) => Invalidate();
             Box.EnabledChanged += (s, e) =>
             {
-                Color c = Box.Enabled ? Theme.Surface : Color.FromArgb(249, 250, 251);
+                Color c = Box.Enabled ? Theme.Surface : Theme.Disabled;
                 BackColor = c;
                 Box.BackColor = c;
                 Invalidate();
@@ -781,7 +875,7 @@ namespace ClashGuard
         {
             e.Graphics.Clear(Parent != null ? Theme.BackOf(Parent) : Theme.Surface);
             bool focus = Box.Focused;
-            Theme.FillRound(e.Graphics, ClientRectangle, Ui.Px(6), BackColor, focus ? Theme.Accent : Theme.BorderStrong, focus ? 1.5f : 1f);
+            Theme.FillRound(e.Graphics, ClientRectangle, Ui.Px(Theme.RadiusSm), BackColor, focus ? Theme.Accent : Theme.BorderStrong, focus ? 1.5f : 1f);
         }
     }
 
@@ -802,7 +896,7 @@ namespace ClashGuard
     /// </summary>
     class ScrollPanel : Panel
     {
-        public ScrollPanel() { DoubleBuffered = true; ResizeRedraw = true; AutoScroll = true; }
+        public ScrollPanel() { DoubleBuffered = true; ResizeRedraw = true; AutoScroll = true; Theme.DarkScroll(this); }
 
         protected override void OnScroll(ScrollEventArgs se)
         {
@@ -825,7 +919,9 @@ namespace ClashGuard
     {
         public Func<object, EntryRow> Describe;
         public string EmptyText = "（空）";
-        readonly ToolTip _tip = new ToolTip();
+        readonly ToolTip _tip = NewTip();
+
+        static ToolTip NewTip() { var t = new ToolTip(); Theme.Tips(t); return t; }
         int _tipIndex = -1;
 
         public EntryList(int width, int rows)
@@ -836,6 +932,8 @@ namespace ClashGuard
             IntegralHeight = false;
             Font = Theme.Body;
             BackColor = Theme.Surface;
+            ForeColor = Theme.Text;
+            Theme.DarkScroll(this);
             Width = width;
             Height = ItemHeight * rows + Ui.Px(4);
             Margin = Ui.Pad(0, 0, 0, 8);
@@ -863,7 +961,7 @@ namespace ClashGuard
             }
             else if (e.Index < Items.Count - 1)
             {
-                using (var pen = new Pen(Color.FromArgb(243, 244, 246)))
+                using (var pen = new Pen(Theme.Border))
                     g.DrawLine(pen, e.Bounds.X + Ui.Px(12), e.Bounds.Bottom - 1, e.Bounds.Right - Ui.Px(12), e.Bounds.Bottom - 1);
             }
 
@@ -873,24 +971,24 @@ namespace ClashGuard
                 Color fore, back;
                 switch (row.BadgeMark)
                 {
-                    case Mark.Ok: fore = Color.FromArgb(21, 128, 61); back = Theme.GoodSoft2; break;
-                    case Mark.Info: fore = Theme.AccentPressed; back = Theme.Surface; break;
-                    case Mark.Fail: fore = Theme.Bad; back = Theme.BadSoft2; break;
+                    case Mark.Ok: fore = Theme.GoodText; back = Theme.GoodSoft2; break;
+                    case Mark.Info: fore = Theme.Info; back = Theme.Surface; break;
+                    case Mark.Fail: fore = Theme.BadText; back = Theme.BadSoft2; break;
                     case Mark.Warn: fore = Theme.WarnText; back = Theme.WarnSoft2; break;
                     default: fore = Theme.Muted; back = Theme.Hover; break;
                 }
                 Size bs = TextRenderer.MeasureText(row.Badge, Theme.Small, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
                 int bw = bs.Width + Ui.Px(16), bh = bs.Height + Ui.Px(6);
                 var br = new Rectangle(right - bw, r.Y + (r.Height - bh) / 2, bw, bh);
-                Theme.FillRound(g, br, bh / 2, back, row.BadgeMark == Mark.Info ? (Color?)Theme.Accent : null);
+                Theme.FillRound(g, br, bh / 2, back, row.BadgeMark == Mark.Info ? (Color?)Theme.Info : null);
                 TextRenderer.DrawText(g, row.Badge, Theme.Small, br, fore,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
                 right = br.X - Ui.Px(10);
             }
             if (!string.IsNullOrEmpty(row.Note))
             {
-                Color nc = row.NoteMark == Mark.Ok ? Color.FromArgb(21, 128, 61) : row.NoteMark == Mark.Warn ? Theme.WarnText :
-                           row.NoteMark == Mark.Fail ? Theme.Bad : Theme.Muted;
+                Color nc = row.NoteMark == Mark.Ok ? Theme.GoodText : row.NoteMark == Mark.Warn ? Theme.WarnText :
+                           row.NoteMark == Mark.Fail ? Theme.BadText : Theme.Muted;
                 Size ns = TextRenderer.MeasureText(row.Note, Theme.Small, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
                 int nw = Math.Min(ns.Width, Ui.Px(150));
                 TextRenderer.DrawText(g, row.Note, Theme.Small, new Rectangle(right - nw, r.Y, nw, r.Height), nc,
@@ -1058,7 +1156,7 @@ namespace ClashGuard
         }
     }
 
-    /// <summary>The wizard's step list: done ✓, current (blue), still to do (gray).</summary>
+    /// <summary>The wizard's step list: done ✓, current (green), still to do (gray).</summary>
     sealed class Stepper : Painted
     {
         readonly string[] _steps;
@@ -1067,7 +1165,7 @@ namespace ClashGuard
         public Stepper(string[] steps)
         {
             _steps = steps;
-            BackColor = Theme.Surface;
+            BackColor = Theme.Rail;
         }
 
         public int Current
@@ -1089,11 +1187,13 @@ namespace ClashGuard
                     using (var pen = new Pen(i < _current ? Theme.Good : Theme.Border, Ui.Px(2)))
                         g.DrawLine(pen, x + d / 2f, y + d + Ui.Px(4), x + d / 2f, y + gap - Ui.Px(4));
                 var c = new Rectangle(x, y, d, d);
+                if (i == _current)
+                    Theme.FillRound(g, new Rectangle(Ui.Px(10), y - Ui.Px(7), Width - Ui.Px(20), d + Ui.Px(14)), Ui.Px(Theme.RadiusMd), Theme.AccentSoft);
                 if (i < _current) Marks.Draw(g, Mark.Ok, c);
                 else if (i == _current)
                 {
                     using (var b = new SolidBrush(Theme.Accent)) g.FillEllipse(b, c);
-                    TextRenderer.DrawText(g, (i + 1).ToString(), Theme.Strong, c, Color.White,
+                    TextRenderer.DrawText(g, (i + 1).ToString(), Theme.Strong, c, Theme.OnAccent,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
                 }
                 else
@@ -1104,13 +1204,13 @@ namespace ClashGuard
                 }
                 TextRenderer.DrawText(g, _steps[i], i == _current ? Theme.Strong : Theme.Body,
                     new Rectangle(x + d + Ui.Px(12), y, Width - x - d - Ui.Px(16), d),
-                    i == _current ? Theme.Text : i < _current ? Theme.Muted : Theme.Muted,
+                    i == _current ? Theme.GoodText : i < _current ? Theme.Text2 : Theme.Muted,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
             }
         }
     }
 
-    /// <summary>Menus in the Theme look: white, rounded highlight, gray separators.</summary>
+    /// <summary>Menus in the Theme look: dark card, rounded highlight, quiet separators.</summary>
     sealed class MenuRenderer : ToolStripProfessionalRenderer
     {
         sealed class Colors : ProfessionalColorTable

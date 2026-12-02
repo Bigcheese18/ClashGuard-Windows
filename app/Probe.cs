@@ -808,7 +808,7 @@ namespace ClashGuard
             if (concern != null)
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n" + concern + "，网站可能也会这样看。问问住宅服务商，或在「管理节点」换一个住宅。";
+                v.Advice += "\n" + concern + "，网站可能也会这样看。用的是住宅就问问服务商，或在「管理节点」换一个；直连（只走跳板）时这很正常（跳板一般是机房 IP）。";
             }
             if (l.FirewallError != null)
             {

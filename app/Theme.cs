@@ -9,50 +9,104 @@ using System.Windows.Forms;
 namespace ClashGuard
 {
     /// <summary>
-    /// The look shared by every window: a light Windows 11 style (gray window, white
-    /// cards with rounded corners, one blue accent), fonts, and an icon font for glyphs.
+    /// The look shared by every window: a dark "shield" style (deep navy window, slate
+    /// cards with rounded corners, one green accent that also means connected and safe,
+    /// amber and red for trouble, sky blue for information), fonts, and an icon font.
+    /// Every color in the app comes from here; nothing outside mixes with white or black.
     /// </summary>
     static class Theme
     {
-        // surfaces
-        public static readonly Color Bg = Color.FromArgb(243, 244, 246);
-        public static readonly Color Surface = Color.White;
-        public static readonly Color Border = Color.FromArgb(229, 231, 235);
-        public static readonly Color BorderStrong = Color.FromArgb(209, 213, 219);
-        public static readonly Color Hover = Color.FromArgb(243, 244, 246);
-        public static readonly Color Pressed = Color.FromArgb(229, 231, 235);
+        // surfaces, darkest first: the chrome (side bars, headers, footers), the window, cards, and the steps above them
+        public static readonly Color Rail = Color.FromArgb(10, 16, 31);         // #0A101F
+        public static readonly Color Bg = Color.FromArgb(15, 23, 42);           // #0F172A
+        public static readonly Color Surface = Color.FromArgb(25, 33, 52);      // #192134
+        public static readonly Color Border = Color.FromArgb(44, 55, 77);
+        public static readonly Color BorderStrong = Color.FromArgb(64, 78, 104);
+        public static readonly Color Hover = Color.FromArgb(34, 45, 67);
+        public static readonly Color Pressed = Color.FromArgb(44, 57, 82);
+        public static readonly Color Disabled = Color.FromArgb(21, 29, 47);     // a disabled control's fill
 
-        // text
-        public static readonly Color Text = Color.FromArgb(17, 24, 39);
-        public static readonly Color Muted = Color.FromArgb(107, 114, 128);
-        public static readonly Color Faint = Color.FromArgb(156, 163, 175);
-        public static readonly Color Text2 = Color.FromArgb(55, 65, 81); // secondary text that must stay readable
+        // text (all at least 4.5:1 on Surface except Faint, which is for disabled and hints)
+        public static readonly Color Text = Color.FromArgb(241, 245, 249);      // #F1F5F9
+        public static readonly Color Text2 = Color.FromArgb(203, 213, 225);     // secondary text that must stay readable
+        public static readonly Color Muted = Color.FromArgb(148, 163, 184);     // #94A3B8
+        public static readonly Color Faint = Color.FromArgb(118, 133, 156);
 
         // accent and states
-        public static readonly Color Accent = Icons.Brand;
-        public static readonly Color AccentHover = Color.FromArgb(29, 78, 216);
-        public static readonly Color AccentPressed = Color.FromArgb(30, 64, 175);
-        public static readonly Color AccentSoft = Color.FromArgb(239, 246, 255);
-        public static readonly Color AccentSoft2 = Color.FromArgb(219, 234, 254);
-        public static readonly Color Good = Icons.Green;
-        public static readonly Color GoodSoft = Color.FromArgb(240, 253, 244);
-        public static readonly Color GoodSoft2 = Color.FromArgb(220, 252, 231);
-        public static readonly Color Warn = Icons.Amber;
-        public static readonly Color WarnText = Color.FromArgb(146, 64, 14);
-        public static readonly Color WarnSoft = Color.FromArgb(255, 251, 235);
-        public static readonly Color WarnSoft2 = Color.FromArgb(254, 243, 199);
-        public static readonly Color Bad = Icons.Red;
-        public static readonly Color BadSoft = Color.FromArgb(254, 242, 242);
-        public static readonly Color BadSoft2 = Color.FromArgb(254, 226, 226);
+        public static readonly Color Accent = Color.FromArgb(34, 197, 94);      // #22C55E, "connected green"
+        public static readonly Color AccentHover = Color.FromArgb(74, 222, 128);
+        public static readonly Color AccentPressed = Color.FromArgb(22, 163, 74);
+        public static readonly Color OnAccent = Bg;                             // text and marks on a filled color
+        public static readonly Color AccentSoft = Tint(Accent, 0.88f);
+        public static readonly Color AccentSoft2 = Tint(Accent, 0.78f);
+        public static readonly Color Good = Accent;
+        public static readonly Color GoodText = Color.FromArgb(74, 222, 128);
+        public static readonly Color GoodSoft = AccentSoft;
+        public static readonly Color GoodSoft2 = AccentSoft2;
+        public static readonly Color Warn = Color.FromArgb(245, 158, 11);
+        public static readonly Color WarnText = Color.FromArgb(251, 191, 36);
+        public static readonly Color WarnSoft = Tint(Warn, 0.88f);
+        public static readonly Color WarnSoft2 = Tint(Warn, 0.8f);
+        public static readonly Color Bad = Color.FromArgb(239, 68, 68);
+        public static readonly Color BadText = Color.FromArgb(248, 113, 113);
+        public static readonly Color BadSoft = Tint(Bad, 0.88f);
+        public static readonly Color BadSoft2 = Tint(Bad, 0.8f);
+        public static readonly Color Info = Color.FromArgb(56, 189, 248);       // #38BDF8: jump hops, notes
+        public static readonly Color InfoSoft = Tint(Info, 0.88f);
+        public static readonly Color InfoSoft2 = Tint(Info, 0.8f);
+
+        /// <summary><paramref name="c"/> faded toward the card color by <paramref name="t"/> (1 = the card).</summary>
+        public static Color Tint(Color c, float t) { return Mix(c, Color.FromArgb(25, 33, 52), t); }
+
+        // radius scale: controls (buttons, inputs, pills' minimum), cards, the hero
+        public const int RadiusSm = 6, RadiusMd = 10, RadiusLg = 12;
 
         // fonts
         public static readonly Font Body = Ui.Font;
         public static readonly Font Strong = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
         public static readonly Font Small = new Font("Microsoft YaHei UI", 8.25f);
         public static readonly Font H2 = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold);
-        public static readonly Font Title = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold);
+        public static readonly Font Title = new Font("Microsoft YaHei UI", 16f, FontStyle.Bold);
+        public static readonly Font Display = new Font("Microsoft YaHei UI", 20f, FontStyle.Bold);   // the overview's verdict
         public static readonly Font Stat = new Font("Microsoft YaHei UI", 16f, FontStyle.Bold);
+        // Figures (scores, IPs) in a narrow technical face: Bahnschrift (Windows 10+), else Segoe UI Semibold.
+        // Latin only (no CJK fallback is promised): use Stat for anything else.
+        public static readonly Font Numeral = FirstFont(25f, FontStyle.Regular, "Bahnschrift SemiBold", "Segoe UI Semibold");
+        public static readonly Font NumeralSmall = FirstFont(11f, FontStyle.Regular, "Bahnschrift", "Segoe UI");
         public static readonly Font Mono = new Font("Consolas", 9.5f);
+
+        /// <summary>The first installed family of <paramref name="families"/> (GDI+ quietly substitutes a missing one).</summary>
+        static Font FirstFont(float size, FontStyle style, params string[] families)
+        {
+            foreach (string name in families)
+            {
+                var f = new Font(name, size, style);
+                if (string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) return f;
+                f.Dispose();
+            }
+            return new Font("Microsoft YaHei UI", size, style | FontStyle.Bold);
+        }
+
+        /// <summary>True when every character is plain ASCII (safe for <see cref="Numeral"/>).</summary>
+        public static bool IsAscii(string s)
+        {
+            foreach (char c in s ?? "") if (c > 126) return false;
+            return true;
+        }
+
+        [DllImport("user32.dll")]
+        static extern bool SystemParametersInfo(int action, int param, ref bool value, int winIni);
+
+        /// <summary>False when the user turned animations off (Settings → Accessibility → Animation effects).</summary>
+        public static bool Animations
+        {
+            get
+            {
+                bool on = true;
+                try { SystemParametersInfo(0x1042, 0, ref on, 0); } catch { } // SPI_GETCLIENTAREAANIMATION
+                return on;
+            }
+        }
 
         // ------------------------------------------------------------ icon font
 
@@ -65,7 +119,7 @@ namespace ClashGuard
             GlyphRocket = '', GlyphLink = '', GlyphLog = '', GlyphPlay = '', GlyphExit = '',
             GlyphHistory = '', GlyphPin = '', GlyphGlobe = '', GlyphServer = '', GlyphSpeed = '',
             GlyphView = '', GlyphHide = '',
-            GlyphChat = '', GlyphDashboard = '', GlyphDiagnostic = '\uE9D9';
+            GlyphChat = '', GlyphDashboard = '', GlyphDiagnostic = '\uE9D9', GlyphPc = '\uE7F8', GlyphLock = '\uE72E', GlyphPin2 = '\uE707';
 
         static Font _iconFont;
         static bool _iconFontChecked;
@@ -189,27 +243,65 @@ namespace ClashGuard
         [DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        static extern int SetWindowTheme(IntPtr hwnd, string appName, string idList);
+
         /// <summary>
-        /// Window basics for every form: theme colors and font, the shield icon, and on
-        /// Windows 11 a title bar the same white as the window's header (ignored on Windows 10).
+        /// Window basics for every form: theme colors and font, the shield icon, a dark title
+        /// bar (Windows 10 20H1 and later), and on Windows 11 a caption the same color as the
+        /// window's header.
         /// </summary>
         public static void Window(Form f, Color? caption = null)
         {
             f.Font = Ui.Font;
             f.BackColor = Bg;
             f.ForeColor = Text;
-            f.Icon = Icons.Get(Icons.Brand, Glyph.Check, 32);
-            Color cap = caption ?? Surface;
+            f.Icon = Icons.Get(Accent, Glyph.Check, 32);
+            Color cap = caption ?? Rail;
             f.HandleCreated += (s, e) =>
             {
                 try
                 {
+                    int dark = 1; // DWMWA_USE_IMMERSIVE_DARK_MODE (19 before Windows 10 20H1)
+                    if (DwmSetWindowAttribute(f.Handle, 20, ref dark, 4) != 0) DwmSetWindowAttribute(f.Handle, 19, ref dark, 4);
                     int corner = 2; // DWMWCP_ROUND
                     DwmSetWindowAttribute(f.Handle, 33, ref corner, 4);
                     int color = cap.R | (cap.G << 8) | (cap.B << 16); // COLORREF
                     DwmSetWindowAttribute(f.Handle, 35, ref color, 4);
+                    int text = Text.R | (Text.G << 8) | (Text.B << 16);
+                    DwmSetWindowAttribute(f.Handle, 36, ref text, 4); // DWMWA_TEXT_COLOR
                 }
                 catch { }
+            };
+        }
+
+        /// <summary>Dark scroll bars for a scrolling control (the system's dark Explorer theme; ignored where missing).</summary>
+        public static void DarkScroll(Control c)
+        {
+            EventHandler set = (s, e) => { try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { } };
+            if (c.IsHandleCreated) set(c, EventArgs.Empty);
+            c.HandleCreated += set;
+        }
+
+        /// <summary>Tooltips drawn in the theme: a raised dark card with light text.</summary>
+        public static void Tips(ToolTip t)
+        {
+            t.OwnerDraw = true;
+            t.BackColor = Pressed;
+            t.ForeColor = Text;
+            t.Draw += (s, e) =>
+            {
+                using (var b = new SolidBrush(Pressed)) e.Graphics.FillRectangle(b, e.Bounds);
+                using (var pen = new Pen(BorderStrong)) e.Graphics.DrawRectangle(pen, 0, 0, e.Bounds.Width - 1, e.Bounds.Height - 1);
+                TextRenderer.DrawText(e.Graphics, e.ToolTipText, Small, e.Bounds, Text,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
+            };
+            t.Popup += (s, e) =>
+            {
+                string tip = e.AssociatedControl != null ? t.GetToolTip(e.AssociatedControl) : null;
+                if (string.IsNullOrEmpty(tip)) return; // shown with ToolTip.Show: keep the system's size
+                Size sz = TextRenderer.MeasureText(tip, Small, new Size(Ui.Px(360), int.MaxValue), TextFormatFlags.WordBreak);
+                e.ToolTipSize = new Size(sz.Width + Ui.Px(16), sz.Height + Ui.Px(10));
             };
         }
 

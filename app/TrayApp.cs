@@ -104,6 +104,15 @@ namespace ClashGuard
 
             Shell.RefreshAutostartPath();
             if (firstRun) FirstRun();
+            // Not deployed yet (a fresh machine, or the wizard was left before 开启保护): every
+            // start opens the main window on the wizard's welcome page until it is done; it
+            // picks up where the earlier run stopped once the profile is written. Not after
+            // 恢复到部署前: undoing it was a choice, and 开始部署 stays in the main window.
+            if (!File.Exists(Paths.OffScript) && !File.Exists(Paths.RestoreLog))
+            {
+                App.Log("not deployed: opening the deploy wizard");
+                Post(ShowWizard);
+            }
             Tick(true);
         }
 
@@ -113,8 +122,6 @@ namespace ClashGuard
             if (File.Exists(Paths.OffScript) && !File.Exists(Shell.EmergencyShortcutPath)) CreateShortcut(false);
             _tray.ShowBalloonTip(8000, "ClashGuard 已在右下角运行",
                 "盾牌颜色就是状态：绿=保护中，橙=需要注意，红=有问题。单击看详情，右键看菜单。", ToolTipIcon.Info);
-            // Fresh machine: go straight into the wizard.
-            if (!File.Exists(Paths.OffScript)) Post(ShowWizard);
         }
 
         void Post(Action a)
@@ -405,7 +412,7 @@ namespace ClashGuard
         {
             Color c; Glyph g;
             StyleFor(v, out c, out g);
-            return c == Icons.Gray ? SystemColors.ControlText : c;
+            return c == Icons.Gray ? Theme.Text : c;
         }
 
         // ------------------------------------------------------------ actions

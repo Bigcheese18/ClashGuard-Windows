@@ -40,11 +40,11 @@ Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name WebRtcIPHandling 
 
 ## 3. 放 profile
 
-链式代理用 `config/guard.example.yaml`，直连用 `config/guard.direct.example.yaml`，替换所有 `<...>`：
+链式代理用 `config/guard.example.yaml`，只用住宅用 `config/guard.direct.example.yaml`，替换所有 `<...>`：
 
-- `proxies`：跳板节点、住宅 SOCKS5（`udp: false`、`dialer-proxy: Jump`）。直连模式没有跳板节点，住宅也不写 `dialer-proxy`。
-- 如果本机有程序（AdsPower 等指纹浏览器）直接连住宅 SOCKS5，规则里要给住宅服务器地址加一条 `IP-CIDR,<住宅IP>/32,跳板,no-resolve`（直连模式是 `DIRECT`；域名则用 `DOMAIN-SUFFIX`），否则这条连接会被 `MATCH` 送回住宅自己，握手失败。
-- `proxy-groups`：`Jump`（select，直连模式没有；里面留一个 `Dead` 死节点给验收 9 用，平时别选它）、`Overseas`（select，**只放住宅**；可以放几个住宅，一次只用一个）。
+- `proxies`：跳板节点、住宅 SOCKS5（`udp: false`、`dialer-proxy: Jump`）。只用住宅没有跳板节点，住宅也不写 `dialer-proxy`。
+- 如果本机有程序（AdsPower 等指纹浏览器）直接连住宅 SOCKS5，规则里要给住宅服务器地址加一条 `IP-CIDR,<住宅IP>/32,跳板,no-resolve`（只用住宅是 `DIRECT`；域名则用 `DOMAIN-SUFFIX`），否则这条连接会被 `MATCH` 送回住宅自己，握手失败。
+- `proxy-groups`：`Jump`（select，只用住宅没有；里面留一个 `Dead` 死节点给验收 9 用，平时别选它）、`Overseas`（select，**只放住宅**；可以放几个住宅，一次只用一个）。
 - `rules`：Claude 域名 → Overseas；私有/局域网 → DIRECT；`AND,((NETWORK,UDP),(DST-PORT,123)),DIRECT`（对时）、`AND,((NETWORK,UDP),(GEOSITE,geolocation-!cn)),REJECT`；`GEOSITE,geolocation-!cn` → Overseas；`GEOSITE,cn`/`GEOIP,CN` → DIRECT；`NETWORK,UDP,REJECT`；最后 `MATCH,Overseas`。**不要有 DIRECT 回退**。三条 UDP 规则不能省：住宅是 `udp: false`，Mihomo 会跳过指向它的规则，最后把海外 UDP 用 `DIRECT` 送出（见 `docs/architecture.md` 第 3 节）。
 - `dns`：fake-ip；`nameserver` 用 `https://1.1.1.1/dns-query#Overseas`；`proxy-server-nameserver` 用国内 DNS；`fake-ip-filter` 加 `geosite:cn`/`geosite:private`。
 - `tun`：`stack: mixed`、`strict-route: true`、`dns-mode: hijack`；`ipv6: false`。
@@ -171,7 +171,7 @@ Register-ScheduledTask -TaskName 'ClashGuardRepair' -Action $action -Trigger $t2
 
 ## 8. 加跳板 / 换住宅 IP
 
-下面是链式代理模式的写法。直连模式没有跳板：8.3 不适用；8.4 里新住宅不写 `dialer-proxy`，给 AdsPower 用的那条规则指向 `DIRECT` 而不是 `跳板`。想不连住宅、只用跳板出去（本机 → 跳板 → 网站），最省事的是托盘「管理节点」最上面的「出口方式」：选「只用跳板」再点「保存并生效」即可，选「经过住宅」再保存就切回去，不用重新粘贴链接；用哪个跳板还是在「跳板节点」里选。它的写法是把跳板组本身也放进 `Overseas`（海外出口）组，例如 `proxies: [ResidentialSOCKS5, Jump]`，海外出口组必须是 `select`；在 Clash Verge「代理」页把海外出口组选成 `Jump` 也一样。第一次点「只用跳板」时管理节点会先把 `Jump` 加进组里，保存时会校验、备份、重启 Clash Verge 并检查外网。直连模式部署的配置没有跳板组，粘贴一个跳板链接点「改成链式代理」就改成链式代理。手动改的话：直连 → 链式代理，按 `config/guard.example.yaml` 加跳板节点、`Jump` 组（含 `Dead`），给住宅加 `dialer-proxy`，住宅地址规则从 `DIRECT` 改成 `Jump`；反过来就是删掉这些。
+下面是链式代理模式的写法。只用住宅没有跳板：8.3 不适用；8.4 里新住宅不写 `dialer-proxy`，给 AdsPower 用的那条规则指向 `DIRECT` 而不是 `跳板`。想不连住宅、只走跳板出去（直连：本机 → 跳板 → 网站），最省事的是托盘「管理节点」最上面的「出口方式」：选「直连」再点「保存并生效」即可，选「链式代理」再保存就切回去，不用重新粘贴链接；用哪个跳板还是在「跳板节点」里选。它的写法是把跳板组本身也放进 `Overseas`（海外出口）组，例如 `proxies: [ResidentialSOCKS5, Jump]`，海外出口组必须是 `select`；在 Clash Verge「代理」页把海外出口组选成 `Jump` 也一样。第一次点「直连」时管理节点会先把 `Jump` 加进组里，保存时会校验、备份、重启 Clash Verge 并检查外网。只用住宅部署的配置没有跳板组，粘贴一个跳板链接点「改成链式代理」就改成链式代理。手动改的话：只用住宅 → 链式代理，按 `config/guard.example.yaml` 加跳板节点、`Jump` 组（含 `Dead`），给住宅加 `dialer-proxy`，住宅地址规则从 `DIRECT` 改成 `Jump`；反过来就是删掉这些。
 
 `guard` 是本地 profile，没有远程订阅更新，直接改它不会被冲掉。两种改法：
 
@@ -235,9 +235,9 @@ proxies:
 - **当主出口**：把 `住宅2` 加进 `海外出口` 组（和 `住宅SOCKS5` 放在一起），并给它的地址加一条走 `跳板` 的规则（见下一条）。组里可以有几个住宅，一次只用一个：在 Clash Verge「代理」页的 `海外出口` 组里选，或用「管理节点」的「用这个」+「保存并生效」（会顺便断开还在走旧住宅的连接）。几条规矩：
   - 组的类型必须是 `select`。不要用 `url-test` / `fallback` / `load-balance`，它们会自己换住宅，IP 跟着变。
   - 组里只放住宅 SOCKS5，不放 `DIRECT`、机场节点或别的组。
-  - 每个住宅的 `dialer-proxy` 都一样（链式代理都是 `跳板`；直连都不写）。
+  - 每个住宅的 `dialer-proxy` 都一样（链式代理都是 `跳板`；只用住宅都不写）。
   - 验收测试 2 会检查这几条。
-- **只给 AdsPower 等直连程序用**：不用放进 `海外出口`，但要在 `rules:` 加一条，放在现有住宅 IP 规则后面：
+- **只给 AdsPower 等直接连住宅的程序用**：不用放进 `海外出口`，但要在 `rules:` 加一条，放在现有住宅 IP 规则后面：
 
   ```yaml
   - IP-CIDR,<RESIDENTIAL2_IP>/32,跳板,no-resolve
@@ -260,5 +260,5 @@ curl.exe --noproxy '*' -s https://ipinfo.io/ip
 ### 8.7 注意
 
 - 改前备份 `guard.yaml`；带凭据的 profile 不要提交到 git。
-- 新住宅服务器地址必须加走 `跳板` 的规则，否则 AdsPower 这类直连会绕回住宅自己。
+- 新住宅服务器地址必须加走 `跳板` 的规则，否则 AdsPower 这类直接连住宅的连接会绕回住宅自己。
 - 改完在「订阅」页点卡片重载；会断几秒，等 `Meta` 回来、`curl` 204 即可。

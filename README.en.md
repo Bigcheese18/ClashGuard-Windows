@@ -17,7 +17,7 @@ Browser / terminal / any app
    → if the proxy or TUN dies, normal apps get "no network" instead of falling back to the real IP
 ```
 
-The diagram shows the default **chained** mode (residential reached through a jump node). You can also choose **direct**: no jump, this PC connects straight to the residential; see [Two connection modes](#two-connection-modes). The AI asks which one before deploying.
+The diagram shows the default **chained** mode (residential reached through a jump node). You can also choose **direct** ("直连": jump only, no residential; use it while you have none yet), or **residential only** ("只用住宅": no jump, this PC connects straight to the residential); see [Connection modes](#connection-modes). The AI asks which one before deploying.
 
 > Not an official Clash Verge project. No nodes, subscriptions or residential proxies included. Every `<...>` in `config/guard.example.yaml` is a placeholder.
 
@@ -27,7 +27,7 @@ The diagram shows the default **chained** mode (residential reached through a ju
 
 - [One-sentence deploy (send to an AI)](#one-sentence-deploy-send-to-an-ai)
 - [What you need](#what-you-need)
-- [Two connection modes](#two-connection-modes)
+- [Connection modes](#connection-modes)
 - [Deploy flow: what the AI does, what you click](#deploy-flow-what-the-ai-does-what-you-click)
 - [How it works (short version)](#how-it-works-short-version)
 - [What each file does](#what-each-file-does)
@@ -46,12 +46,12 @@ The diagram shows the default **chained** mode (residential reached through a ju
 Install any AI coding agent that can run PowerShell (Claude Code / Codex / Cursor ...) on the new machine, **fill in the brackets**, and send:
 
 > Follow AI_DEPLOY.en.md in https://github.com/Bigcheese18/ClashGuard-Windows to deploy ClashGuard on this Windows 11 machine.
-> Connection mode: chained / direct (if omitted, the AI asks first)
-> Jump node: `<share link such as hysteria2://... or vless://..., or host/port/password>` (not needed for direct)
+> Connection mode: chained / direct (jump only) / residential only (if omitted, the AI asks first)
+> Jump node: `<share link such as hysteria2://... or vless://..., or host/port/password>` (not needed for residential only)
 > Residential SOCKS5: `<host:port:user:pass>`
 > When done, run acceptance.ps1 (1-8, 12) and disruptive.ps1 (9-11) and give me the 12 results as a table.
 
-The AI follows [`AI_DEPLOY.en.md`](AI_DEPLOY.en.md) step by step: check environment → ask chained or direct → install Clash Verge → build and install the profile → wait for your two clicks → install the kill switch → run acceptance → report. You only need to:
+The AI follows [`AI_DEPLOY.en.md`](AI_DEPLOY.en.md) step by step: check environment → ask for the connection mode → install Clash Verge → build and install the profile → wait for your two clicks → install the kill switch → run acceptance → report. You only need to:
 
 1. click through the Clash Verge installer and UAC prompts;
 2. in Clash Verge, click "Install Service" once and enable TUN (screenshots below);
@@ -65,20 +65,21 @@ The AI follows [`AI_DEPLOY.en.md`](AI_DEPLOY.en.md) step by step: check environm
 |---|---|
 | Windows 11 (or Windows 10 22H2+) | Built-in Windows PowerShell 5.1 is enough |
 | An administrator account | The kill switch changes the firewall and registers SYSTEM tasks |
-| One jump node (chained only) | Hysteria2, VLESS+REALITY or anything Mihomo supports; the template has 2 slots, 1 is fine; not needed for direct |
+| One jump node (chained only) | Hysteria2, VLESS+REALITY or anything Mihomo supports; the template has 2 slots, 1 is fine; not needed for residential only |
 | A residential SOCKS5 | host / port / username / password; TCP only |
 | GitHub access | To download this repo and the Clash Verge installer; use a phone hotspot or a temporary proxy if blocked |
 
 You do not need Clash Verge, git or Python beforehand; the AI handles it.
 
-## Two connection modes
+## Connection modes
 
 | Mode | Path | Needs | Template |
 |---|---|---|---|
 | Chained (recommended) | PC → jump node → residential SOCKS5 → website | jump node + residential SOCKS5 | `config/guard.example.yaml` |
-| Direct | PC → residential SOCKS5 → website | residential SOCKS5 only (the provider must accept direct connections from your network) | `config/guard.direct.example.yaml` |
+| Direct ("直连", no residential) | PC → jump node → website | jump nodes only; websites see the jump's IP (usually a datacenter IP) | `config/guard.example.yaml` with the residential removed |
+| Residential only ("只用住宅", no jump) | PC → residential SOCKS5 → website | residential SOCKS5 only (the provider must accept direct connections from your network) | `config/guard.direct.example.yaml` |
 
-Direct is simpler, but SOCKS5 itself is not encrypted: the username/password and the domains you visit cross your local network in clear text, the residential provider sees your real IP, and cross-border SOCKS5 is more likely to be throttled or cut. If unsure, use chained. The kill switch, DNS and routing rules are identical in both modes; only the way to reach the residential differs.
+Residential only is simpler, but SOCKS5 itself is not encrypted: the username/password and the domains you visit cross your local network in clear text, the residential provider sees your real IP, and cross-border SOCKS5 is more likely to be throttled or cut. If unsure, use chained. With direct (jump only), websites see the jump's IP (usually a datacenter IP): it gets the kill switch deployed now, and a residential added later in the node manager turns it into chained without redeploying. The kill switch, DNS and routing rules are identical in all three modes; only where overseas traffic leaves differs.
 
 ## Deploy flow: what the AI does, what you click
 
@@ -86,7 +87,7 @@ Direct is simpler, but SOCKS5 itself is not encrypted: the username/password and
 |---|---|---|---|
 | 1 | AI | Check OS, admin rights, other proxy apps / Tailscale | — |
 | 2 | AI + you | Install Clash Verge Rev (you click installer/UAC), open once, quit | — |
-| 3 | AI | Ask chained or direct, fill the matching template → `%TEMP%\guard.yaml`, install as the current Clash Verge profile | `config/guard.example.yaml` or `config/guard.direct.example.yaml`, `scripts/install_profile.ps1` |
+| 3 | AI | Ask for the connection mode, fill the matching template → `%TEMP%\guard.yaml`, install as the current Clash Verge profile | `config/guard.example.yaml` or `config/guard.direct.example.yaml`, `scripts/install_profile.ps1` |
 | 4 | **You** | Clash Verge → Settings → Virtual NIC mode → Install Service → enable TUN | screenshots below |
 | 5 | AI (admin) | One-shot deploy: cutover → backup → WebRTC policy → kill switch → tests 1-8 and 12 | `scripts/deploy.ps1` |
 | 6 | AI (admin) | Disruptive tests 9-11 (brief outages, auto-restored after each) | `scripts/disruptive.ps1` |
@@ -135,7 +136,7 @@ ClashGuard-Windows/
 │  ├─ screenshots.ps1           Regenerates the README screenshots (docs\images\ui-*.png) from the previews
 │  ├─ ExitWatch.cs              Exit IP change logic (first IP only recorded, a change needs a second sighting, node-manager switches excluded)
 │  ├─ WizardForm.cs             Deploy wizard (the AI_DEPLOY.md steps, clicked through)
-│  ├─ NodesForm.cs              Node manager: add/remove jumps, several residential exits (pick one), residential addresses used by anti-detect browsers, switch chained/direct (protection stays on)
+│  ├─ NodesForm.cs              Node manager: add/remove jumps, several residential exits (pick one), residential addresses used by anti-detect browsers, switch chained / direct / residential only (protection stays on)
 │  ├─ ProfileEditor.cs          Edits the nodes and residential rules of the current profile in place; every other line is kept
 │  ├─ LinkParser.cs             Parses share links (hysteria2 / vless+REALITY / trojan / ss / vmess) and residential SOCKS5
 │  ├─ ProfileBuilder.cs         Fills the config/ template (rules, DNS, TUN kept as is)
@@ -145,7 +146,7 @@ ClashGuard-Windows/
 │  └─ Diagnostics.cs            Diagnostics zip (passwords, node addresses, user name removed; public IPs cut to two octets)
 ├─ config/
 │  ├─ guard.example.yaml        Sanitized profile template (chained): jump + residential, rules, DNS, TUN
-│  └─ guard.direct.example.yaml Sanitized profile template (direct): residential only, otherwise identical
+│  └─ guard.direct.example.yaml Sanitized profile template (residential only): no jump, otherwise identical
 ├─ scripts/
 │  ├─ install_profile.ps1       Install the filled YAML as the current profile; turn on TUN/auto-launch, off DNS override
 │  ├─ deploy.ps1          [admin] One-shot entry point; calls the scripts below in order
@@ -202,8 +203,8 @@ ClashGuard-Windows/
 
 - Get it: download `ClashGuard-v*.zip` from [GitHub Releases](https://github.com/Bigcheese18/ClashGuard-Windows/releases/latest), extract it somewhere off the Desktop (e.g. `D:\ClashGuard`; Kingsoft and similar antivirus box in unknown programs on the Desktop), and run `ClashGuard.exe`. The exe is not code-signed; if SmartScreen warns, click "More info → Run anyway". Or build it yourself: `powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1` (needs the .NET SDK); output in `dist\ClashGuard\`.
 - The IP check pages in the main window are shown with WebView2 (the Edge engine; Windows 10/11 usually have the WebView2 Runtime). `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll` and the `runtimes\` folder next to the exe (about 1.3 MB in all) are what it needs; keep them with the exe. Without the runtime those pages say how to install it; nothing else is affected. WebRTC in these pages gathers relay (TURN) candidates only, never local or STUN addresses, like the `WebRtcIPHandling` policy the deployment sets for Chrome. WebView2 does not read that policy. Without this restriction, a STUN server in China (DIRECT by the rules) would see the real IP, and IPPure's WebRTC leak check would report it.
-- Deploy wizard ("部署向导": in the main window's side bar until deployed, then under "设置" → "部署"; opens by itself on a fresh machine): checks (installs Clash Verge via winget if missing) → chained or direct → paste jump share links and the residential `host:port:user:pass` → builds the profile and validates it with Clash Verge's core → writes it into Clash Verge → walks you through service + TUN (auto-checks five readiness items) → turns the kill switch on (tests 1-8 and 12) → optional disruptive tests 9-11. Every step runs the same repo scripts, so the result matches an AI deploy.
-- Node manager ("管理节点" in the main window or the tray menu): the top draws the route in use (this machine → jump → residential → site) and, when a switch is waiting for "保存并生效", the route after saving. Paste a share link to add a jump, remove jumps, paste `host:port:user:pass` to replace the residential exit or add more of them (one is in use at a time: select one, click "用这个", then "保存并生效"; the IP never changes by itself), and add other residential addresses that anti-detect browsers such as AdsPower connect to (so those connections go through the jump), and pick the jump in use ("用这个" in the jump list). Both lists have "测速" (latency test): it only measures, nothing is switched, and each row shows its latency or "不通" (unreachable), so you can test before you switch. "出口方式" at the top picks the route: "经过住宅" is this machine → jump → residential → site, "只用跳板" is this machine → jump → site (no residential; sites see the jump's IP). Both use the same jump, and the jumps and residentials all stay, with no link to paste again to go back. Like adding or removing nodes, picking a route, jump or residential takes effect on "保存并生效" (a switch alone does not touch the profile file or restart Clash Verge; the first time "只用跳板" is picked the jump group is added to the exit group). A profile deployed in direct mode goes chained by pasting one jump link. No file editing and no need to turn protection off: on save it validates with the core, backs up the profile, restarts Clash Verge to load it, then checks egress and the new jumps' latency; if egress fails for 90 seconds it offers a one-click rollback. Only the nodes, the residential and those residential rules change; every other line stays as it was.
+- Deploy wizard ("部署向导": in the main window's side bar until deployed, then under "设置" → "部署"; until a deployment is finished it opens on its welcome page at every start, and once a profile was written it says "欢迎回来" (welcome back) and continues at "服务和 TUN" without asking for the nodes again; not after "恢复到部署前" (restore)): checks (installs Clash Verge via winget if missing; v2rayN or another proxy client still running gets a "关掉它们" (stop them) button, since "服务和 TUN" cannot pass while it holds the traffic) → chained, direct ("直连": jump only; deploy before you have a residential and add one later in the node manager), or residential only ("只用住宅") → paste jump share links and the residential `host:port:user:pass` → builds the profile and validates it with Clash Verge's core → writes it into Clash Verge → walks you through service + TUN (auto-checks five readiness items) → turns the kill switch on (tests 1-8 and 12) → optional disruptive tests 9-11. Every step runs the same repo scripts, so the result matches an AI deploy.
+- Node manager ("管理节点" in the main window or the tray menu): the top draws the route in use (this machine → jump → residential → site) and, when a switch is waiting for "保存并生效", the route after saving. Paste a share link to add a jump, remove jumps, paste `host:port:user:pass` to replace the residential exit or add more of them (one is in use at a time: select one, click "用这个", then "保存并生效"; the IP never changes by itself), and add other residential addresses that anti-detect browsers such as AdsPower connect to (so those connections go through the jump), and pick the jump in use ("用这个" in the jump list). Both lists have "测速" (latency test): it only measures, nothing is switched, and each row shows its latency or "不通" (unreachable), so you can test before you switch. "出口方式" at the top picks the route: "链式代理" (chained) is this machine → jump → residential → site, "直连" (direct) is this machine → jump → site (no residential; sites see the jump's IP). Both use the same jump, and the jumps and residentials all stay, with no link to paste again to go back. Like adding or removing nodes, picking a route, jump or residential takes effect on "保存并生效" (a switch alone does not touch the profile file or restart Clash Verge; the first time "直连" is picked the jump group is added to the exit group). A profile deployed as residential only goes chained by pasting one jump link. No file editing and no need to turn protection off: on save it validates with the core, backs up the profile, restarts Clash Verge to load it, then checks egress and the new jumps' latency; if egress fails for 90 seconds it offers a one-click rollback. Only the nodes, the residential and those residential rules change; every other line stays as it was.
 - **Do not run it from the Desktop.** Kingsoft Antivirus (金山毒霸) and similar products box in programs on the Desktop and every script they start (no firewall API, no Clash core pipe). Put the whole folder somewhere like `D:\ClashGuard`; the app warns when it detects this.
 - The shield colour is the status:
 
@@ -278,7 +279,7 @@ Adding jump nodes or another residential IP: [`docs/manual.md`](docs/manual.md) 
 | # | What is verified | Result |
 |---|---|---|
 | 1 | Rule mode, TUN on, auto-launch, IPv6 off, strict-route, stack=mixed, dns-mode=hijack | PASS |
-| 2 | Last rule `MATCH` → overseas group; that group holds only the residential SOCKS5 (chained: via jump; direct: no `dialer-proxy`), no DIRECT; the "只用跳板" (jump only) option may stay in the group, but this fails while it is in use | PASS |
+| 2 | Last rule `MATCH` → overseas group; that group holds only the residential SOCKS5 (chained: via jump; residential only: no `dialer-proxy`), no DIRECT; it may also hold the jump group ("直连", direct = jump only: deployed without a residential, or picked in the node manager), which passes with a note that sites see the jump's IP | PASS |
 | 3 | CN sites direct; myip shows China | PASS |
 | 4 | ipify / ipinfo / httpbin see the same overseas IP | PASS |
 | 5 | DNS: fake-ip, no AAAA, DoH via the overseas exit | PASS |
@@ -286,7 +287,7 @@ Adding jump nodes or another residential IP: [`docs/manual.md`](docs/manual.md) 
 | 7 | Kill switch install log has no FAIL; `off.flag` absent | PASS |
 | 8 | All 3 firewall profiles Enabled+Block, rules enabled, watchdog running, pre-existing Allow = 0 | PASS |
 | 12 | Overseas UDP (WebRTC, QUIC) does not leak the real IP: CN STUN servers as the control; overseas STUN (by name, by IP, socket pinned to the physical adapter, IPv6) gets no answer or sees only the residential IP; Chrome's WebRTC policy is set | FAIL before the UDP rules (overseas STUN saw the home IP, see [pitfall](#pitfalls-tested) 12); the rules were verified on a separate mihomo instance |
-| 9 | Exit killed (chained: jump switched to a dead node; direct: residential blocked by a temporary firewall rule): overseas fails, CN works, no DIRECT fallback | PASS |
+| 9 | Exit killed (chained: jump switched to a dead node; residential only: residential blocked by a temporary firewall rule): overseas fails, CN works, no DIRECT fallback | PASS |
 | 10 | Proxy service stopped (TUN gone): normal-user curl is blocked (exit 7/28) | PASS |
 | 11 | Clash Verge GUI quit: in service mode core/TUN stay up, traffic still proxied — not a leak | PASS (no leak) |
 
@@ -302,7 +303,7 @@ Details: [`docs/acceptance.md`](docs/acceptance.md).
 6. Scripts containing Chinese must be saved as **UTF-8 with BOM** for 5.1, otherwise they are read as ANSI and `中国`/`跳板` get garbled.
 7. Clash Verge's `config.yaml`/`dns_config.yaml` override the profile's IPv6/TUN settings; `deploy.ps1` fixes them.
 8. In service mode, quitting the GUI does not stop the core/TUN; check core/TUN state before calling "still proxied" a failure.
-9. If a local app connects to the residential SOCKS5 directly (AdsPower-style anti-detect browsers), the residential server address itself must go via the jump (`DIRECT` in direct mode); otherwise `MATCH` sends it back into the residential proxy, and the SOCKS5 handshake is closed right after TCP connects.
+9. If a local app connects to the residential SOCKS5 directly (AdsPower-style anti-detect browsers), the residential server address itself must go via the jump (`DIRECT` in residential-only mode); otherwise `MATCH` sends it back into the residential proxy, and the SOCKS5 handshake is closed right after TCP connects.
 10. PowerShell variable names are case-insensitive: `$mode = ...` in a script overwrites the parameter `$Mode`, and with `ValidateSet` on the parameter the script dies. `acceptance.ps1` stopped at test 1 because of this (fixed: renamed to `$ruleMode`).
 11. Kingsoft Antivirus (金山毒霸, "铠甲防御") boxes in **unknown programs on the Desktop and every child process they start**: no writes to AppData/Temp/Documents, `HNetCfg.FwPolicy2` returns `E_ACCESSDENIED`, and the Clash core named pipe is refused. The same exe under `D:\` or `%LOCALAPPDATA%\Programs` works. The tray falls back to reading the local firewall policy from the registry and tells the user to move the folder off the Desktop.
 12. **The core sends overseas UDP DIRECT, with the real IP.** When a rule points to a proxy that cannot carry UDP (the residential SOCKS5 has `udp: false`), mihomo skips the rule and keeps looking; past the last rule it uses `DIRECT` (`match()` in `tunnel.go`). So on a machine where all TCP goes through the residential and tests 1-8 pass, QUIC (HTTP/3) and WebRTC still reach overseas sites from the home IP, and the kill switch cannot stop it because the core is allowed. Measured: Google and Cloudflare STUN servers saw the home IP. The fix is three template rules: `AND,((NETWORK,UDP),(DST-PORT,123)),DIRECT` (time sync), `AND,((NETWORK,UDP),(GEOSITE,geolocation-!cn)),REJECT`, and `NETWORK,UDP,REJECT` right above `MATCH`. For an older profile, the node manager ("管理节点") adds them; click "保存并生效" to write them.

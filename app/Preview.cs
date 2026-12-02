@@ -168,6 +168,7 @@ namespace ClashGuard
                 run.Tests.Add(new TestResult { Number = n, State = state == "failrun" && n == 4 ? "FAIL" : "PASS", Detail = state == "failrun" && n == 4 ? "ipify=timeout ipinfo=203.0.113.45 httpbin=203.0.113.45" : "" });
             foreach (int n in new[] { 9, 10, 11 }) run.Tests.Add(new TestResult { Number = n, State = "SKIP", Detail = "not run" });
             LastRun.Preview = true;
+            RouteMap.Still = true; // one still frame of the moving dots
             LastRun.Override = state == "norun" ? null : run;
             IpSuperResult.PreviewOut = png + ".probe.txt";
             WebPage.DataFolder = Path.Combine(Path.GetTempPath(), "ClashGuard-preview-webview2");
@@ -227,7 +228,7 @@ namespace ClashGuard
                 MenuRenderer.Item(mi);
             }
             strip.Items[2].Select();
-            var host = new Form { FormBorderStyle = FormBorderStyle.None, BackColor = Color.White };
+            var host = new Form { FormBorderStyle = FormBorderStyle.None, BackColor = Theme.Bg };
             strip.Show(new Point(-20000, -20000));
             Application.DoEvents();
             using (var bmp = new Bitmap(strip.Width, strip.Height))

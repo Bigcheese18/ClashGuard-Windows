@@ -93,17 +93,21 @@ rules:
 
 `Dead` 节点（`127.0.0.1:1`）放在 `Jump` 组最后，平时不会被选中，只给验收 9 用：把跳板切到它，证明“跳板挂了 = 海外断网”。
 
-### 直连：不经跳板（`config/guard.direct.example.yaml`）
+### 只用住宅：不经跳板（`config/guard.direct.example.yaml`）
 
-如果住宅服务商支持从你的网络直接连，可以不要跳板。直连模板和链式代理模板只差三处，其余（规则、DNS、TUN、杀开关）完全一样：
+如果住宅服务商支持从你的网络直接连，可以不要跳板。只用住宅模板和链式代理模板只差三处，其余（规则、DNS、TUN、杀开关）完全一样：
 
 - 住宅 SOCKS5 **没有** `dialer-proxy`，内核直接拨住宅服务器；
 - 没有 `Jump` 组、跳板节点和 `Dead`；
 - ③ 那条住宅服务器规则指向 `DIRECT`（`IP-CIDR,<RESIDENTIAL_IP>/32,DIRECT,no-resolve`）：AdsPower 这类程序自己连住宅时，和内核一样直接连过去。
 
-链路是 `本机 → 住宅 SOCKS5 → 目标网站`。代价就是上一节说的：SOCKS5 握手（含账号密码）和目标域名会明文经过本地网络，住宅服务商看到的是你的真实 IP，跨境 SOCKS5 也更容易被干扰。杀开关不受影响：内核本来就在放行名单里，直连住宅的流量也是内核发出的。
+链路是 `本机 → 住宅 SOCKS5 → 目标网站`。代价就是上一节说的：SOCKS5 握手（含账号密码）和目标域名会明文经过本地网络，住宅服务商看到的是你的真实 IP，跨境 SOCKS5 也更容易被干扰。杀开关不受影响：内核本来就在放行名单里，直接连住宅的流量也是内核发出的。
 
-部署时用 `-Mode chain|direct` 告诉验收你选的是哪种；验收 2 会按住宅有没有 `dialer-proxy` 判断 profile 的实际模式并核对。
+### 直连：只走跳板，不用住宅
+
+还没有住宅时用：链式代理模板删掉住宅节点和 ③ 那条住宅服务器规则，`Overseas` 组里只放 `Jump` 组。链路是 `本机 → 跳板 → 目标网站`，网站看到的是跳板的 IP。`Jump` 组和 `Dead` 节点照旧（验收 9 照样把跳板切到 `Dead`）。以后在「管理节点」里加住宅，就变回链式代理。
+
+部署时用 `-Mode chain|direct|jump` 告诉验收你选的是哪种；验收 2 会按住宅有没有 `dialer-proxy`（海外组里只有跳板组、没有住宅就是 `jump`）判断 profile 的实际模式并核对。
 
 ## 4. DNS（`dns:` 段）
 
@@ -233,7 +237,7 @@ deploy.ps1（管理员）
 - 6：直接请求 IP `1.1.1.1`（不经 DNS）也命中 `MATCH → Overseas`，说明 TUN 接管了纯 IP 流量。
 - 12：UDP 用 STUN 测（`scripts/stun.ps1`）。国内 STUN 作对照，拿到真实 IP；海外 STUN 按域名、按真实 IP、绑物理网卡绕 TUN、走 IPv6 各发一次，只能没有回应或看到住宅 IP。3-6 都是 TCP，测不出 ⑧ 那种 UDP 直连。
 
-`disruptive.ps1` 用**真故障**验证：通过内核 API 把 `Jump` 切到 `Dead`（9；直连模式没有跳板，改成临时加一条出站 Block 规则挡住住宅服务器地址——Block 优先于内核的 Allow——测完删掉）、`Stop-Service clash_verge_service` 让 TUN 消失（10）、杀掉 GUI 进程（11），每次都测完立刻恢复并等到 204。
+`disruptive.ps1` 用**真故障**验证：通过内核 API 把 `Jump` 切到 `Dead`（9；只用住宅没有跳板，改成临时加一条出站 Block 规则挡住住宅服务器地址——Block 优先于内核的 Allow——测完删掉）、`Stop-Service clash_verge_service` 让 TUN 消失（10）、杀掉 GUI 进程（11），每次都测完立刻恢复并等到 204。
 
 ## 11. 已知局限
 

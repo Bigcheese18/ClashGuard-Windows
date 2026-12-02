@@ -10,7 +10,9 @@
 - 住宅 SOCKS5（host / port / username / password）
 - 先选连接方式：
   - **链式代理**（推荐）：本机 → 跳板节点 → 住宅。还需要跳板节点（Hysteria2 / VLESS+REALITY 等）。
-  - **直连**：本机 → 住宅。不要跳板；住宅服务商要支持直接连。SOCKS5 不加密，账号密码和访问的域名会明文经过本地网络，服务商能看到你的真实 IP。
+  - **只用住宅**：本机 → 住宅。不要跳板；住宅服务商要支持直接连。SOCKS5 不加密，账号密码和访问的域名会明文经过本地网络，服务商能看到你的真实 IP。
+  - **直连**（只走跳板，还没有住宅）：本机 → 跳板 → 网站。只要跳板节点，网站看到的是跳板的 IP；以后在 ClashGuard「管理节点」里加住宅。
+- v2rayN 等别的代理软件先退出：它们的虚拟网卡和系统代理会抢走流量，开 TUN 后的检查过不去。
 
 ## 步骤
 
@@ -41,13 +43,13 @@ Get-Service clash_verge_service | Select Status
 按连接方式选模板，复制成 Clash Verge 的本地 profile，替换所有 `<...>`：
 
 - 链式代理：`config/guard.example.yaml`
-- 直连：`config/guard.direct.example.yaml`（没有跳板，下面 `<JUMP_...>` 那几项跳过）
+- 只用住宅：`config/guard.direct.example.yaml`（没有跳板，下面 `<JUMP_...>` 那几项跳过）
 
 - `<JUMP_NODE_1>` / `<JUMP_NODE_2>`：跳板节点名
 - `<JUMP_1_HOST>` / `<JUMP_1_PORT>` / `<JUMP_1_PASSWORD>` / `<JUMP_1_SNI>`
 - `<JUMP_2_HOST>` / `<JUMP_2_PORT>` / `<JUMP_2_UUID>` / `<JUMP_2_SNI>` / `<JUMP_2_REALITY_PUBLIC_KEY>` / `<JUMP_2_REALITY_SHORT_ID>`
 - `<RESIDENTIAL_HOST>` / `<RESIDENTIAL_PORT>` / `<RESIDENTIAL_USERNAME>` / `<RESIDENTIAL_PASSWORD>`
-- `<RESIDENTIAL_IP>`：住宅服务器地址。如果本机有程序直接连它（AdsPower 等），这条规则让它走 `Jump`（直连模板里是 `DIRECT`），否则会被 `MATCH` 送回住宅自己。
+- `<RESIDENTIAL_IP>`：住宅服务器地址。如果本机有程序直接连它（AdsPower 等），这条规则让它走 `Jump`（只用住宅模板里是 `DIRECT`），否则会被 `MATCH` 送回住宅自己。
 
 关闭 Clash Verge，把填好的 YAML 装进去：
 
@@ -78,14 +80,14 @@ curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/gene
 管理员 PowerShell：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Mode chain   # 直连用 -Mode direct
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Mode chain   # 直连（只走跳板）用 -Mode jump，只用住宅用 -Mode direct
 ```
 
 它会做 preflight → 备份 → Chrome WebRTC 策略 → 杀开关 → 验收。它也会先停 v2rayN/sing-box、清系统代理、禁用 `singbox_tun`，确保 Clash Verge 是唯一活动客户端。
 
 ### 6. 验收
 
-`scripts/acceptance.ps1` 默认跑 1-8 和 12；`-Disruptive` 再跑 9-11；`-Mode chain|direct` 让测试 2 核对连接方式。  
+`scripts/acceptance.ps1` 默认跑 1-8 和 12；`-Disruptive` 再跑 9-11；`-Mode chain|direct|jump` 让测试 2 核对连接方式。  
 9-11 需要你在 Clash Verge 里切死节点/关 TUN/退 GUI，详见 `docs/acceptance.md`。
 
 ### 7. 回滚

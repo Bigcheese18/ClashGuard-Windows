@@ -10,7 +10,9 @@
 - Your residential SOCKS5 (host / port / username / password)
 - Pick a connection mode first:
   - **Chained** (recommended): PC → jump node → residential. Also needs your jump node(s) (Hysteria2 / VLESS+REALITY, etc.).
-  - **Direct**: PC → residential. No jump; the provider must accept direct connections. SOCKS5 is not encrypted: the username/password and the domains you visit cross your local network in clear text, and the provider sees your real IP.
+  - **Residential only** ("只用住宅"): PC → residential. No jump; the provider must accept direct connections. SOCKS5 is not encrypted: the username/password and the domains you visit cross your local network in clear text, and the provider sees your real IP.
+  - **Direct** ("直连", jump only, no residential yet): PC → jump node → website. Only the jump node(s); websites see the jump's IP. Add a residential later in ClashGuard's node manager.
+- Quit v2rayN and other proxy clients first: their TUN and system proxy take the traffic, and the checks after turning on TUN never pass.
 
 ## Steps
 
@@ -41,13 +43,13 @@ Get-Service clash_verge_service | Select Status
 Pick the template for your mode, copy it to a local Clash Verge profile and replace every `<...>`:
 
 - Chained: `config/guard.example.yaml`
-- Direct: `config/guard.direct.example.yaml` (no jump; skip the `<JUMP_...>` items below)
+- Residential only: `config/guard.direct.example.yaml` (no jump; skip the `<JUMP_...>` items below)
 
 - `<JUMP_NODE_1>` / `<JUMP_NODE_2>`: jump node names
 - `<JUMP_1_HOST>` / `<JUMP_1_PORT>` / `<JUMP_1_PASSWORD>` / `<JUMP_1_SNI>`
 - `<JUMP_2_HOST>` / `<JUMP_2_PORT>` / `<JUMP_2_UUID>` / `<JUMP_2_SNI>` / `<JUMP_2_REALITY_PUBLIC_KEY>` / `<JUMP_2_REALITY_SHORT_ID>`
 - `<RESIDENTIAL_HOST>` / `<RESIDENTIAL_PORT>` / `<RESIDENTIAL_USERNAME>` / `<RESIDENTIAL_PASSWORD>`
-- `<RESIDENTIAL_IP>`: the residential server address. If a local app connects to it directly (AdsPower, etc.), this rule routes it via `Jump` (`DIRECT` in the direct template); otherwise `MATCH` sends it back into the residential proxy itself.
+- `<RESIDENTIAL_IP>`: the residential server address. If a local app connects to it directly (AdsPower, etc.), this rule routes it via `Jump` (`DIRECT` in the residential-only template); otherwise `MATCH` sends it back into the residential proxy itself.
 
 With Clash Verge closed, install the filled YAML:
 
@@ -63,7 +65,7 @@ The `guard` profile is local, so edit it directly (no subscription update overwr
 
 1. Profiles → hover `guard` → Edit, or open `%APPDATA%\io.github.clash-verge-rev.clash-verge-rev\profiles\guard.yaml`.
 2. Add a proxy under `proxies:`; add its name to the `Jump` group (or to `Overseas` for a residential).
-3. For a new residential used directly by local apps (AdsPower, etc.), add `IP-CIDR,<RESIDENTIAL_IP>/32,Jump,no-resolve` so the app reaches the server through the jump (direct mode: `DIRECT`, and no `dialer-proxy` on the new residential).
+3. For a new residential used directly by local apps (AdsPower, etc.), add `IP-CIDR,<RESIDENTIAL_IP>/32,Jump,no-resolve` so the app reaches the server through the jump (residential-only mode: `DIRECT`, and no `dialer-proxy` on the new residential).
 4. Save, click the `guard` card to reload (a few seconds offline).
 5. Verify: `curl.exe --noproxy '*' -s https://ipinfo.io/ip`.
 
@@ -90,14 +92,14 @@ Note: Clash Verge's `config.yaml`/`dns_config.yaml` override the profile. If IPv
 As admin:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Mode chain   # direct mode: -Mode direct
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Mode chain   # direct (jump only): -Mode jump; residential only: -Mode direct
 ```
 
 It runs preflight → backup → Chrome WebRTC policy → kill switch → acceptance. It also stops v2rayN/sing-box, clears the system proxy and disables `singbox_tun` first, so Clash Verge is the only active client.
 
 ### 6. Acceptance
 
-`scripts/acceptance.ps1` runs 1-8 and 12 by default; `-Disruptive` adds 9-11; `-Mode chain|direct` makes test 2 check the connection mode.  
+`scripts/acceptance.ps1` runs 1-8 and 12 by default; `-Disruptive` adds 9-11; `-Mode chain|direct|jump` makes test 2 check the connection mode.  
 9-11 need you to switch to a dead node / turn TUN off / exit the GUI; see `docs/acceptance.md`.
 
 ### 7. Roll back

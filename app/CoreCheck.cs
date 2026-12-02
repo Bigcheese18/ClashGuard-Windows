@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -7,6 +8,7 @@ using System.Net.NetworkInformation;
 using System.ServiceProcess;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.Win32;
 
 namespace ClashGuard
 {
@@ -124,5 +126,133 @@ namespace ClashGuard
             }
             return r;
         }
+
+        // ------------------------------------------------------------ other proxy software
+
+        // Proxy clients whose own TUN and system proxy take the traffic away from Clash Verge
+        // (seen: v2rayN with sing-box's TUN and xray). Before deploy they make the wizard's
+        // 服务和 TUN checks fail (rule sets not downloaded, no egress); deploy.ps1 stops them
+        // only at 开启保护, after those checks.
+        static readonly string[] OtherTokens = { "v2rayn", "v2ray", "xray", "sing-box", "nekoray", "nekobox", "hiddify", "clash", "mihomo", "shadowsocks", "netch" };
+
+        const string InternetSettings = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+
+        static bool IsOurs(string n)
+        {
+            return n.StartsWith("clash-verge", StringComparison.Ordinal) || n.StartsWith("verge-mihomo", StringComparison.Ordinal) || n == "clashguard";
+        }
+
+        /// <summary>Running proxy clients other than Clash Verge (process names), sorted.</summary>
+        public static List<string> OtherProxyClients()
+        {
+            var hits = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Process p in Process.GetProcesses())
+            {
+                try
+                {
+                    string n = p.ProcessName.ToLowerInvariant();
+                    if (!IsOurs(n) && OtherTokens.Any(t => n.Contains(t))) hits.Add(p.ProcessName);
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            return hits.ToList();
+        }
+
+        /// <summary>
+        /// The system proxy of this user when it points somewhere other than Clash Verge's
+        /// port (left by another client: browsers then go to a proxy that is not there); else null.
+        /// </summary>
+        public static string ForeignSystemProxy()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(InternetSettings))
+                {
+                    if (k == null) return null;
+                    object en = k.GetValue("ProxyEnable");
+                    string server = k.GetValue("ProxyServer") as string ?? "";
+                    string pac = k.GetValue("AutoConfigURL") as string ?? "";
+                    if (en is int && (int)en != 0 && server.Length > 0 && !server.Contains(":7897")) return server;
+                    if (pac.Length > 0 && !pac.Contains(":7897")) return pac;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>
+        /// 「关掉它们」: ends the other proxy clients and clears a system proxy they left (the same
+        /// as deploy.ps1 does later). Returns the ones still running (started as administrator,
+        /// so only their own 退出 can end them).
+        /// </summary>
+        public static List<string> StopOtherProxyClients()
+        {
+            foreach (Process p in Process.GetProcesses())
+            {
+                try
+                {
+                    string n = p.ProcessName.ToLowerInvariant();
+                    if (IsOurs(n) || !OtherTokens.Any(t => n.Contains(t))) continue;
+                    App.Log("wizard: stopping " + p.ProcessName);
+                    p.Kill();
+                    p.WaitForExit(3000);
+                }
+                catch (Exception e) { App.Log("wizard: stop " + p.ProcessName + ": " + e.Message); }
+                finally { p.Dispose(); }
+            }
+            if (ForeignSystemProxy() != null)
+            {
+                try
+                {
+                    using (RegistryKey k = Registry.CurrentUser.OpenSubKey(InternetSettings, true))
+                    {
+                        k.SetValue("ProxyEnable", 0, RegistryValueKind.DWord);
+                        k.SetValue("ProxyServer", "");
+                        k.SetValue("AutoConfigURL", "");
+                    }
+                    // Tell WinINet (browsers) the settings changed.
+                    InternetSetOption(IntPtr.Zero, 39, IntPtr.Zero, 0);
+                    InternetSetOption(IntPtr.Zero, 37, IntPtr.Zero, 0);
+                    App.Log("wizard: system proxy cleared");
+                }
+                catch (Exception e) { App.Log("wizard: clear system proxy: " + e.Message); }
+            }
+            return OtherProxyClients();
+        }
+
+        /// <summary>
+        /// Ends the given processes (and their children) with taskkill as administrator: one UAC
+        /// prompt. False when the prompt was declined or taskkill could not run.
+        /// </summary>
+        public static bool KillElevated(IEnumerable<string> names)
+        {
+            var args = new StringBuilder("/F /T");
+            foreach (string n in names) args.Append(" /IM \"").Append(n).Append(".exe\"");
+            try
+            {
+                var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "taskkill.exe"), args.ToString())
+                {
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                };
+                App.Log("wizard: taskkill (elevated) " + args);
+                using (Process p = Process.Start(psi))
+                {
+                    if (p != null && !p.WaitForExit(15000)) return false;
+                }
+                System.Threading.Thread.Sleep(500);
+                return true;
+            }
+            catch (System.ComponentModel.Win32Exception e)
+            {
+                App.Log("wizard: taskkill (elevated): " + e.Message);
+                return false;
+            }
+        }
+
+        [System.Runtime.InteropServices.DllImport("wininet.dll", SetLastError = true)]
+        static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int dwBufferLength);
     }
 }

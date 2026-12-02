@@ -25,8 +25,15 @@ namespace ClashGuard
         readonly Panel _pages;            // right of the side bar: one page shown at a time
         readonly ScrollPanel _scroll;     // the overview page
         readonly Timer _relayout;
-        readonly ToolTip _tips = new ToolTip { InitialDelay = 400 };  // side bar (built once)
+        readonly ToolTip _tips = NewTips();                           // side bar (built once)
         ToolTip _pageTips;                                             // the overview (replaced with it)
+
+        static ToolTip NewTips()
+        {
+            var t = new ToolTip { InitialDelay = 400 };
+            Theme.Tips(t);
+            return t;
+        }
 
         // side bar (built once; collapses to icons when the window is narrow)
         PictureBox _logo;
@@ -50,6 +57,7 @@ namespace ClashGuard
         FlowLayoutPanel _banner, _notice;
         Callout _noticeText;
         HeroCard _hero;
+        RouteMap _route;
         PictureBox _icon;
         Label _headline, _advice, _checked;
         FlatButton _refresh, _hide;
@@ -91,7 +99,7 @@ namespace ClashGuard
 
         static readonly WebSite SiteSuper = new WebSite
         {
-            Key = "ipsuper", Name = "IPSuper", Host = "ipsuper.com", Url = "https://ipsuper.com/", Glyph = Theme.GlyphShield, Tint = Theme.Accent,
+            Key = "ipsuper", Name = "IPSuper", Host = "ipsuper.com", Url = "https://ipsuper.com/", Glyph = Theme.GlyphShield, Tint = Theme.Info,
             Blurb = "打开就查当前海外出口，结果记到概览。汇总 IPQualityScore、Scamalytics、AbuseIPDB、IP2Location 等多个库",
             Probe = IpSuperProbe,
         };
@@ -164,7 +172,7 @@ namespace ClashGuard
 
         void BuildSide()
         {
-            _logo = new PictureBox { Size = Ui.Size(32, 32), SizeMode = PictureBoxSizeMode.Zoom, Image = Icons.Draw(Icons.Brand, Glyph.Check, Ui.Px(32)), BackColor = Color.Transparent };
+            _logo = new PictureBox { Size = Ui.Size(32, 32), SizeMode = PictureBoxSizeMode.Zoom, Image = Icons.Draw(Theme.Accent, Glyph.Check, Ui.Px(32)), BackColor = Color.Transparent };
             _brand = new Label { Text = "ClashGuard", AutoSize = true, Font = Theme.H2, ForeColor = Theme.Text, BackColor = Color.Transparent };
             _ver = new Label { Text = "版本 " + App.Version, AutoSize = true, Font = Theme.Small, ForeColor = Theme.Faint, BackColor = Color.Transparent };
             _side.Controls.Add(_logo);
@@ -727,7 +735,7 @@ namespace ClashGuard
             _scroll.Controls.Clear();
             // A tooltip keeps every control it was given: start a new one with the new page.
             if (_pageTips != null) _pageTips.Dispose();
-            _pageTips = new ToolTip { InitialDelay = 400 };
+            _pageTips = NewTips();
             _scroll.AutoScrollPosition = Point.Empty;
 
             _main = Column();
@@ -759,8 +767,9 @@ namespace ClashGuard
 
             // the verdict, with 隐藏 IP / 立即检查 and when it was checked (laid out in LayoutHero once the text is known)
             _hero = new HeroCard { Width = w, Height = Ui.Px(100), Margin = new Padding(0, 0, 0, Gap) };
-            _icon = new PictureBox { Size = Ui.Size(52, 52), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Transparent };
-            _headline = new Label { AutoSize = true, Font = Theme.Title, BackColor = Color.Transparent, UseMnemonic = false };
+            _icon = new PictureBox { Size = Ui.Size(40, 40), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Transparent };
+            _headline = new Label { AutoSize = true, Font = Theme.Display, BackColor = Color.Transparent, UseMnemonic = false };
+            _route = new RouteMap { Width = w - Ui.Px(48) };
             _advice = new Label { AutoSize = true, ForeColor = Theme.Text2, BackColor = Color.Transparent, UseMnemonic = false };
             _checked = new Label { AutoSize = true, ForeColor = Theme.Muted, Font = Theme.Small, BackColor = Color.Transparent };
             _refresh = new FlatButton("立即检查", ButtonKind.Ghost, Theme.GlyphRefresh) { Margin = Padding.Empty };
@@ -774,28 +783,32 @@ namespace ClashGuard
             _hero.Controls.Add(_checked);
             _hero.Controls.Add(_hide);
             _hero.Controls.Add(_refresh);
+            _hero.Controls.Add(_route);
             _main.Controls.Add(_hero);
 
-            // the three sites' scores, IPSuper first; each opens its site's page
+            // the three sites' scores, IPSuper first, in one card; each opens its site's page
             int per = three ? 3 : 1;
-            int tw = (w - Gap * (per - 1)) / per;
-            var figures = new FlowLayoutPanel
-            {
-                AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true,
-                MaximumSize = new Size(w, 0), Margin = Padding.Empty,
-            };
+            var figures = new Card { Padding = Ui.Pad(4, 4, 4, 4), Margin = new Padding(0, 0, 0, Gap) };
+            int inner = w - figures.Padding.Horizontal;
+            int tw = inner / per;
             _kSuper = SiteTile(SiteSuper, "IPSuper 安全分", tw, "查看报告");
-            _kSuper.BorderColor = Theme.Mix(Theme.Accent, Color.White, 0.7f);
             _kSuper.HigherIsBetter = true;
             _kPure = SiteTile(SitePure, "IPPure 纯净度", tw, "打开");
             _kTrust = SiteTile(SiteCoffee, "Claude 信任评分", tw, "打开");
             _kTrust.HigherIsBetter = true;
             StatTile[] tiles = { _kSuper, _kPure, _kTrust };
+            int th = tiles[0].Height;
             for (int i = 0; i < tiles.Length; i++)
             {
-                tiles[i].Margin = new Padding(0, 0, i % per == per - 1 ? 0 : Gap, Gap);
+                int c = i % per, r = i / per;
+                tiles[i].Flat = true;
+                tiles[i].DividerLeft = c > 0;
+                tiles[i].DividerTop = r > 0;
+                tiles[i].Width = c == per - 1 ? inner - tw * (per - 1) : tw;
+                tiles[i].Location = new Point(figures.Padding.Left + c * tw, figures.Padding.Top + r * th);
                 figures.Controls.Add(tiles[i]);
             }
+            figures.Size = new Size(w, figures.Padding.Vertical + th * ((tiles.Length + per - 1) / per));
             _pageTips.SetToolTip(_kSuper, "IPSuper 综合安全分：汇总多个 IP 库加权得出，0-100，越大越好（80 以上安全，50 以下危险）。它的查询接口有防机器人校验，程序不直接调：点开在右边打开它的页面（自动查当前出口），这里会记下结果");
             _pageTips.SetToolTip(_kPure, "IPPure 风险系数：0-100，越小越干净（my.ippure.com 公开接口）。点开在右边看 ippure.com");
             _pageTips.SetToolTip(_kTrust, "ip.net.coffee 的 Claude 信任评分：0-100，越大越可信，也查 VPN、代理、Tor、滥用记录。点开在右边看它的 Claude 检测页");
@@ -1160,24 +1173,28 @@ namespace ClashGuard
             if (old != null) old.Dispose();
             _headline.Text = v.Headline;
             Color hc = TrayApp.ColorFor(v);
-            _headline.ForeColor = hc == SystemColors.ControlText ? Theme.Text : hc;
+            // the tray's state colors, as text on the dark card
+            _headline.ForeColor = hc == Icons.Green ? Theme.GoodText : hc == Icons.Amber ? Theme.WarnText : hc == Icons.Red ? Theme.BadText :
+                                  hc == Icons.Brand ? Theme.Info : Theme.Text;
             _advice.Text = M(v.Advice);
+            DrawRoute(_l, _x);
             LayoutHero();
             _hero.Invalidate(true);
         }
 
         void LayoutHero()
         {
-            int w = _hero.Width, p = Ui.Px(22);
+            int w = _hero.Width, p = Ui.Px(24);
             _icon.Location = new Point(p, p);
-            int tx = _icon.Right + Ui.Px(18);
+            int tx = _icon.Right + Ui.Px(14);
             bool side = w >= Ui.Px(640); // buttons on the right; below the text when narrow
             int bw = _hide.Width + Ui.Px(4) + _refresh.Width;
             int tw = side ? w - tx - bw - p - Ui.Px(12) : w - tx - p;
             _headline.MaximumSize = new Size(tw, 0);
             _advice.MaximumSize = new Size(tw, 0);
-            _headline.Location = new Point(tx, p - Ui.Px(3));
-            _advice.Location = new Point(tx, _headline.Bottom + Ui.Px(6));
+            _headline.Location = new Point(tx, p - Ui.Px(5));
+            _icon.Top = _headline.Top + Math.Max(0, (_headline.Height - _icon.Height) / 2);
+            _advice.Location = new Point(tx, _headline.Bottom + Ui.Px(4));
             int bottom = Math.Max(_icon.Bottom, _advice.Bottom);
             if (side)
             {
@@ -1194,7 +1211,82 @@ namespace ClashGuard
                 _checked.Location = new Point(_refresh.Right + Ui.Px(6), _refresh.Top + (_refresh.Height - _checked.PreferredHeight) / 2);
                 bottom = _refresh.Bottom - Ui.Px(6);
             }
-            _hero.Height = bottom + p;
+            // the route map under it all, across the card
+            _route.Width = w - p * 2;
+            _route.Location = new Point(p, bottom + Ui.Px(22));
+            _hero.Height = _route.Bottom + p - Ui.Px(6);
+        }
+
+        /// <summary>
+        /// The route map in the banner, from what was measured: this PC (the domestic IP), the TUN
+        /// adapter, the proxy exit (the overseas IP, residential or data center), and what
+        /// overseas sites see. Where traffic gets through, dots run along the line.
+        /// </summary>
+        void DrawRoute(LocalState l, ExitState x)
+        {
+            bool deployed = l != null && l.Deployed;
+            bool tun = l != null && l.TunUp;
+            bool guard = deployed && !l.OffFlag && l.FirewallBlock;
+            ExitInfo dom = x == null ? null : x.Domestic, ovs = x == null ? null : x.Overseas;
+            bool leak = x != null && Probe.IsLeak(x);
+            bool exitOk = ovs != null && ovs.Ok && !leak;
+
+            var pc = new RouteMap.Stop { Glyph = Theme.GlyphPc, Title = "这台电脑" };
+            if (dom != null && dom.Ok) { pc.Mark = Mark.Ok; pc.Line1 = M(dom.Ip); pc.Line2 = dom.Where; }
+            else { pc.Line1 = dom == null ? "检查中…" : "国内网站打不开"; pc.Line2 = "国内 IP"; }
+
+            var nic = new RouteMap.Stop { Glyph = Theme.GlyphLock, Title = "虚拟网卡 TUN" };
+            if (l == null) nic.Line1 = "检查中…";
+            else if (tun) { nic.Mark = Mark.Ok; nic.Line1 = "已连接"; nic.Line2 = l.ServiceRunning ? "Clash Verge 服务运行中" : "Clash Verge 服务没在运行"; }
+            else { nic.Mark = deployed ? Mark.Fail : Mark.Wait; nic.Line1 = "未连接"; nic.Line2 = deployed ? "Clash Verge 里打开虚拟网卡模式" : "还没部署"; }
+
+            var exit = new RouteMap.Stop { Glyph = Theme.GlyphPin2, Title = "代理出口" };
+            string kind = ExitKind(x);
+            if (exitOk)
+            {
+                exit.Mark = kind == "机房" ? Mark.Warn : Mark.Ok;
+                exit.Line1 = M(ovs.Ip);
+                exit.Line2 = ovs.Country + (ovs.Country.Length > 0 && kind.Length > 0 ? " · " : "") + kind;
+            }
+            else if (leak) { exit.Mark = Mark.Fail; exit.Line1 = "被绕过了"; }
+            else if (ovs != null) { exit.Mark = tun ? Mark.Fail : Mark.Wait; exit.Line1 = "连不上"; exit.Line2 = ovs.Error; }
+            else exit.Line1 = "检查中…";
+
+            var site = new RouteMap.Stop { Glyph = Theme.GlyphGlobe, Title = "海外网站" };
+            if (leak) { site.Mark = Mark.Fail; site.Line1 = "看到的是国内 IP"; }
+            else if (exitOk)
+            {
+                StunReply udp = x.Udp == null ? null : Probe.UdpLeak(x);
+                site.Mark = udp != null ? Mark.Fail : Mark.Ok;
+                site.Line1 = "只看到出口 IP";
+                site.Line2 = x.Udp == null ? "" : udp != null ? "WebRTC 漏了真实 IP" : "WebRTC、QUIC 不漏";
+            }
+            else { site.Line1 = ovs == null ? "检查中…" : "打不开"; site.Line2 = ovs != null && guard ? "真实 IP 也出不去" : ""; }
+
+            var links = new RouteMap.Link[3];
+            var marks = new Mark[3];
+            var notes = new string[3];
+            if (tun) links[0] = RouteMap.Link.Flow;
+            else if (guard) { links[0] = RouteMap.Link.Cut; marks[0] = Mark.Warn; notes[0] = "已断网，不漏 IP"; }
+            else if (deployed) { links[0] = RouteMap.Link.Cut; marks[0] = Mark.Fail; notes[0] = "没接上"; }
+            if (tun && exitOk) links[1] = RouteMap.Link.Flow;
+            else if (tun && ovs != null && !ovs.Ok) { links[1] = RouteMap.Link.Cut; marks[1] = guard ? Mark.Warn : Mark.Fail; notes[1] = "出口连不上"; }
+            if (exitOk) links[2] = RouteMap.Link.Flow;
+            _route.Set(new[] { pc, nic, exit, site }, links, marks, notes, leak ? "绕过了代理：海外网站看到的是国内 IP" : null);
+        }
+
+        /// <summary>住宅, 移动网络, 机房, or "" for the overseas exit (IPPure and ip-api.com, as in the 类型 row).</summary>
+        static string ExitKind(ExitState x)
+        {
+            IpPure p = Probe.CurrentPure(x);
+            IpType t = Probe.CurrentType(x);
+            bool pureOk = p != null && p.Ok && p.Ip == p.ForIp, apiOk = t != null && t.Ok;
+            if (!pureOk && !apiOk) return "";
+            bool? pureRes = pureOk ? p.Residential : (bool?)null;
+            bool? apiRes = apiOk ? !t.Hosting : (bool?)null;
+            if (pureRes != false && apiRes != false) return apiOk && t.Mobile ? "移动网络" : "住宅";
+            if (pureRes != true && apiRes != true) return "机房";
+            return "住宅或机房";
         }
 
         void DrawProtection(LocalState l)
@@ -1206,7 +1298,7 @@ namespace ClashGuard
                 l.OffFlag ? "已关闭：代理断开时，程序会直接用真实 IP 上网。\n打开开关重新保护。" :
                 l.FirewallBlock ? "已开启：代理断开时自动断网。\n出站默认阻断 · 放行规则 " + l.GuardRules + " 条" :
                 "异常：" + l.FirewallDetail + "。\n打开开关重新开启保护。";
-            _protText.ForeColor = l != null && l.Deployed && !l.OffFlag && !l.FirewallBlock ? Theme.Bad : Theme.Muted;
+            _protText.ForeColor = l != null && l.Deployed && !l.OffFlag && !l.FirewallBlock ? Theme.BadText : Theme.Muted;
             // (Visible reads false until the window is shown, so decide from the state.)
             bool showDeploy = l != null && !deployed;
             _toggle.Visible = !showDeploy;

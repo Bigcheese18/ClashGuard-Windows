@@ -74,11 +74,11 @@ namespace ClashGuard
             Info = site;
             BackColor = Theme.Bg;
 
-            _bar = new Panel { Dock = DockStyle.Top, Height = Ui.Px(68), BackColor = Theme.Surface };
+            _bar = new Panel { Dock = DockStyle.Top, Height = Ui.Px(68), BackColor = Theme.Rail };
             _bar.Paint += (s, e) =>
             {
                 var ib = new Rectangle(Ui.Px(24), (_bar.Height - Ui.Px(36)) / 2, Ui.Px(36), Ui.Px(36));
-                Theme.FillRound(e.Graphics, ib, Ui.Px(8), Theme.Mix(Info.Tint, Color.White, 0.88f));
+                Theme.FillRound(e.Graphics, ib, Ui.Px(8), Theme.Tint(Info.Tint, 0.82f));
                 using (Font f = Theme.IconFont(13f)) Theme.DrawGlyph(e.Graphics, Info.Glyph, f, Info.Tint, ib);
                 using (var pen = new Pen(Theme.Border)) e.Graphics.DrawLine(pen, 0, _bar.Height - 1, _bar.Width, _bar.Height - 1);
             };
@@ -95,11 +95,11 @@ namespace ClashGuard
             _bar.Resize += (s, e) => LayoutBar();
 
             _busy = new BusyBar { Dock = DockStyle.Top, Height = Ui.Px(2) };
-            _busy.Stop(Theme.Surface);
-            _body = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
+            _busy.Stop(Theme.Rail);
+            _body = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
 
             // shown instead of the page when WebView2 cannot start
-            _error = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Visible = false, BackColor = Color.White };
+            _error = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Visible = false, BackColor = Theme.Bg };
             _errorText = new Callout(Ui.Px(520));
             var errorRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty };
             var retry = new FlatButton("重试", ButtonKind.Primary, Theme.GlyphRefresh);
@@ -146,7 +146,7 @@ namespace ClashGuard
         {
             if (_web != null) return;
             _error.Visible = false;
-            _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.White };
+            _web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Theme.Bg };
             _body.Controls.Add(_web);
             _busy.Start();
             Init(_web, _gen);
@@ -220,7 +220,7 @@ namespace ClashGuard
             core.NavigationCompleted += (s, e) =>
             {
                 if (gen != _gen) return;
-                _busy.Stop(Theme.Surface);
+                _busy.Stop(Theme.Rail);
                 if (e.IsSuccess && Info.Probe != null) _probe.Start();
             };
             core.ProcessFailed += (s, e) =>
@@ -236,7 +236,7 @@ namespace ClashGuard
 
         void Fail(string text)
         {
-            _busy.Stop(Theme.Surface);
+            _busy.Stop(Theme.Rail);
             if (_web != null) { _body.Controls.Remove(_web); _web.Dispose(); _web = null; }
             _gen++;
             _errorText.Set(Mark.Warn, text);
@@ -257,7 +257,7 @@ namespace ClashGuard
         {
             _gen++;
             _probe.Stop();
-            _busy.Stop(Theme.Surface);
+            _busy.Stop(Theme.Rail);
             if (_web == null) return;
             WebView2 web = _web;
             _web = null;
@@ -316,6 +316,7 @@ namespace ClashGuard
             Form = f;
             BackColor = Theme.Bg;
             AutoScroll = true;
+            Theme.DarkScroll(this);
             Size border = f.Size - f.ClientSize;
             _min = new Size(Math.Max(0, f.MinimumSize.Width - border.Width), Math.Max(0, f.MinimumSize.Height - border.Height));
             f.TopLevel = false;

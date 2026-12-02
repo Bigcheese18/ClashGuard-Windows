@@ -5,17 +5,17 @@ using System.Windows.Forms;
 
 namespace ClashGuard
 {
-    // The main window's own pieces: the side bar and its items, the status banner, the
-    // three sites' scores under it and the "who sees what" rows.
+    // The main window's own pieces: the side bar and its items, the status banner with its
+    // route map, the three sites' scores under it and the "who sees what" rows.
 
-    /// <summary>The white bar down the left of the main window, with a line on its right edge.</summary>
+    /// <summary>The bar down the left of the main window, with a line on its right edge.</summary>
     sealed class SideBar : Panel
     {
         public SideBar()
         {
             DoubleBuffered = true;
             ResizeRedraw = true;
-            BackColor = Theme.Surface;
+            BackColor = Theme.Rail;
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -64,7 +64,7 @@ namespace ClashGuard
             ClearBack(g);
             bool on = Enabled;
             Color fill = _selected ? Theme.AccentSoft : on && Down ? Theme.Pressed : on && Hot ? Theme.Hover : Color.Transparent;
-            if (fill.A > 0) Theme.FillRound(g, ClientRectangle, Ui.Px(8), fill);
+            if (fill.A > 0) Theme.FillRound(g, ClientRectangle, Ui.Px(Theme.RadiusSm + 2), fill);
             if (_selected)
             {
                 // a short accent bar on the left edge
@@ -95,7 +95,7 @@ namespace ClashGuard
         }
     }
 
-    /// <summary>The verdict card: tinted by the result, fading to white on the right.</summary>
+    /// <summary>The verdict card: the card color with a soft glow of the result's color from the top left.</summary>
     sealed class HeroCard : Card
     {
         public Color Tint = Theme.Surface;
@@ -124,23 +124,221 @@ namespace ClashGuard
             SmoothingMode old = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var rf = new RectangleF(0.5f, 0.5f, Width - 2, Height - 2);
-            using (GraphicsPath path = Theme.Round(rf, Ui.Px(12)))
-            using (var b = new LinearGradientBrush(new Rectangle(0, 0, Width, Height), Tint, Theme.Surface, LinearGradientMode.Horizontal))
-            using (var pen = new Pen(BorderColor))
+            using (GraphicsPath path = Theme.Round(rf, Ui.Px(Theme.RadiusLg)))
             {
-                var blend = new Blend { Positions = new[] { 0f, 0.45f, 1f }, Factors = new[] { 0f, 0.35f, 1f } };
-                b.Blend = blend;
-                g.FillPath(b, path);
-                g.DrawPath(pen, path);
+                using (var b = new SolidBrush(Theme.Surface)) g.FillPath(b, path);
+                if (Tint != Theme.Surface)
+                {
+                    GraphicsState st = g.Save();
+                    g.SetClip(path, CombineMode.Intersect);
+                    float gw = Math.Max(Width * 0.8f, Ui.Px(420)), gh = Math.Max(Height * 1.5f, Ui.Px(260));
+                    var box = new RectangleF(-gw * 0.3f, -gh * 0.5f, gw, gh);
+                    using (var glow = new GraphicsPath())
+                    {
+                        glow.AddEllipse(box);
+                        using (var pb = new PathGradientBrush(glow))
+                        {
+                            pb.CenterPoint = new PointF(box.X + box.Width / 2, box.Y + box.Height / 2);
+                            pb.CenterColor = Tint;
+                            pb.SurroundColors = new[] { Theme.Surface };
+                            pb.Blend = new Blend { Positions = new[] { 0f, 0.5f, 1f }, Factors = new[] { 0f, 0.6f, 1f } };
+                            g.FillPath(pb, glow);
+                        }
+                    }
+                    g.Restore(st);
+                }
+                using (var pen = new Pen(BorderColor)) g.DrawPath(pen, path);
             }
             g.SmoothingMode = old;
         }
     }
 
     /// <summary>
-    /// A figure under the banner: a glyph and a label, the value in large type (colored by
-    /// the result), an optional 0-100 bar, and one gray line saying where it came from.
-    /// With <see cref="Link"/> set it is a button too (it opens the site's page).
+    /// The way out drawn as a line of stops (this PC → the TUN adapter → the proxy exit →
+    /// overseas sites). Traffic that gets through shows as dots running along the line; a cut
+    /// shows the gap and a word on what it means; a leak arcs from this PC straight to the
+    /// sites in red. The dots stop when Windows animations are off.
+    /// </summary>
+    sealed class RouteMap : Painted
+    {
+        public enum Link { Idle, Flow, Cut }
+
+        public sealed class Stop
+        {
+            public char Glyph;
+            public string Title = "", Line1 = "", Line2 = "";
+            public Mark Mark = Mark.Wait;
+        }
+
+        /// <summary>Previews draw one still frame.</summary>
+        public static bool Still;
+
+        Stop[] _stops = new Stop[0];
+        Link[] _links = new Link[0];
+        Mark[] _linkMarks = new Mark[0];
+        string[] _linkNotes = new string[0];
+        string _leak;
+        readonly Timer _timer = new Timer { Interval = 40 };
+        float _phase = 0.3f;
+
+        public RouteMap()
+        {
+            _timer.Tick += (s, e) =>
+            {
+                Form f = FindForm();
+                if (!Visible || f == null || !f.Visible || f.WindowState == FormWindowState.Minimized) return;
+                _phase = (_phase + 0.01f) % 1f;
+                Invalidate();
+            };
+        }
+
+        /// <summary>
+        /// The stops and the links between them (one fewer). <paramref name="linkMarks"/> colors a cut
+        /// (Warn: blocked on purpose; Fail: broken); <paramref name="leak"/>, when set, is the leak's label.
+        /// </summary>
+        public void Set(Stop[] stops, Link[] links, Mark[] linkMarks, string[] linkNotes, string leak)
+        {
+            _stops = stops;
+            _links = links;
+            _linkMarks = linkMarks;
+            _linkNotes = linkNotes;
+            _leak = leak;
+            _timer.Enabled = !Still && Theme.Animations && Array.IndexOf(links, Link.Flow) >= 0;
+            Height = HeightNeeded();
+            Invalidate();
+        }
+
+        int TopRoom { get { return _leak != null ? Ui.Px(40) : Ui.Px(6); } }
+        int D { get { return Ui.Px(46); } }
+        static int LineH(Font f) { return TextRenderer.MeasureText("中", f).Height; }
+
+        int HeightNeeded()
+        {
+            return TopRoom + D + Ui.Px(12) + LineH(Theme.Strong) + Ui.Px(2) + LineH(Theme.Body) + LineH(Theme.Small) + Ui.Px(4);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            ClearBack(g);
+            int n = _stops.Length;
+            if (n == 0) return;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int d = D;
+            float col = Width / (float)n;
+            float cy = TopRoom + d / 2f;
+            var cx = new float[n];
+            for (int i = 0; i < n; i++) cx[i] = col * i + col / 2f;
+
+            // the links under the stops
+            for (int i = 0; i < n - 1 && i < _links.Length; i++)
+            {
+                float x0 = cx[i] + d / 2f + Ui.Px(8), x1 = cx[i + 1] - d / 2f - Ui.Px(8);
+                if (x1 <= x0) continue;
+                switch (_links[i])
+                {
+                    case Link.Flow: DrawFlow(g, x0, x1, cy, i); break;
+                    case Link.Cut: DrawCut(g, x0, x1, cy, i < _linkMarks.Length ? _linkMarks[i] : Mark.Fail, i < _linkNotes.Length ? _linkNotes[i] : null); break;
+                    default:
+                        using (var pen = new Pen(Theme.BorderStrong, Ui.Px(2)) { DashStyle = DashStyle.Dot })
+                            g.DrawLine(pen, x0, cy, x1, cy);
+                        break;
+                }
+            }
+
+            if (_leak != null) DrawLeak(g, cx[0], cx[n - 1], cy - d / 2f);
+
+            // the stops
+            const TextFormatFlags one = TextFormatFlags.HorizontalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+            for (int i = 0; i < n; i++)
+            {
+                Stop s = _stops[i];
+                bool wait = s.Mark == Mark.Wait || s.Mark == Mark.None;
+                Color c = wait ? Theme.Faint : Marks.Color(s.Mark);
+                var r = new RectangleF(cx[i] - d / 2f, cy - d / 2f, d, d);
+                if (!wait)
+                    using (var halo = new SolidBrush(Color.FromArgb(28, c)))
+                        g.FillEllipse(halo, r.X - Ui.Px(6), r.Y - Ui.Px(6), r.Width + Ui.Px(12), r.Height + Ui.Px(12));
+                using (var b = new SolidBrush(wait ? Theme.Hover : Theme.Tint(c, 0.8f))) g.FillEllipse(b, r);
+                using (var pen = new Pen(wait ? Theme.BorderStrong : c, 1.5f)) g.DrawEllipse(pen, r);
+                using (Font f = Theme.IconFont(14f))
+                    Theme.DrawGlyph(g, s.Glyph, f, c, Rectangle.Round(r));
+
+                int tw = (int)col - Ui.Px(12), tx = (int)(cx[i] - tw / 2f);
+                int y = (int)r.Bottom + Ui.Px(12);
+                int th = LineH(Theme.Strong), bh = LineH(Theme.Body), sh = LineH(Theme.Small);
+                TextRenderer.DrawText(g, s.Title, Theme.Strong, new Rectangle(tx, y, tw, th), wait ? Theme.Muted : Theme.Text, one);
+                y += th + Ui.Px(2);
+                TextRenderer.DrawText(g, s.Line1, Theme.Body, new Rectangle(tx, y, tw, bh),
+                    s.Mark == Mark.Fail ? Theme.BadText : s.Mark == Mark.Warn ? Theme.WarnText : wait ? Theme.Faint : Theme.Text2, one);
+                y += bh;
+                TextRenderer.DrawText(g, s.Line2, Theme.Small, new Rectangle(tx, y, tw, sh), Theme.Muted, one);
+            }
+        }
+
+        void DrawFlow(Graphics g, float x0, float x1, float cy, int index)
+        {
+            using (var pen = new Pen(Theme.Tint(Theme.Good, 0.55f), Ui.Px(2))) g.DrawLine(pen, x0, cy, x1, cy);
+            const int dots = 3;
+            for (int j = 0; j < dots; j++)
+            {
+                // each link offset a little, so the dots read as one stream along the whole line
+                float t = (_phase + j / (float)dots + index * 0.13f) % 1f;
+                float x = x0 + (x1 - x0) * t;
+                int a = (int)(255 * Math.Sin(Math.PI * t));
+                float r = Ui.Px(3);
+                using (var glow = new SolidBrush(Color.FromArgb(a / 4, Theme.GoodText)))
+                    g.FillEllipse(glow, x - r * 2.4f, cy - r * 2.4f, r * 4.8f, r * 4.8f);
+                using (var dot = new SolidBrush(Color.FromArgb(a, Theme.GoodText)))
+                    g.FillEllipse(dot, x - r, cy - r, r * 2, r * 2);
+            }
+        }
+
+        void DrawCut(Graphics g, float x0, float x1, float cy, Mark mark, string note)
+        {
+            Color c = Marks.Color(mark);
+            float mid = (x0 + x1) / 2f, gap = Ui.Px(16);
+            using (var pen = new Pen(Theme.Tint(c, 0.45f), Ui.Px(2)) { DashStyle = DashStyle.Dash })
+            {
+                if (mid - gap > x0) g.DrawLine(pen, x0, cy, mid - gap, cy);
+                if (mid + gap < x1) g.DrawLine(pen, mid + gap, cy, x1, cy);
+            }
+            int m = Ui.Px(18);
+            Marks.Draw(g, mark, new Rectangle((int)(mid - m / 2f), (int)(cy - m / 2f), m, m));
+            if (!string.IsNullOrEmpty(note))
+            {
+                int w = (int)(x1 - x0) + Ui.Px(40), h = LineH(Theme.Small);
+                TextRenderer.DrawText(g, note, Theme.Small, new Rectangle((int)(mid - w / 2f), (int)(cy + m / 2f + Ui.Px(4)), w, h),
+                    mark == Mark.Warn ? Theme.WarnText : Theme.BadText,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            }
+        }
+
+        void DrawLeak(Graphics g, float xa, float xb, float topY)
+        {
+            float peak = Ui.Px(12);
+            using (var pen = new Pen(Theme.Bad, Ui.Px(2)) { DashStyle = DashStyle.Dash, EndCap = LineCap.ArrowAnchor })
+                g.DrawBezier(pen, xa, topY - Ui.Px(2), xa, peak, xb, peak, xb, topY - Ui.Px(4));
+            Size ts = TextRenderer.MeasureText(_leak, Theme.Small, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            var tr = new Rectangle((int)((xa + xb - ts.Width) / 2f) - Ui.Px(8), (int)(peak + Ui.Px(6) - ts.Height / 2f) - Ui.Px(3),
+                ts.Width + Ui.Px(16), ts.Height + Ui.Px(6));
+            Theme.FillRound(g, tr, tr.Height / 2, Theme.BadSoft2, Theme.Tint(Theme.Bad, 0.4f));
+            TextRenderer.DrawText(g, _leak, Theme.Small, tr, Theme.BadText,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _timer.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>
+    /// One figure in the score strip: the site's glyph and name, the value in large type
+    /// (colored by the result), an optional 0-100 bar, and one gray line saying what it means.
+    /// With <see cref="Link"/> set it is a button too (it opens the site's page). Flat tiles sit
+    /// side by side in one card, divided by thin lines, and light up on hover.
     /// </summary>
     sealed class StatTile : Card
     {
@@ -150,6 +348,7 @@ namespace ClashGuard
         public Color Tint = Theme.Accent;
         public int Score = -1;          // 0-100 draws the bar (low green, high red)
         public bool HigherIsBetter;     // the bar the other way round (high green)
+        public bool Flat, DividerLeft, DividerTop;
         string _link;
         bool _hot;
 
@@ -158,7 +357,7 @@ namespace ClashGuard
             Glyph = glyph;
             Label = label;
             Width = width;
-            Height = Ui.Px(128);
+            Height = Ui.Px(136);
             Padding = Padding.Empty;
             Margin = Padding.Empty;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
@@ -176,8 +375,26 @@ namespace ClashGuard
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
+            if (Flat)
+            {
+                Graphics g = e.Graphics;
+                g.Clear(Theme.BackOf(Parent ?? this));
+                if (_link != null && _hot)
+                {
+                    var r = ClientRectangle;
+                    r.Inflate(-Ui.Px(5), -Ui.Px(5));
+                    Theme.FillRound(g, r, Ui.Px(Theme.RadiusMd - 2), Theme.Hover);
+                }
+                using (var pen = new Pen(Theme.Border))
+                {
+                    int m = Ui.Px(18);
+                    if (DividerLeft) g.DrawLine(pen, 0, m, 0, Height - m);
+                    if (DividerTop) g.DrawLine(pen, m, 0, Width - m, 0);
+                }
+                return;
+            }
             Color b = BorderColor;
-            if (_link != null && _hot) BorderColor = Theme.Mix(Tint, Color.White, 0.4f);
+            if (_link != null && _hot) BorderColor = Theme.Tint(Tint, 0.4f);
             base.OnPaintBackground(e);
             BorderColor = b;
         }
@@ -196,18 +413,18 @@ namespace ClashGuard
         {
             base.OnPaint(e);
             Graphics g = e.Graphics;
-            int pad = Ui.Px(16), box = Ui.Px(28);
+            const TextFormatFlags one = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            int pad = Ui.Px(20);
             int w = Width - pad * 2;
 
-            // glyph and label
-            var ib = new Rectangle(pad, pad, box, box);
-            Theme.FillRound(g, ib, Ui.Px(7), Theme.Mix(Tint, Color.White, 0.88f));
+            // glyph and name, the link on the right
+            int lh = TextRenderer.MeasureText("中", Theme.Body).Height;
+            var ib = new Rectangle(pad, pad, Ui.Px(18), lh);
             using (Font f = Theme.IconFont(10.5f)) Theme.DrawGlyph(g, Glyph, f, Tint, ib);
-            int lx = ib.Right + Ui.Px(10);
+            int lx = ib.Right + Ui.Px(8);
             int lw = Width - lx - pad;
             if (_link != null)
             {
-                const TextFormatFlags one = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
                 // In a narrow tile the label keeps its room: the link shrinks to its arrow.
                 string link = _link + " ›";
                 Size ls = TextRenderer.MeasureText(g, link, Theme.Small, new Size(int.MaxValue, int.MaxValue), one);
@@ -217,58 +434,51 @@ namespace ClashGuard
                     link = "›";
                     ls = TextRenderer.MeasureText(g, link, Theme.Small, new Size(int.MaxValue, int.MaxValue), one);
                 }
-                TextRenderer.DrawText(g, link, Theme.Small, new Rectangle(Width - pad - ls.Width, ib.Y, ls.Width + 1, box),
+                TextRenderer.DrawText(g, link, Theme.Small, new Rectangle(Width - pad - ls.Width, ib.Y, ls.Width + 1, lh),
                     _hot ? Theme.Accent : Theme.Faint, TextFormatFlags.VerticalCenter | one);
                 lw -= ls.Width + Ui.Px(6);
             }
-            TextRenderer.DrawText(g, Label, Theme.Body, new Rectangle(lx, ib.Y, Math.Max(0, lw), box), Theme.Muted,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, Label, Theme.Body, new Rectangle(lx, ib.Y, Math.Max(0, lw), lh), Theme.Muted,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | one);
 
-            // value and suffix
+            // the value in the figures face (a word such as 去查询 in the text face), and its suffix
+            Font vf = Theme.IsAscii(Value) ? Theme.Numeral : Theme.Stat;
             int vy = ib.Bottom + Ui.Px(8);
-            Size vs = TextRenderer.MeasureText(g, Value, Theme.Stat, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            Size vs = TextRenderer.MeasureText(g, Value, vf, new Size(int.MaxValue, int.MaxValue), one);
             int vw = Math.Min(vs.Width, w);
-            TextRenderer.DrawText(g, Value, Theme.Stat, new Rectangle(pad, vy, vw + 2, vs.Height), ValueColor,
-                TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, Value, vf, new Rectangle(pad, vy, vw + 2, vs.Height), ValueColor, TextFormatFlags.EndEllipsis | one);
             if (Suffix.Length > 0 && vw < w)
             {
-                Size ss = TextRenderer.MeasureText(g, Suffix, Theme.Body, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-                TextRenderer.DrawText(g, Suffix, Theme.Body, new Rectangle(pad + vw + Ui.Px(4), vy + vs.Height - ss.Height - Ui.Px(3), w - vw - Ui.Px(4), ss.Height), Theme.Muted,
-                    TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                Size ss = TextRenderer.MeasureText(g, Suffix, Theme.Body, new Size(int.MaxValue, int.MaxValue), one);
+                TextRenderer.DrawText(g, Suffix, Theme.Body, new Rectangle(pad + vw + Ui.Px(4), vy + vs.Height - ss.Height - Ui.Px(5), w - vw - Ui.Px(4), ss.Height), Theme.Faint,
+                    TextFormatFlags.EndEllipsis | one);
             }
 
-            // caption at the bottom
+            // what it means, at the bottom
             int ch = TextRenderer.MeasureText("中", Theme.Small).Height;
             int cy = Height - pad - ch;
-            TextRenderer.DrawText(g, Caption, Theme.Small, new Rectangle(pad, cy, w, ch), Theme.Muted,
-                TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, Caption, Theme.Small, new Rectangle(pad, cy, w, ch), Theme.Muted, TextFormatFlags.EndEllipsis | one);
 
-            // the score bar between the value and the caption
+            // the score bar between the value and the caption: a quiet track, the part up to the score lit
             if (Score >= 0)
             {
-                int bh = Ui.Px(6);
-                int by = cy - Ui.Px(8) - bh;
-                var track = new Rectangle(pad, by, w, bh);
+                int bh = Ui.Px(4);
+                int by = cy - Ui.Px(10) - bh;
+                var track = new RectangleF(pad, by, w, bh);
+                float at = Math.Max(0, Math.Min(100, Score)) / 100f;
                 SmoothingMode old = g.SmoothingMode;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                using (GraphicsPath path = Theme.Round(new RectangleF(track.X, track.Y, track.Width, track.Height), bh / 2f))
-                using (var b = new LinearGradientBrush(track, Theme.GoodSoft2, Theme.BadSoft2, LinearGradientMode.Horizontal))
-                {
-                    Color good = Theme.Mix(Theme.Good, Color.White, 0.55f), bad = Theme.Mix(Theme.Bad, Color.White, 0.5f);
-                    var cb = new ColorBlend
-                    {
-                        Colors = new[] { HigherIsBetter ? bad : good, Theme.Mix(Theme.Warn, Color.White, 0.5f), HigherIsBetter ? good : bad },
-                        Positions = new[] { 0f, 0.5f, 1f },
-                    };
-                    b.InterpolationColors = cb;
+                using (GraphicsPath path = Theme.Round(track, bh / 2f))
+                using (var b = new SolidBrush(Theme.Hover))
                     g.FillPath(b, path);
-                }
-                // the marker: a white dot ringed in the value's color
-                int d = Ui.Px(12);
-                float mx = track.X + (track.Width - d) * Math.Max(0, Math.Min(100, Score)) / 100f;
-                var dot = new RectangleF(mx, track.Y + (bh - d) / 2f, d, d);
-                using (var wb = new SolidBrush(Color.White)) g.FillEllipse(wb, dot);
-                using (var pen = new Pen(ValueColor, Ui.Px(2) > 2 ? 2.5f : 2f)) g.DrawEllipse(pen, dot.X + 1, dot.Y + 1, dot.Width - 2, dot.Height - 2);
+                float lit = Math.Max(bh, track.Width * at);
+                using (GraphicsPath path = Theme.Round(new RectangleF(track.X, track.Y, lit, bh), bh / 2f))
+                using (var b = new SolidBrush(ValueColor))
+                    g.FillPath(b, path);
+                // the good end, marked so a low risk score still reads as good
+                float tick = HigherIsBetter ? track.Right - Ui.Px(1) : track.X;
+                using (var pen = new Pen(Theme.Tint(Theme.Good, 0.4f), 1f))
+                    g.DrawLine(pen, tick, track.Y - Ui.Px(3), tick, track.Bottom + Ui.Px(3));
                 g.SmoothingMode = old;
             }
         }

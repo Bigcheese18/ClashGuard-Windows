@@ -25,7 +25,7 @@ namespace ClashGuard
             }
 
             // ClashGuard.exe --make-profile <input.txt> <out.yaml>: build a profile without installing it.
-            // input.txt lines: mode=chain|direct, jump=<share link> (0-2), residential=<host:port:user:pass>
+            // input.txt lines: mode=chain|direct|jump, jump=<share link> (0-2), residential=<host:port:user:pass> (not with mode=jump)
             if (args.Length >= 3 && args[0] == "--make-profile") return MakeProfile(args[1], args[2]);
 
             // ClashGuard.exe --edit-profile <ops.txt> <in.yaml> <out.yaml>: run the node manager's edits
@@ -67,15 +67,15 @@ namespace ClashGuard
                 }
             }
 
-            // ClashGuard.exe --preview-wizard <page 0-6> [<out.png>]: show the wizard without running
-            // anything; with a png path it renders one screenshot and exits.
+            // ClashGuard.exe --preview-wizard <page 0-6> [<out.png>] [chain|direct|jump|resume]: show the
+            // wizard without running anything; with a png path it renders one screenshot and exits.
             if (args.Length >= 2 && args[0] == "--preview-wizard")
             {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 int page;
                 int.TryParse(args[1], out page);
-                if (args.Length >= 3) return Previews.Shot(WizardForm.Preview(page), args[2]);
+                if (args.Length >= 3) return Previews.Shot(WizardForm.Preview(page, args.Length >= 4 ? args[3] : null), args[2]);
                 Application.Run(WizardForm.Preview(page));
                 return 0;
             }
@@ -142,7 +142,7 @@ namespace ClashGuard
         {
             try
             {
-                bool chain = true;
+                bool chain = true, jumpOnly = false;
                 var jumps = new System.Collections.Generic.List<JumpNode>();
                 Residential res = null;
                 foreach (string raw in File.ReadAllLines(input))
@@ -151,11 +151,13 @@ namespace ClashGuard
                     int eq = line.IndexOf('=');
                     if (line.Length == 0 || line.StartsWith("#") || eq < 0) continue;
                     string k = line.Substring(0, eq).Trim().ToLowerInvariant(), v = line.Substring(eq + 1).Trim();
-                    if (k == "mode") chain = v != "direct";
+                    if (k == "mode") { chain = v != "direct"; jumpOnly = v == "jump"; }
                     else if (k == "jump") jumps.Add(LinkParser.ParseJump(v));
                     else if (k == "residential") res = LinkParser.ParseResidential(v);
                 }
-                if (res == null) throw new FormatException("missing residential=");
+                // mode=jump: 只用跳板, no residential
+                if (jumpOnly && res != null) throw new FormatException("mode=jump takes no residential=");
+                if (!jumpOnly && res == null) throw new FormatException("missing residential=");
                 File.WriteAllText(output, ProfileBuilder.Build(chain, jumps, res), new System.Text.UTF8Encoding(false));
                 return 0;
             }
@@ -199,7 +201,7 @@ namespace ClashGuard
                 if (ed.Problem != null) throw new InvalidOperationException(ed.Problem);
                 File.WriteAllBytes(output, ed.ToBytes());
                 var sb = new System.Text.StringBuilder();
-                sb.AppendLine("mode=" + (ed.Chain ? "chain" : "direct"));
+                sb.AppendLine("mode=" + (ed.NoResidential ? "jump" : ed.Chain ? "chain" : "direct"));
                 sb.AppendLine("exitGroup=" + ed.ExitGroup + " exitName=" + ed.ExitName);
                 sb.AppendLine("exit=" + Mask(ed.ExitHost) + ":" + ed.ExitPort + " user=" + (string.IsNullOrEmpty(ed.ExitUser) ? "none" : "set"));
                 sb.AppendLine("exits=" + string.Join(",", ed.Exits.Select(x => x.Name + "(" + Mask(x.Host) + ":" + x.Port + ")")));

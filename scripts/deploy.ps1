@@ -7,13 +7,14 @@
   Requires Clash Verge Rev already installed, service mode installed, TUN on,
   and a local profile with your nodes/residential filled in.
 
-  Run from the repo root (-Mode chain|direct is the connection mode the user chose):
+  Run from the repo root (-Mode chain|direct|jump is the connection mode the user chose):
     powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Mode chain
 #>
 param(
-    # The connection mode the user chose: chain (jump -> residential) or direct
-    # (residential only). Passed to acceptance test 2; auto accepts either.
-    [ValidateSet('auto', 'chain', 'direct')][string]$Mode = 'auto',
+    # The connection mode the user chose: chain (jump -> residential), direct
+    # (residential only) or jump (只用跳板: jump only, no residential yet). Passed to
+    # acceptance test 2; auto accepts any.
+    [ValidateSet('auto', 'chain', 'direct', 'jump')][string]$Mode = 'auto',
     [string]$V2rayNDir = 'C:\Program Files\v2rayN',
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
     [string]$BackupDir = (Join-Path $env:USERPROFILE ('clash-guard-backup\deploy-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))

@@ -134,8 +134,14 @@ function Get-ExitInfo {
     $members = @($pb -split "`n" | Where-Object { $_ -match '^\s*-\s*' } | ForEach-Object { ($_ -replace '^\s*-\s*', '').Trim().Trim('"') })
     $all = ($cfg -split '(?m)^proxies:')[1] -split '(?m)^proxy-groups:' | Select-Object -First 1
     # Only the residential nodes: the jump group may also be a member (「只用跳板」).
+    $groupsIn = @($members | Where-Object { -not (& $entry $all $_) -and (& $entry $groups $_) })
     $members = @($members | Where-Object { & $entry $all $_ })
-    if ($members.Count -lt 1) { return $info }
+    if ($members.Count -lt 1) {
+        # Deployed with 只用跳板 (no residential yet): the jump group is the only member;
+        # test 9 switches it to the dead node like in chain mode.
+        if ($groupsIn.Count -eq 1) { $info.Mode = 'jump'; $info.Dialer = $groupsIn[0] }
+        return $info
+    }
     $e = & $entry $all $members[0]
     if (-not $e) { return $info }
     $info.Mode = if ($e -match '(?m)^\s*dialer-proxy:') { 'chain' } else { 'direct' }
