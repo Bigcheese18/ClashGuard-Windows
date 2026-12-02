@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 namespace ClashGuard
@@ -73,16 +75,191 @@ namespace ClashGuard
                 s.Arguments = "-NoProfile -ExecutionPolicy Bypass -NoExit -File \"" + Paths.OffScript + "\"";
                 s.WorkingDirectory = Paths.GuardDir;
                 s.Description = "ClashGuard：关闭断网保护，恢复网络";
+                string icon = RestoreIcon();
+                if (icon != null) s.IconLocation = icon + ",0";
                 s.Save();
             }
             finally
             {
-                System.Runtime.InteropServices.Marshal.ReleaseComObject(ws);
+                Marshal.ReleaseComObject(ws);
             }
             // Byte 0x15 bit 0x20 = SLDF_RUNAS_USER ("Run as administrator").
             byte[] b = File.ReadAllBytes(lnk);
             b[0x15] |= 0x20;
             File.WriteAllBytes(lnk, b);
+            ShowShortcutIcon(lnk);
+        }
+
+        /// <summary>
+        /// The 「恢复网络」 shortcut's icon: the shield in amber with a dash (protection off), written
+        /// once into the data folder. Its own icon, so it does not look like ClashGuard itself.
+        /// Null when it cannot be written; the shortcut then shows PowerShell's.
+        /// </summary>
+        static string RestoreIcon()
+        {
+            try
+            {
+                string ico = Path.Combine(Paths.DataDir, "restore-network.ico");
+                if (!File.Exists(ico)) Icons.WriteIco(ico, Icons.Amber, Glyph.Dash);
+                return ico;
+            }
+            catch (Exception e)
+            {
+                App.Log("restore icon: " + e.Message);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Shortcuts to ClashGuard on the Desktop that show a blank icon: the emergency one gets
+        /// its icon again, and any of them marked low integrity gets the normal (medium) mark.
+        /// Run at start; touches only shortcuts that need it.
+        /// </summary>
+        public static void RepairShortcuts()
+        {
+            try
+            {
+                string desk = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                if (!Directory.Exists(desk)) return;
+                string me = ExePath;
+                Type t = Type.GetTypeFromProgID("WScript.Shell");
+                dynamic ws = Activator.CreateInstance(t);
+                try
+                {
+                    foreach (string lnk in Directory.GetFiles(desk, "*.lnk"))
+                    {
+                        bool emergency = string.Equals(Path.GetFileName(lnk), EmergencyShortcutName, StringComparison.OrdinalIgnoreCase);
+                        string target, icon;
+                        try
+                        {
+                            dynamic s = ws.CreateShortcut(lnk);
+                            target = (string)s.TargetPath ?? "";
+                            icon = (string)s.IconLocation ?? "";
+                        }
+                        catch { continue; }
+                        if (!emergency && !string.Equals(target, me, StringComparison.OrdinalIgnoreCase)) continue;
+                        // An emergency shortcut from before it had an icon (or made by deploy.ps1): make it again.
+                        if (emergency && icon.IndexOf("restore-network.ico", StringComparison.OrdinalIgnoreCase) < 0 && File.Exists(Paths.OffScript))
+                        {
+                            try { CreateEmergencyShortcut(); App.Log("shortcut: emergency shortcut given its icon"); }
+                            catch (Exception e) { App.Log("shortcut icon: " + e.Message); }
+                            continue;
+                        }
+                        ShowShortcutIcon(lnk);
+                    }
+                }
+                finally { Marshal.ReleaseComObject(ws); }
+            }
+            catch (Exception e) { App.Log("repair shortcuts: " + e.Message); }
+        }
+
+        /// <summary>
+        /// Explorer shows a blank page instead of a shortcut's icon when the .lnk is marked low
+        /// integrity, which every new file on the Desktop is when the Desktop folder itself carries
+        /// that mark (sandboxing tools set it, e.g. for an AI coding agent's sandbox). The folder
+        /// is left alone; the shortcut gets the normal medium mark, then Explorer redraws it.
+        /// </summary>
+        static void ShowShortcutIcon(string lnk)
+        {
+            try
+            {
+                if (!IsLowIntegrity(lnk)) return;
+                var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "icacls.exe"),
+                    "\"" + lnk + "\" /setintegritylevel M")
+                {
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                };
+                using (Process p = Process.Start(psi))
+                {
+                    p.StandardOutput.ReadToEnd();
+                    p.StandardError.ReadToEnd();
+                    p.WaitForExit(10000);
+                }
+                App.Log("shortcut: " + Path.GetFileName(lnk) + " was low integrity, now " + (IsLowIntegrity(lnk) ? "still low" : "medium"));
+                SHChangeNotify(0x00002000 /* SHCNE_UPDATEITEM */, 0x0005 /* SHCNF_PATHW */, lnk, IntPtr.Zero);
+            }
+            catch (Exception e) { App.Log("shortcut integrity: " + e.Message); }
+        }
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+        static extern uint GetNamedSecurityInfo(string name, int type, uint info, IntPtr owner, IntPtr group, IntPtr dacl, out IntPtr sacl, out IntPtr sd);
+
+        [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool ConvertSecurityDescriptorToStringSecurityDescriptor(IntPtr sd, uint revision, uint info, out IntPtr text, out uint length);
+
+        [DllImport("kernel32.dll")]
+        static extern IntPtr LocalFree(IntPtr mem);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern void SHChangeNotify(int eventId, uint flags, string item1, IntPtr item2);
+
+        /// <summary>True when the file's integrity label is low (SDDL "S:...(ML;...;LW)").</summary>
+        static bool IsLowIntegrity(string path)
+        {
+            const uint LabelSecurityInformation = 0x10;
+            IntPtr owner = IntPtr.Zero, sacl, sd, text;
+            uint length;
+            if (GetNamedSecurityInfo(path, 1 /* SE_FILE_OBJECT */, LabelSecurityInformation, owner, IntPtr.Zero, IntPtr.Zero, out sacl, out sd) != 0) return false;
+            try
+            {
+                if (!ConvertSecurityDescriptorToStringSecurityDescriptor(sd, 1, LabelSecurityInformation, out text, out length)) return false;
+                try { return (Marshal.PtrToStringUni(text) ?? "").IndexOf(";LW)", StringComparison.OrdinalIgnoreCase) >= 0; }
+                finally { LocalFree(text); }
+            }
+            finally { LocalFree(sd); }
+        }
+
+        // ------------------------------------------------------------ tray icon
+
+        /// <summary>
+        /// Windows 11 puts a new program's tray icon in the hidden area (the ^ flyout), and with
+        /// 「隐藏的图标菜单」 turned off it is not shown at all. ClashGuard's icon is its status, so
+        /// show it on the taskbar: Explorer keeps a key per icon under NotifyIconSettings, and
+        /// IsPromoted = 1 is what 设置 → 个性化 → 任务栏 → 其他系统托盘图标 stores when it is
+        /// switched on. Only when there is no value yet: a value there is the user's choice and
+        /// stays. True once our key was found (or there is nothing to do), false to try later.
+        /// </summary>
+        public static bool PromoteTrayIcon()
+        {
+            try
+            {
+                using (RegistryKey root = Registry.CurrentUser.OpenSubKey(@"Control Panel\NotifyIconSettings"))
+                {
+                    if (root == null) return true; // Windows 10: its own taskbar settings
+                    foreach (string name in root.GetSubKeyNames())
+                    {
+                        using (RegistryKey k = root.OpenSubKey(name, true))
+                        {
+                            if (k == null || !IsThisExe(k.GetValue("ExecutablePath") as string)) continue;
+                            if (k.GetValue("IsPromoted") != null) return true;
+                            k.SetValue("IsPromoted", 1, RegistryValueKind.DWord);
+                            App.Log("tray: icon set to show on the taskbar");
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                App.Log("tray promote: " + e.Message);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>A path Explorer recorded; under Program Files it starts with the known folder's id.</summary>
+        static bool IsThisExe(string recorded)
+        {
+            if (string.IsNullOrEmpty(recorded)) return false;
+            var folders = new Dictionary<string, Environment.SpecialFolder>
+            {
+                { "{6D809377-6AF0-444B-8957-A3773F02200E}", Environment.SpecialFolder.ProgramFiles },
+                { "{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}", Environment.SpecialFolder.ProgramFilesX86 },
+            };
+            foreach (var f in folders)
+                if (recorded.StartsWith(f.Key, StringComparison.OrdinalIgnoreCase))
+                    recorded = Environment.GetFolderPath(f.Value) + recorded.Substring(f.Key.Length);
+            return string.Equals(recorded, ExePath, StringComparison.OrdinalIgnoreCase);
         }
 
         public static void Open(string target)

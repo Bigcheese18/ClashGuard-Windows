@@ -42,6 +42,18 @@ namespace ClashGuard
             // 「用这个」 does to the real one). Writes <profiles.yaml>.result.txt.
             if (args.Length >= 3 && args[0] == "--forget-selected") return ForgetSelected(args[1], args[2]);
 
+            // ClashGuard.exe --core-log <latest.log> <yyyy-MM-dd HH:mm:ss> <out.txt>: what a Clash Verge log
+            // says about starting the core since that time (0 nothing, 1 started, 2 failed, 3 gave up)
+            // and the old core's process id it names, as "state=N pid=M".
+            if (args.Length >= 4 && args[0] == "--core-log")
+            {
+                int pid;
+                DateTime since = DateTime.ParseExact(args[2], "yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+                int state = Verge.CoreLogState(Verge.ReadLog(args[1]), since, out pid);
+                File.WriteAllText(args[3], "state=" + state + " pid=" + pid, new System.Text.UTF8Encoding(false));
+                return 0;
+            }
+
             // ClashGuard.exe --exit-watch <in.txt> <out.txt>: feeds the exit-IP change logic one check per
             // line ("<ip> <country> <0|1 switching in 管理节点>") and writes one event per line.
             if (args.Length >= 3 && args[0] == "--exit-watch") return ExitWatchTest(args[1], args[2]);

@@ -180,7 +180,7 @@ namespace ClashGuard
         Mark[] _linkMarks = new Mark[0];
         string[] _linkNotes = new string[0];
         string _leak;
-        string _jump, _res; // the nodes in use, shown under the map
+        string _jump, _jumpType, _res; // the nodes in use, shown under the map
         readonly Timer _timer = new Timer { Interval = 40 };
         float _phase = 0.3f;
 
@@ -211,18 +211,24 @@ namespace ClashGuard
             Invalidate();
         }
 
-        /// <summary>The jump and residential node in use (either may be null; both null: nothing shown).</summary>
-        public void SetHops(string jump, string residential)
+        /// <summary>
+        /// The jump (with its protocol, e.g. hysteria2) and the residential node in use; either may
+        /// be null, both null: nothing shown under the map.
+        /// </summary>
+        public void SetHops(string jump, string jumpType, string residential)
         {
-            if (jump == _jump && residential == _res) return;
+            if (jump == _jump && jumpType == _jumpType && residential == _res) return;
             _jump = jump;
+            _jumpType = jumpType;
             _res = residential;
             Height = HeightNeeded();
             Invalidate();
         }
 
         bool HasHops { get { return _jump != null || _res != null; } }
-        int ChipH { get { return Ui.Px(24); } }
+
+        /// <summary>The strip under the map: a rule, then a small label over each value.</summary>
+        int FootH { get { return Ui.Px(16) + 1 + Ui.Px(12) + LineH(Theme.Small) + Ui.Px(5) + LineH(Theme.Body) + Ui.Px(2); } }
 
         int TopRoom { get { return _leak != null ? Ui.Px(40) : Ui.Px(6); } }
         int D { get { return Ui.Px(46); } }
@@ -231,7 +237,7 @@ namespace ClashGuard
         int HeightNeeded()
         {
             return TopRoom + D + Ui.Px(12) + LineH(Theme.Strong) + Ui.Px(2) + LineH(Theme.Body) + LineH(Theme.Small) + Ui.Px(4) +
-                   (HasHops ? Ui.Px(14) + ChipH : 0);
+                   (HasHops ? FootH : 0);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -291,56 +297,116 @@ namespace ClashGuard
                 y += bh;
                 TextRenderer.DrawText(g, s.Line2, Theme.Small, new Rectangle(tx, y, tw, sh), Theme.Muted, one);
             }
-            if (HasHops) DrawHops(g);
+            if (HasHops) DrawNodes(g);
         }
 
-        /// <summary>正在用  [跳板 · name] → [住宅 · name], centered under the map.</summary>
-        void DrawHops(Graphics g)
+        /// <summary>One column of the strip under the map.</summary>
+        sealed class FootCell
+        {
+            public string Label, Value, Tag;
+            public Color Dot = Color.Empty;
+        }
+
+        /// <summary>线路 (the kind of route), then the node or nodes it uses, in the order traffic goes.</summary>
+        List<FootCell> FootCells()
+        {
+            var cells = new List<FootCell>();
+            bool chain = _jump != null && _res != null;
+            cells.Add(new FootCell { Label = "线路", Value = chain ? "链式代理" : _jump != null ? "直连" : "只用住宅" });
+            if (_jump != null)
+                cells.Add(new FootCell { Label = chain ? "跳板" : "出口节点", Value = _jump, Tag = Protocol(_jumpType), Dot = Theme.Info });
+            if (_res != null)
+                cells.Add(new FootCell { Label = "住宅出口", Value = _res, Tag = "SOCKS5", Dot = Theme.GoodText });
+            return cells;
+        }
+
+        /// <summary>A protocol as it is usually written (hysteria2 → Hysteria2); null when unknown.</summary>
+        static string Protocol(string type)
+        {
+            switch ((type ?? "").Trim().ToLowerInvariant())
+            {
+                case "": return null;
+                case "hysteria2": return "Hysteria2";
+                case "hysteria": return "Hysteria";
+                case "vless": return "VLESS";
+                case "vmess": return "VMess";
+                case "trojan": return "Trojan";
+                case "ss": return "Shadowsocks";
+                case "ssr": return "ShadowsocksR";
+                case "tuic": return "TUIC";
+                case "anytls": return "AnyTLS";
+                case "wireguard": return "WireGuard";
+                case "socks5": return "SOCKS5";
+                case "http": return "HTTP";
+                default: return type.Trim().ToUpperInvariant();
+            }
+        }
+
+        /// <summary>
+        /// Under the map, after a thin rule: 线路 链式代理 | 跳板 ● name [Hysteria2] | 住宅出口 ● name [SOCKS5],
+        /// each a small label over its value, centered, with a divider between them.
+        /// </summary>
+        void DrawNodes(Graphics g)
         {
             const TextFormatFlags one = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
-            var parts = new List<Tuple<string, Color, Color>>();
-            if (_jump != null) parts.Add(Tuple.Create("跳板 · " + Short(_jump), Theme.Info, Theme.InfoSoft2));
-            if (_res != null) parts.Add(Tuple.Create("住宅 · " + Short(_res), Theme.GoodText, Theme.GoodSoft2));
-            if (_jump != null && _res == null) parts.Add(Tuple.Create("直连，不经过住宅", Theme.Muted, Theme.Hover));
-            string label = "正在用";
-            int h = ChipH, gap = Ui.Px(8), arrow = Ui.Px(14), padX = Ui.Px(12);
-            var widths = new List<int>();
-            int total = TextRenderer.MeasureText(label, Theme.Small, new Size(int.MaxValue, int.MaxValue), one).Width + gap;
-            foreach (var p in parts)
-            {
-                int w = TextRenderer.MeasureText(p.Item1, Theme.Small, new Size(int.MaxValue, int.MaxValue), one).Width + padX * 2;
-                widths.Add(w);
-                total += w;
-            }
-            total += (parts.Count - 1) * (arrow + gap * 2);
-            int x = Math.Max(0, (Width - total) / 2), y = Height - h - Ui.Px(2);
-            int lw = total - widths.Sum() - (parts.Count - 1) * (arrow + gap * 2);
-            TextRenderer.DrawText(g, label, Theme.Small, new Rectangle(x, y, lw, h), Theme.Faint, one | TextFormatFlags.VerticalCenter);
-            x += lw;
-            for (int i = 0; i < parts.Count; i++)
-            {
-                if (i > 0)
-                {
-                    // a drawn arrow (the text arrow is full width in this font); none before the 直连 note
-                    float cy = y + h / 2f, x0 = x + gap, x1 = x0 + arrow, head = Ui.Px(4);
-                    if (!(parts[i].Item2 == Theme.Muted))
-                        using (var pen = new Pen(Theme.Faint, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                        {
-                            g.DrawLine(pen, x0, cy, x1, cy);
-                            g.DrawLines(pen, new[] { new PointF(x1 - head, cy - head), new PointF(x1, cy), new PointF(x1 - head, cy + head) });
-                        }
-                    x += arrow + gap * 2;
-                }
-                var r = new Rectangle(x, y, widths[i], h);
-                Theme.FillRound(g, r, h / 2, parts[i].Item3);
-                TextRenderer.DrawText(g, parts[i].Item1, Theme.Small, r, parts[i].Item2, one | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                x += widths[i];
-            }
-        }
+            List<FootCell> cells = FootCells();
+            int n = cells.Count;
+            int lh = LineH(Theme.Small), vh = LineH(Theme.Body);
+            int inset = Ui.Px(28), gap = Ui.Px(56), dot = Ui.Px(7), dotGap = Ui.Px(8), tagGap = Ui.Px(8), tagPad = Ui.Px(7);
+            int tagH = lh + Ui.Px(3);
+            int top = Height - FootH;
+            int ruleY = top + Ui.Px(16);
+            using (var pen = new Pen(Color.FromArgb(40, Theme.Text))) g.DrawLine(pen, inset, ruleY, Width - inset, ruleY);
+            int y = ruleY + 1 + Ui.Px(12), vy = y + lh + Ui.Px(5);
 
-        static string Short(string name)
-        {
-            return name.Length <= 28 ? name : name.Substring(0, 27) + "…";
+            // Widths: each column as wide as its label or value; a long name gives way first.
+            var size = new Size(int.MaxValue, int.MaxValue);
+            var nameW = new int[n];
+            var tagW = new int[n];
+            var colW = new int[n];
+            int room = Math.Max(Ui.Px(120), (Width - inset * 2 - gap * (n - 1)) / n);
+            for (int i = 0; i < n; i++)
+            {
+                FootCell c = cells[i];
+                int lw = TextRenderer.MeasureText(c.Label, Theme.Small, size, one).Width;
+                nameW[i] = TextRenderer.MeasureText(c.Value, Theme.Body, size, one).Width;
+                tagW[i] = c.Tag != null ? TextRenderer.MeasureText(c.Tag, Theme.Small, size, one).Width + tagPad * 2 : 0;
+                int extra = (c.Dot != Color.Empty ? dot + dotGap : 0) + (c.Tag != null ? tagGap + tagW[i] : 0);
+                if (extra + nameW[i] > room) nameW[i] = Math.Max(Ui.Px(48), room - extra);
+                colW[i] = Math.Max(lw, extra + nameW[i]);
+            }
+            int total = colW.Sum() + gap * (n - 1);
+            int x = Math.Max(inset, (Width - total) / 2);
+            SmoothingMode old = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            for (int i = 0; i < n; i++)
+            {
+                FootCell c = cells[i];
+                if (i > 0)
+                    using (var pen = new Pen(Color.FromArgb(40, Theme.Text)))
+                    {
+                        int dx = x - gap / 2;
+                        g.DrawLine(pen, dx, y + Ui.Px(2), dx, vy + vh - Ui.Px(2));
+                    }
+                TextRenderer.DrawText(g, c.Label, Theme.Small, new Rectangle(x, y, colW[i], lh), Theme.Faint, one | TextFormatFlags.EndEllipsis);
+                int cx = x;
+                if (c.Dot != Color.Empty)
+                {
+                    using (var b = new SolidBrush(c.Dot)) g.FillEllipse(b, cx, vy + (vh - dot) / 2f, dot, dot);
+                    cx += dot + dotGap;
+                }
+                TextRenderer.DrawText(g, c.Value, Theme.Body, new Rectangle(cx, vy, nameW[i], vh), Theme.Text,
+                    one | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter);
+                cx += nameW[i] + tagGap;
+                if (c.Tag != null)
+                {
+                    var r = new Rectangle(cx, vy + (vh - tagH) / 2, tagW[i], tagH);
+                    Theme.FillRound(g, r, Ui.Px(4), Color.FromArgb(14, Theme.Text), Color.FromArgb(46, Theme.Text));
+                    TextRenderer.DrawText(g, c.Tag, Theme.Small, r, Theme.Muted, one | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                }
+                x += colW[i] + gap;
+            }
+            g.SmoothingMode = old;
         }
 
         void DrawFlow(Graphics g, float x0, float x1, float cy, int index)

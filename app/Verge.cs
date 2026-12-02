@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
@@ -25,11 +27,198 @@ namespace ClashGuard
         /// Kills clash-verge.exe and starts it again. <paramref name="whileStopped"/> runs
         /// in between (for edits to Clash Verge's own files, which it would otherwise
         /// overwrite from memory). Returns an error message, or null.
+        /// <para>
+        /// When Clash Verge starts, its service replaces the running core. If the old core does
+        /// not exit, the service refuses to start a second one and Clash Verge stays without a
+        /// core (seen with 2.5.10: "process verge-mihomo.exe (PID n) is still running; refusing
+        /// a second core", and the 「需要更新系统服务」 dialog) until that process is gone, which
+        /// took a reboot. So after the start this watches Clash Verge's log; on that error it
+        /// ends the old core (it runs as SYSTEM: Windows asks for admin rights once) and starts
+        /// Clash Verge again. <paramref name="progress"/> gets a line to show meanwhile.
+        /// </para>
         /// </summary>
-        public static string Restart(Action whileStopped = null)
+        public static string Restart(Action whileStopped = null, Action<string> progress = null)
         {
             string exe = Paths.FindClashVergeExe();
             if (exe == null) return "没找到 Clash Verge";
+            List<int> before = CorePids();
+            DateTime started = DateTime.Now;
+            string err = StopAndStart(exe, whileStopped);
+            if (err != null) return err;
+            int stuck = WaitForCore(started, before);
+            if (stuck == 0) return null;
+
+            if (stuck > 0)
+            {
+                App.Log("verge: old core pid " + stuck + " still running, Clash Verge cannot start a new one; ending it");
+                if (progress != null) progress("旧的 Clash 内核卡住了，新内核起不来。正在结束旧内核（Windows 会弹出管理员授权，请点「是」）…");
+                err = EndCore(stuck);
+                if (err != null) return err;
+            }
+            else App.Log("verge: the core did not start, and what blocked it is gone; starting Clash Verge again");
+            if (progress != null) progress("正在重新打开 Clash Verge…");
+            started = DateTime.Now;
+            err = StopAndStart(exe, null);
+            if (err != null) return err;
+            stuck = WaitForCore(started, before);
+            if (stuck == 0) return null;
+            App.Log("verge: the core still does not start after the retry (pid " + stuck + ")");
+            return StuckText(stuck, "结束后新内核还是起不来");
+        }
+
+        /// <summary>The Clash cores running now (verge-mihomo, verge-mihomo-alpha), any user.</summary>
+        static List<int> CorePids()
+        {
+            var ids = new List<int>();
+            foreach (Process p in Process.GetProcesses())
+            {
+                try { if (p.ProcessName.StartsWith("verge-mihomo", StringComparison.OrdinalIgnoreCase)) ids.Add(p.Id); }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            return ids;
+        }
+
+        static bool IsCore(int pid)
+        {
+            try
+            {
+                // Listed means running; a SYSTEM process cannot be asked HasExited without admin rights.
+                using (Process p = Process.GetProcessById(pid))
+                    return p.ProcessName.StartsWith("verge-mihomo", StringComparison.OrdinalIgnoreCase);
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Watches Clash Verge's log after a start. 0: the core is up, or the log said nothing
+        /// either way (the caller's own wait decides then). Otherwise the start failed for good:
+        /// the id of the old core that blocks it and still runs, or -1 when none is left.
+        /// </summary>
+        static int WaitForCore(DateTime since, List<int> before)
+        {
+            var sw = Stopwatch.StartNew();
+            long failedAt = -1;
+            int blocker = 0;
+            while (sw.ElapsedMilliseconds < 20000)
+            {
+                Thread.Sleep(500);
+                int pid;
+                int s = CoreStartState(since, out pid);
+                if (s == 1) return 0;
+                // A core that was not there before: it started (whatever the log of this version says).
+                if (s == 0 && CorePids().Any(id => !before.Contains(id))) return 0;
+                if (s == 0) continue;
+                if (pid > 0) blocker = pid;
+                if (failedAt < 0) failedAt = sw.ElapsedMilliseconds;
+                // Clash Verge retries a few times within about two seconds, then gives up.
+                if (s == 3 || sw.ElapsedMilliseconds - failedAt > 8000) break;
+            }
+            if (failedAt < 0) return 0;
+            if (blocker > 0 && IsCore(blocker)) return blocker;
+            foreach (int id in before) if (IsCore(id)) return id; // the log did not name it
+            return -1;
+        }
+
+        /// <summary>
+        /// What Clash Verge's log (latest.log, one per start) says about starting the core since
+        /// <paramref name="since"/>: 0 nothing yet, 1 started, 2 a start failed, 3 it gave up.
+        /// <paramref name="pid"/>: the process a failure names, if any.
+        /// </summary>
+        static int CoreStartState(DateTime since, out int pid)
+        {
+            pid = 0;
+            string text;
+            try { text = ReadLog(Path.Combine(Paths.VergeDataDir, "logs", "latest.log")); }
+            catch { return 0; }
+            return CoreLogState(text, since, out pid);
+        }
+
+        /// <summary>A log Clash Verge is still writing (it keeps the file open).</summary>
+        public static string ReadLog(string path)
+        {
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var r = new StreamReader(fs, Encoding.UTF8)) return r.ReadToEnd();
+        }
+
+        /// <summary>The same for the log's text (tested with --core-log).</summary>
+        public static int CoreLogState(string text, DateTime since, out int pid)
+        {
+            pid = 0;
+            DateTime from = since.AddTicks(-(since.Ticks % TimeSpan.TicksPerSecond)); // the log has whole seconds here
+            int state = 0;
+            foreach (string line in text.Split('\n'))
+            {
+                Match t = Regex.Match(line, @"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)");
+                DateTime when;
+                if (!t.Success || !DateTime.TryParseExact(t.Groups[1].Value, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture,
+                        DateTimeStyles.None, out when) || when < from) continue;
+                if (Regex.IsMatch(line, @"服务成功启动核心|running mode changed: \w+ -> (Service|Sidecar)", RegexOptions.IgnoreCase))
+                {
+                    state = 1;
+                    pid = 0;
+                    continue;
+                }
+                Match m = Regex.Match(line, @"\(PID (\d+)\) is still running|refusing a second core", RegexOptions.IgnoreCase);
+                if (m.Success)
+                {
+                    if (m.Groups[1].Success) pid = int.Parse(m.Groups[1].Value);
+                    if (state != 3) state = 2;
+                }
+                if (Regex.IsMatch(line, @"core manager initialization failed|Service is Unavailable", RegexOptions.IgnoreCase) && state != 1) state = 3;
+            }
+            return state;
+        }
+
+        /// <summary>
+        /// Ends a stuck core. The service's core runs as SYSTEM, so this asks Windows for admin
+        /// rights (one UAC prompt, for taskkill). Returns an error message, or null once it is gone.
+        /// </summary>
+        static string EndCore(int pid)
+        {
+            try
+            {
+                using (Process p = Process.GetProcessById(pid))
+                {
+                    p.Kill(); // a core Clash Verge started itself (no service) runs as this user
+                    if (p.WaitForExit(10000)) return null;
+                }
+            }
+            catch (ArgumentException) { return null; }         // gone already
+            catch (InvalidOperationException) { return null; } // exited meanwhile
+            catch (Win32Exception) { }                          // access denied: the service's core
+            try
+            {
+                var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "taskkill.exe"), "/F /PID " + pid)
+                {
+                    UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden,
+                };
+                using (Process k = Process.Start(psi)) if (k != null) k.WaitForExit(20000);
+            }
+            catch (Win32Exception e) when (e.NativeErrorCode == 1223) // ERROR_CANCELLED: 否 in the UAC prompt
+            {
+                App.Log("verge: ending core " + pid + ": admin rights declined");
+                return StuckText(pid, "要管理员权限才能结束它，刚才的授权没有通过");
+            }
+            catch (Exception e) { App.Log("verge: taskkill " + pid + ": " + e.Message); }
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 10000)
+            {
+                if (!IsCore(pid)) { App.Log("verge: old core " + pid + " ended"); return null; }
+                Thread.Sleep(300);
+            }
+            return StuckText(pid, "结束不掉");
+        }
+
+        static string StuckText(int pid, string what)
+        {
+            return "旧的 Clash 内核（verge-mihomo.exe" + (pid > 0 ? "，进程 " + pid : "") + "）卡住了，" + what + "。" +
+                   "断网保护一直开着，不会漏出真实 IP。\n可以打开任务管理器 →「详细信息」，右键 verge-mihomo.exe →「结束任务」，" +
+                   "再从开始菜单打开 Clash Verge；还不行就重启电脑。";
+        }
+
+        static string StopAndStart(string exe, Action whileStopped)
+        {
             foreach (Process p in Process.GetProcessesByName("clash-verge"))
             {
                 try { p.Kill(); p.WaitForExit(8000); }

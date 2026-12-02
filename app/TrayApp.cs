@@ -121,6 +121,44 @@ namespace ClashGuard
             SystemEvents.SessionEnding += OnSessionEnding;
             Tick(true);
             StartUpdateChecks();
+            ThreadPool.QueueUserWorkItem(_ => Shell.RepairShortcuts());
+            ShowOnTaskbar(0);
+        }
+
+        /// <summary>
+        /// Windows 11 hides a new tray icon (see <see cref="Shell.PromoteTrayIcon"/>). Explorer
+        /// writes the icon's settings key a moment after it first shows, so look a few times.
+        /// </summary>
+        void ShowOnTaskbar(int attempt)
+        {
+            int[] delays = { 3000, 15000, 60000 };
+            if (attempt >= delays.Length) return;
+            var t = new Timer { Interval = delays[attempt] };
+            t.Tick += (s, e) =>
+            {
+                t.Stop();
+                t.Dispose();
+                if (Shell.PromoteTrayIcon()) return;
+                ShowOnTaskbar(attempt + 1);
+            };
+            t.Start();
+        }
+
+        /// <summary>
+        /// The main window was closed: ClashGuard keeps running in the tray. Say so once, so
+        /// closing the window is not taken for quitting.
+        /// </summary>
+        public void WindowClosed()
+        {
+            try
+            {
+                string flag = Path.Combine(Paths.DataDir, "tray-tip.done");
+                if (File.Exists(flag)) return;
+                File.WriteAllText(flag, DateTime.Now.ToString("s"));
+            }
+            catch { return; }
+            _tray.ShowBalloonTip(8000, "ClashGuard 还在后台保护你",
+                "窗口关了，断网保护和检查照常进行。单击右下角的盾牌图标打开窗口；右键它 →「退出 ClashGuard」才会退出。", ToolTipIcon.Info);
         }
 
         void FirstRun()

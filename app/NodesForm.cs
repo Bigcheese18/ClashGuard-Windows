@@ -56,6 +56,10 @@ namespace ClashGuard
         readonly TextBox _tbJump, _tbExit, _tbRoute;
         readonly Label _lbPath, _lbAfter, _lbRouteHelp, _lbJumpHelp, _lbJumpAdd, _lbModeTitle;
         readonly RouteView _routeNow, _routeAfter;
+        readonly Section _secJump, _secExit;
+        // 直连 is picked (in use, or waiting for 保存并生效): the jumps are the exits themselves,
+        // listed as one set, 直连节点; the residentials stay in the profile but are not shown.
+        bool _directView;
         readonly StatusLine _hintMode, _hintJump, _hintExit, _hintRoute;
         readonly ChoiceCard _rbVia, _rbOnly;
         readonly FlatButton _btnUseJump, _btnRemoveJump, _btnAddJump, _btnUseExit, _btnRemoveExit, _btnAddExit, _btnExit,
@@ -116,7 +120,7 @@ namespace ClashGuard
             mode.Add(_lbModeTitle);
             int half = (mw - Ui.Px(10)) / 2;
             _rbVia = Choice("链式代理", "本机 → 跳板 → 住宅 → 网站\n网站看到的是住宅 IP", half, (s, e) => UseMode(false, true));
-            _rbOnly = Choice("直连", "本机 → 跳板 → 网站\n不用住宅，网站看到的是跳板的 IP", half, (s, e) => UseMode(true, true));
+            _rbOnly = Choice("直连", "本机 → 节点 → 网站\n不用住宅，网站看到的是节点的 IP", half, (s, e) => UseMode(true, true));
             _rbVia.Margin = Ui.Pad(0, 0, 10, 4);
             _rbOnly.Margin = Ui.Pad(0, 0, 0, 4);
             _modeRow = Row(_rbVia, _rbOnly);
@@ -126,7 +130,7 @@ namespace ClashGuard
             _body.Controls.Add(mode);
 
             // 2. jumps (chain mode), or the way to switch to chain (direct mode)
-            var jump = new Section(cw, "跳板节点");
+            var jump = _secJump = new Section(cw, "跳板节点");
             int jw = jump.ContentWidth;
             _lbJumpHelp = Ui.Text("", jw, Theme.Muted, Ui.Pad(0, 0, 0, 8));
             jump.Add(_lbJumpHelp);
@@ -147,7 +151,7 @@ namespace ClashGuard
             _body.Controls.Add(jump);
 
             // 3. residential exits (through the jump); one in use
-            var exit = new Section(cw, "住宅出口", "可以放几个，一次只用一个。选中后点「用这个」，再点「保存并生效」切过去。");
+            var exit = _secExit = new Section(cw, "住宅出口", "可以放几个，一次只用一个。选中后点「用这个」，再点「保存并生效」切过去。");
             int xw = exit.ContentWidth;
             _lstExits = List(xw, 3, "还没有住宅出口");
             exit.Add(_lstExits);
@@ -490,7 +494,7 @@ namespace ClashGuard
         /// <summary>An exit-group member for messages.</summary>
         string ExitLabel(string name)
         {
-            return IsJumpOnly(name) ? "「直连」（只走跳板）" : "住宅「" + name + "」";
+            return IsJumpOnly(name) ? "「直连」" : "住宅「" + name + "」";
         }
 
         /// <summary>A jump or exit picked, waiting for 保存并生效.</summary>
@@ -513,8 +517,8 @@ namespace ClashGuard
         {
             string j = jump != null ? "跳板「" + jump + "」" : "跳板";
             if (!_ed.Chain) return "本机 → 住宅「" + exit + "」 → 网站";
-            if (exit == _ed.JumpGroup) return "本机 → " + j + " → 网站";
-            if (IsJumpOnly(exit)) return "本机 → 跳板「" + exit + "」 → 网站";
+            if (exit == _ed.JumpGroup) return "本机 → " + (jump != null ? "节点「" + jump + "」" : "节点") + " → 网站";
+            if (IsJumpOnly(exit)) return "本机 → 节点「" + exit + "」 → 网站";
             return "本机 → " + j + " → 住宅「" + exit + "」 → 网站";
         }
 
@@ -525,8 +529,8 @@ namespace ClashGuard
             h.Add(new KeyValuePair<RouteView.Hop, string>(RouteView.Hop.End, "本机"));
             string j = jump != null ? "跳板 · " + jump : "跳板";
             if (!_ed.Chain) h.Add(new KeyValuePair<RouteView.Hop, string>(RouteView.Hop.Residential, "住宅 · " + exit));
-            else if (exit == _ed.JumpGroup) h.Add(new KeyValuePair<RouteView.Hop, string>(RouteView.Hop.Jump, j));
-            else if (IsJumpOnly(exit)) h.Add(new KeyValuePair<RouteView.Hop, string>(RouteView.Hop.Jump, "跳板 · " + exit));
+            else if (exit == _ed.JumpGroup) h.Add(new KeyValuePair<RouteView.Hop, string>(RouteView.Hop.Jump, jump != null ? "节点 · " + jump : "节点"));
+            else if (IsJumpOnly(exit)) h.Add(new KeyValuePair<RouteView.Hop, string>(RouteView.Hop.Jump, "节点 · " + exit));
             else
             {
                 h.Add(new KeyValuePair<RouteView.Hop, string>(RouteView.Hop.Jump, j));
@@ -556,30 +560,37 @@ namespace ClashGuard
             if (_liveState == 2 || _liveNow == null) return "连不上 Clash 内核，看不出现在用的线路（Clash Verge 开着吗？）";
             known = true;
             if (!_ed.Chain) return "现在用的线路（只用住宅，没有跳板）：";
-            if (IsJumpOnly(_liveNow)) return "现在用的线路（直连，不连住宅，网站看到的是跳板的 IP）：";
+            if (IsJumpOnly(_liveNow)) return "现在用的线路（直连，网站看到的是这个节点的 IP）：";
             return "现在用的线路：";
         }
 
         void Render()
         {
             bool ok = _ed != null && _ed.Problem == null;
+            bool chain = ok && _ed.Chain;
+            bool direct = ok && !_ed.Chain;
+            bool jumpsOk = chain && _ed.JumpProblem == null;
+            // The cards and the lists show the pick (in use, or waiting for 保存并生效).
+            string pick = _switchExitAfterSave ?? (_liveState == 1 ? _liveNow : null);
+            bool only = IsJumpOnly(pick);
+            _directView = jumpsOk && only;
             if (_ed != null)
             {
                 _lbInfo.Text = _ed.Problem != null
                     ? "这个配置没法在这里改：" + _ed.Problem + "\n（" + Path.GetFileName(_path) + "）"
                     : "配置文件 " + Path.GetFileName(_path) + " · " +
-                      (_ed.NoResidential ? "直连（本机 → 跳板 → 网站，还没有住宅）" : _ed.Chain ? "链式代理（本机 → 跳板 → 住宅）" : "只用住宅（本机 → 住宅，没有跳板）") +
+                      (_ed.NoResidential ? "直连（本机 → 节点 → 网站，还没有住宅）" : _directView ? "直连（本机 → 节点 → 网站）" :
+                       _ed.Chain ? "链式代理（本机 → 跳板 → 住宅）" : "只用住宅（本机 → 住宅，没有跳板）") +
                       " · 改动点「保存并生效」才会用上";
                 _lbInfo.ForeColor = _ed.Problem != null ? Theme.BadText : Theme.Muted;
             }
             _body.Enabled = ok;
 
-            bool chain = ok && _ed.Chain;
-            bool direct = ok && !_ed.Chain;
             _lstJumps.Visible = !direct;
             _jumpListRow.Visible = !direct;
-
-            bool jumpsOk = chain && _ed.JumpProblem == null;
+            _secJump.Title = _directView ? "直连节点" : "跳板节点";
+            // With no residential yet its card stays, to add one (链式代理 needs it).
+            _secExit.Visible = !_directView || _ed.Exits.Count == 0;
             bool known;
             _lbPath.Text = PathNote(out known);
             _lbPath.ForeColor = known ? Theme.Muted : _liveState == 2 ? Theme.WarnText : Theme.Muted;
@@ -597,9 +608,6 @@ namespace ClashGuard
             else _lbAfter.Text = after;
             _lbAfter.Visible = after.Length > 0;
             _routeAfter.Visible = afterExit != null;
-            // The cards show the pick (in use, or waiting for 保存并生效).
-            string pick = _switchExitAfterSave ?? (_liveState == 1 ? _liveNow : null);
-            bool only = IsJumpOnly(pick);
             _modeRow.Visible = _lbModeTitle.Visible = jumpsOk;
             _rbOnly.Checked = only;
             _rbVia.Checked = !only && ok && pick != null && _ed.Exits.Any(x => x.Name == pick);
@@ -627,6 +635,14 @@ namespace ClashGuard
                 _lbJumpAdd.Text = "跳板分享链接";
                 _btnAddJump.Text = "改成链式代理";
             }
+            else if (_directView)
+            {
+                _lbJumpHelp.Text = "直接用选中的节点当出口，网站看到的是这个节点的 IP。选中后点「用这个」，再点「保存并生效」切过去。" +
+                                   (_ed.Exits.Count > 0 ? "\n住宅出口都还在，选上面的「链式代理」就会显示。" : "");
+                _lbJumpHelp.ForeColor = Theme.Muted;
+                _lbJumpAdd.Text = "添加节点：粘贴分享链接";
+                _btnAddJump.Text = "添加";
+            }
             else
             {
                 // Only a problem is shown here; the route and 「正在用」 say the rest.
@@ -649,7 +665,7 @@ namespace ClashGuard
                 }
             if (sel >= 0 && sel < _lstExits.Items.Count) _lstExits.SelectedIndex = sel;
             else if (_lstExits.Items.Count == 1) _lstExits.SelectedIndex = 0;
-            _lstExits.EmptyText = ok && _ed.JumpOnlyOption ? "还没有住宅出口，现在是直连（只走跳板）。在下面粘贴住宅，点「添加为新出口」" : "还没有住宅出口";
+            _lstExits.EmptyText = ok && _ed.JumpOnlyOption ? "还没有住宅出口，现在是直连。在下面粘贴住宅，点「添加为新出口」" : "还没有住宅出口";
             _lstExits.EndUpdate();
 
             _lstRoutes.BeginUpdate();
@@ -757,7 +773,7 @@ namespace ClashGuard
             Render();
         }
 
-        static string JumpLabel(string name) { return "跳板「" + name + "」"; }
+        string JumpLabel(string name) { return (_directView ? "节点「" : "跳板「") + name + "」"; }
 
         /// <summary>
         /// 「用这个」 on a jump: the jump the residentials (and 只用跳板) go through. It waits
@@ -775,10 +791,10 @@ namespace ClashGuard
         bool ConfirmJumpOnly()
         {
             return Dialog.Show(this,
-                "本机 → 跳板 → 网站，不连住宅。\n\n" +
-                "• 网站看到的是跳板服务器的 IP（一般是机房 IP，不是住宅 IP），看重 IP 的网站和账号可能会受影响\n" +
-                "• 用哪个跳板，在「跳板节点」里选（就是现在标着「正在用」的那个）\n" +
-                "• 住宅都还在，选「链式代理」再点「保存并生效」就切回去\n\n" +
+                "本机 → 节点 → 网站，不连住宅。\n\n" +
+                "• 网站看到的是节点服务器的 IP（一般是机房 IP，不是住宅 IP），看重 IP 的网站和账号可能会受影响\n" +
+                "• 「跳板节点」会变成「直连节点」，用哪个就在那里选（就是现在标着「正在用」的那个）\n" +
+                "• 住宅出口都还在，选「链式代理」再点「保存并生效」就切回去\n\n" +
                 "断网保护全程开着，不会漏出真实 IP。",
                 "ClashGuard · 切换到直连？", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
                 "切到直连", "取消") == DialogResult.Yes;
@@ -899,7 +915,7 @@ namespace ClashGuard
                 _addedExits.Remove(x.Name);
                 if (_switchExitAfterSave == x.Name) _switchExitAfterSave = null;
                 SetHint(_hintExit, true, "已删除「" + x.Name + "」，点「保存并生效」写进配置" +
-                    (!inUse ? "" : _ed.Exits.Count > 0 ? "（保存后改用「" + _ed.Exits[0].Name + "」）" : "（保存后改成直连，只走跳板）"));
+                    (!inUse ? "" : _ed.Exits.Count > 0 ? "（保存后改用「" + _ed.Exits[0].Name + "」）" : "（保存后改成直连）"));
             }
             catch (Exception e) { SetHint(_hintExit, false, e.Message); }
             Render();
@@ -980,7 +996,7 @@ namespace ClashGuard
                 {
                     OnUi(() => Status("已切换。Clash Verge 还记着原来那个，正在让它忘掉（会重启一下 Clash Verge，断网保护不受影响）…"));
                     int forgot = 0;
-                    string rerr = Verge.Restart(() => { foreach (var p in stale) if (Verge.ForgetRecordedSelection(p.Key)) forgot++; });
+                    string rerr = Verge.Restart(() => { foreach (var p in stale) if (Verge.ForgetRecordedSelection(p.Key)) forgot++; }, m => OnUi(() => Status(m)));
                     if (rerr != null) note = "\n" + rerr;
                     else if (forgot < stale.Count) note = "\n注意：没能改 Clash Verge 的记录，" + Redo(stale);
                     // The core may have restarted with Clash Verge: wait for it and make sure the choices held.
@@ -1180,7 +1196,7 @@ namespace ClashGuard
                             catch (Exception e) { App.Log("forget selection: " + e.Message); }
                         }
                     };
-                string restartErr = Verge.Restart(whileStopped);
+                string restartErr = Verge.Restart(whileStopped, m => OnUi(() => Status(m)));
                 if (restartErr != null)
                 {
                     OnUi(() => Done(false, "配置已写入（旧配置备份在 " + Path.GetFileName(backup) + "），但是：" + restartErr));
@@ -1339,7 +1355,7 @@ namespace ClashGuard
                     File.WriteAllBytes(_path, prev);
                     App.Log("nodes: rolled back");
                     DateTime t0 = DateTime.Now;
-                    string err = Verge.Restart();
+                    string err = Verge.Restart(null, m => OnUi(() => Status(m)));
                     if (err != null) msg = "已经把配置恢复成修改前的样子，但是：" + err;
                     else
                     {

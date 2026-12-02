@@ -555,7 +555,7 @@ namespace ClashGuard
                 string part = _route[i];
                 Color fore, back;
                 if (!on) { fore = Theme.Faint; back = Theme.Hover; }
-                else if (part.Contains("跳板")) { fore = Theme.Info; back = Theme.InfoSoft2; }
+                else if (part.Contains("跳板") || part.Contains("节点")) { fore = Theme.Info; back = Theme.InfoSoft2; }
                 else if (part.Contains("住宅")) { fore = Theme.GoodText; back = Theme.GoodSoft2; }
                 else { fore = Theme.Text2; back = Theme.Hover; }
                 Rectangle r = chips[i];

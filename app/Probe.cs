@@ -63,6 +63,7 @@ namespace ClashGuard
     sealed class RouteInfo
     {
         public string Jump;         // the jump node in use; null with 只用住宅
+        public string JumpType;     // its protocol (hysteria2, vless, ...); null when unknown
         public string Residential;  // the residential node in use; null with 直连 (只走跳板)
     }
 
@@ -197,10 +198,15 @@ namespace ClashGuard
             if (string.IsNullOrEmpty(now)) return null;
             string jg = ed.JumpProblem == null ? ed.JumpGroup : null;
             var r = new RouteInfo();
-            if (jg != null && now == jg) { r.Jump = Verge.GroupNow(jg, out all) ?? jg; return r; } // 直连: the jump group itself
-            if (ed.Jumps.Any(j => j.Name == now)) { r.Jump = now; return r; }                      // an old-style jump node in the exit group
-            r.Residential = now;
-            if (ed.Chain && jg != null) r.Jump = Verge.GroupNow(jg, out all);
+            if (jg != null && now == jg) r.Jump = Verge.GroupNow(jg, out all) ?? jg; // 直连: the jump group itself
+            else if (ed.Jumps.Any(j => j.Name == now)) r.Jump = now;                   // an old-style jump node in the exit group
+            else
+            {
+                r.Residential = now;
+                if (ed.Chain && jg != null) r.Jump = Verge.GroupNow(jg, out all);
+            }
+            JumpEntry used = r.Jump == null ? null : ed.Jumps.FirstOrDefault(j => j.Name == r.Jump && j.IsProxy);
+            if (used != null) r.JumpType = used.Type;
             return r;
         }
 

@@ -145,7 +145,8 @@ namespace ClashGuard
                     Overseas = new[] { new StunReply { Server = "stun.l.google.com:19302", Error = "无响应" }, new StunReply { Server = "stun.cloudflare.com:3478", Error = "无响应" } },
                 },
             };
-            x.Route = state == "jumponly" ? new RouteInfo { Jump = "HY2-Tokyo" } : new RouteInfo { Jump = "HY2-Tokyo", Residential = "US-Residential-NJ" };
+            x.Route = state == "jumponly" ? new RouteInfo { Jump = "HY2-Tokyo", JumpType = "hysteria2" }
+                                          : new RouteInfo { Jump = "HY2-Tokyo", JumpType = "hysteria2", Residential = "US-Residential-NJ" };
             History.PreviewEvents = SampleHistory(state);
             int streak = 0;
             switch (state)

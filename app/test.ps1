@@ -351,6 +351,35 @@ $want = 'Recorded|None|Unconfirmed|Reverted|Unconfirmed|Changed 203.0.113.1->203
 $got = if (Test-Path -LiteralPath $watchOut) { ((Get-Content -LiteralPath $watchOut -Encoding UTF8) | Where-Object { $_ }) -join '|' } else { '(no output)' }
 if ($got -eq $want) { Write-Host 'PASS exit-watch (record, confirm, revert, expected switch)' } else { Write-Host "FAIL exit-watch : $got"; $fail++ }
 
+# Clash Verge's log after ClashGuard restarts it (format of 2.5.10): an old core that does not
+# exit blocks the new one ("refusing a second core") until it is ended. The log names its pid.
+$blocked = 'process verge-mihomo.exe (PID 19956) is still running; refusing a second core'
+$logStart = '[2026-12-03 00:06:39.991] INFO [ClashVergeRev] Version: 2.5.10'
+$logFail1 = '[2026-12-03 00:06:40.812] ERROR [Service] start core failed (code 1006): Failed to start owner core: ' + $blocked
+$logTry1 = '[2026-12-03 00:06:40.813] WARN [Core] service start attempt 1/5 failed: failed to start Service core at D:\Clash Verge\verge-mihomo.exe (code 1006): Failed to start owner core: ' + $blocked
+$logGone = '[2026-12-03 00:06:42.209] INFO [Service] Service is Unavailable("failed to start Service core (code 1006): ' + $blocked + '"), so no managed core can hold mixed proxy port 7897'
+$logSetup = '[2026-12-03 00:06:42.210] ERROR [Setup] core manager initialization failed: failed to start Service core (code 1006): ' + $blocked
+$logUp = '[2026-12-03 00:06:42.900] INFO [Core] Core running mode changed: NotRunning -> Service'
+$coreLogCases = [ordered]@{
+    'gave-up'   = @('2026-12-03 00:06:39', @($logStart, $logFail1, $logTry1, $logGone, $logSetup), 'state=3 pid=19956')
+    'failing'   = @('2026-12-03 00:06:39', @($logStart, $logFail1, $logTry1), 'state=2 pid=19956')
+    'started'   = @('2026-12-03 00:06:39', @($logStart, $logUp), 'state=1 pid=0')
+    'recovered' = @('2026-12-03 00:06:39', @($logStart, $logFail1, $logTry1, $logUp), 'state=1 pid=0')
+    'old-lines' = @('2026-12-03 00:07:00', @($logStart, $logFail1, $logTry1, $logGone, $logSetup), 'state=0 pid=0')
+}
+foreach ($k in $coreLogCases.Keys) {
+    $c = $coreLogCases[$k]
+    $logIn = Join-Path $work ('core-' + $k + '.log')
+    $logOut = Join-Path $work ('core-' + $k + '.out.txt')
+    Set-Content -LiteralPath $logIn -Encoding UTF8 -Value $c[1]
+    $psi = New-Object System.Diagnostics.ProcessStartInfo($exe, ('--core-log "' + $logIn + '" "' + $c[0] + '" "' + $logOut + '"'))
+    $psi.UseShellExecute = $false
+    $p = [System.Diagnostics.Process]::Start($psi)
+    if (-not $p.WaitForExit(30000)) { $p.Kill() }
+    $got = if (Test-Path -LiteralPath $logOut) { (Get-Content -LiteralPath $logOut -Raw -Encoding UTF8).Trim() } else { '(no output)' }
+    if ($got -eq $c[2]) { Write-Host "PASS core-log $k ($got)" } else { Write-Host "FAIL core-log $k : $got (want $($c[2]))"; $fail++ }
+}
+
 # STUN parsers (UDP / WebRTC checks), the tray's and scripts\stun.ps1's, against the
 # sample responses of RFC 5769 (2.2 IPv4, 2.3 IPv6). No network.
 $stunOut = Join-Path $work 'stun-selftest.txt'

@@ -1095,6 +1095,7 @@ namespace ClashGuard
             {
                 e.Cancel = true;
                 Hide();
+                if (_app != null) _app.WindowClosed();
                 return;
             }
             base.OnFormClosing(e);
@@ -1318,7 +1319,7 @@ namespace ClashGuard
             if (exitOk) links[2] = RouteMap.Link.Flow;
             _route.Set(new[] { pc, nic, exit, site }, links, marks, notes, leak ? "绕过了代理：海外网站看到的是国内 IP" : null);
             RouteInfo nodes = x == null ? null : x.Route;
-            _route.SetHops(nodes == null ? null : nodes.Jump, nodes == null ? null : nodes.Residential);
+            _route.SetHops(nodes == null ? null : nodes.Jump, nodes == null ? null : nodes.JumpType, nodes == null ? null : nodes.Residential);
         }
 
         /// <summary>住宅, 移动网络, 机房, or "" for the overseas exit (IPPure and ip-api.com, as in the 类型 row).</summary>

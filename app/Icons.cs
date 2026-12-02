@@ -114,11 +114,17 @@ namespace ClashGuard
         /// <summary>Write a multi-size .ico (PNG entries) for the exe.</summary>
         public static void WriteIco(string path)
         {
+            WriteIco(path, Brand, Glyph.Check);
+        }
+
+        /// <summary>The same in another color and glyph (the 「恢复网络」 shortcut's icon).</summary>
+        public static void WriteIco(string path, Color fill, Glyph glyph)
+        {
             int[] sizes = { 16, 20, 24, 32, 40, 48, 64, 256 };
             var pngs = new List<byte[]>();
             foreach (int sz in sizes)
             {
-                using (Bitmap b = Draw(Brand, Glyph.Check, sz))
+                using (Bitmap b = Draw(fill, glyph, sz))
                 using (var ms = new MemoryStream())
                 {
                     b.Save(ms, ImageFormat.Png);
