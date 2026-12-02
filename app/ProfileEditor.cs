@@ -171,14 +171,22 @@ namespace ClashGuard
 
         // ------------------------------------------------------------ edits
 
-        public void AddJump(JumpNode n)
+        /// <summary>
+        /// Adds a jump. The same account on the same server is refused; another account on
+        /// the same server (its own password or uuid) is added, since one account can expire
+        /// or run out while the other still works. Returns the jump it shares the server with, or null.
+        /// </summary>
+        public string AddJump(JumpNode n)
         {
             RequireJumps();
+            string sameServer = null;
             foreach (JumpEntry j in Jumps)
             {
-                if (j.IsProxy && !j.Dead && string.Equals(j.Server, n.Host, StringComparison.OrdinalIgnoreCase) &&
-                    j.Port == n.Port && string.Equals(j.Type, n.Protocol, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("这个跳板已经在列表里了（「" + j.Name + "」）");
+                if (!j.IsProxy || j.Dead || !string.Equals(j.Server, n.Host, StringComparison.OrdinalIgnoreCase) ||
+                    j.Port != n.Port || !string.Equals(j.Type, n.Protocol, StringComparison.OrdinalIgnoreCase)) continue;
+                if (SameAccount(Proxy(j.Name), n))
+                    throw new InvalidOperationException("这个跳板已经在列表里了（「" + j.Name + "」，服务器和密码都一样）");
+                if (sameServer == null) sameServer = j.Name;
             }
             var used = new HashSet<string>(AllNames(), StringComparer.OrdinalIgnoreCase);
             foreach (string r in new[] { "DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL" }) used.Add(r);
@@ -197,7 +205,20 @@ namespace ClashGuard
             YamlItem jg = Group(JumpGroup);
             AddMember(jg, name, jg.Members.FindIndex(m => Jumps.Any(j => j.Dead && j.Name == m)));
             Analyze();
-            Changes.Add("加跳板「" + name + "」（" + n.Summary + "）");
+            Changes.Add("加跳板「" + name + "」（" + n.Summary + (sameServer != null ? "，和「" + sameServer + "」同一台服务器、不同账号" : "") + "）");
+            return sameServer;
+        }
+
+        /// <summary>Same credential: the uuid (vless, vmess) or the password (the others).</summary>
+        static bool SameAccount(YamlItem p, JumpNode n)
+        {
+            if (p == null) return true;
+            foreach (string key in new[] { "uuid", "password" })
+            {
+                string mine = n.Field(key);
+                if (mine != null) return mine == p.Get(key);
+            }
+            return true;
         }
 
         /// <summary>

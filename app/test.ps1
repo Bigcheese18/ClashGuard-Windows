@@ -163,6 +163,8 @@ $edits = [ordered]@{
         @('add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ', 'add-route=198.51.100.20', 'add-route=res2.example.com', 'add-route=203.0.113.9:1080:a:b'),
         @('jumps=HY2 Tokyo\(hysteria2\),VLESS-R\(vless\),TJ\(trojan\),Dead\(dead\)$', 'routes=192\.x\.x\.5\(exit\),198\.x\.x\.20,\*\.example\.com,203\.x\.x\.9$'))
     'edit-duplicate-name-gets-suffix' = @($chainYaml, @('add-jump=hysteria2://x@other.example.com:443#VLESS-R'), @('jumps=.*,VLESS-R-2\(hysteria2\),Dead\(dead\)$'))
+    # Another account (password) on a jump's server is a jump of its own; the same account is refused below.
+    'edit-same-server-other-account' = @($chainYaml, @('add-jump=hysteria2://other@hy.example.com:443#Again'), @('jumps=.*,Again\(hysteria2\),Dead\(dead\)$', 'changes=1$'))
     'edit-remove-jump' = @($chainYaml, @('remove-jump=VLESS-R'), @('jumps=HY2 Tokyo\(hysteria2\),Dead\(dead\)$'))
     'edit-exit-keeps-old-route' = @($chainYaml, @('exit=203.0.113.50:2080:u2:p2'), @('mode=chain', 'exit=203\.x\.x\.50:2080 user=set', 'routes=192\.x\.x\.5,203\.x\.x\.50\(exit\)$'))
     'edit-direct' = @($directYaml, @('add-route=198.51.100.30', 'exit=198.51.100.31:1080'), @('mode=direct', 'user=none', 'routes=\*\.example\.com,198\.x\.x\.30,198\.x\.x\.31\(exit\)$'))
@@ -245,7 +247,8 @@ $editMustFail = [ordered]@{
     'edit-dead-node' = @($chainYaml, @('remove-jump=Dead'))
     'edit-exit-route' = @($chainYaml, @('remove-route=192.0.2.5'))
     'edit-lan-route' = @($chainYaml, @('add-route=192.168.1.5'))
-    'edit-same-server' = @($chainYaml, @('add-jump=hysteria2://other@hy.example.com:443#Again'))
+    'edit-same-account' = @($chainYaml, @('add-jump=hysteria2://p%40ss:word@hy.example.com:443#Again'))
+    'edit-same-account-vless' = @($chainYaml, @('add-jump=vless://11111111-2222-3333-4444-555555555555@203.0.113.10:443?encryption=none&security=tls&sni=a.example.com#Again'))
     'edit-direct-jump' = @($directYaml, @('add-jump=hysteria2://x@h.example.com:443#H'))
     'edit-direct-to-direct' = @($directYaml, @('to-direct=1'))
     'edit-chain-to-chain' = @($chainYaml, @('to-chain=hysteria2://x@h.example.com:443#H'))

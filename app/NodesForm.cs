@@ -725,13 +725,15 @@ namespace ClashGuard
             {
                 JumpNode n = LinkParser.ParseJump(_tbJump.Text);
                 bool toChain = !_ed.Chain;
+                string sameServer = null;
                 if (toChain) _ed.SwitchToChain(new[] { n });
-                else _ed.AddJump(n);
+                else sameServer = _ed.AddJump(n);
                 _addedJumps.Add(n.Name);
                 _tbJump.Clear();
                 SetHint(_hintJump, true, toChain
                     ? "会改成链式代理（跳板「" + n.Name + "」），点「保存并生效」写进配置"
-                    : "已加入「" + n.Name + "」，点「保存并生效」写进配置");
+                    : "已加入「" + n.Name + "」" + (sameServer != null ? "（和「" + sameServer + "」同一台服务器、不同账号）" : "") +
+                      "，点「保存并生效」写进配置");
             }
             catch (FormatException e) { SetHint(_hintJump, false, "认不出来：" + e.Message); }
             catch (Exception e) { SetHint(_hintJump, false, e.Message); }

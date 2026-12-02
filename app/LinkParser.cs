@@ -21,6 +21,14 @@ namespace ClashGuard
 
         public void Add(string key, string yamlValue) { Fields.Add(new KeyValuePair<string, string>(key, yamlValue)); }
 
+        /// <summary>A field's value as text (unquoted), or null when the node has no such field.</summary>
+        public string Field(string key)
+        {
+            foreach (KeyValuePair<string, string> f in Fields)
+                if (f.Key == key) return ProfileEditor.Scalar(f.Value);
+            return null;
+        }
+
         public string Summary { get { return Protocol + " · " + Host + ":" + Port; } }
 
         public string ToYaml()
