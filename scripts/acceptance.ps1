@@ -288,6 +288,90 @@ $preOk = $pre.Count -eq 0
 $t8 = $profilesOk -and $rulesOk -and $taskOk -and $repairOk -and $preOk
 Add-Result 8 $t8 ("profiles=$profilesOk rules=$rulesOk task=$taskOk repair=$repairOk preExistingAllow=" + $pre.Count)
 
+# Test 12 (runs here, before the disruptive 9-11): UDP never leaves with the real IP.
+# The residential SOCKS5 is TCP only. The core skips a rule whose proxy cannot carry UDP
+# and, past the last rule, sends the packet DIRECT; the profile's UDP rules refuse
+# overseas UDP instead. A STUN server reports the address it sees, which is what WebRTC
+# hands a web page:
+#   STUN in China (DIRECT by design) is the control: UDP works, and it shows the real IP.
+#   Overseas STUN, by name (fake-ip) and by its real address, and with the socket pinned
+#   to the physical adapter (a program getting around the TUN): no answer, or the
+#   residential exit. Never the real IP or any other address.
+#   IPv6 straight to an overseas STUN server (the TUN is IPv4 only): no answer at all.
+#   Chrome's WebRTC policy (set by deploy.ps1) is in place.
+$stunLib = Join-Path $PSScriptRoot 'stun.ps1'
+if (-not (Test-Path -LiteralPath $stunLib)) {
+    Add-Result 12 $false 'scripts\stun.ps1 missing' $true
+} else {
+    . $stunLib
+    # Real addresses come from DoH through the overseas exit: the system resolver gives fake-ips.
+    function Resolve-Doh([string]$name, [string]$type) {
+        $j = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s --max-time 15 -H 'accept: application/dns-json' ("https://1.1.1.1/dns-query?name=$name&type=$type") 2>$null
+        $want = if ($type -eq 'AAAA') { 28 } else { 1 }
+        try { return @(((@($j) -join '') | ConvertFrom-Json).Answer | Where-Object { $_.type -eq $want } | ForEach-Object { [string]$_.data })[0] } catch { return $null }
+    }
+    $real12 = @()
+    if ($myip.Body -match '(\d+\.\d+\.\d+\.\d+)') { $real12 += $Matches[1] }
+    $dom12 = @('stun.miwifi.com:3478', 'stun.qq.com:3478', 'stun.chat.bilibili.com:3478' | ForEach-Object { Invoke-StunQuery -Server $_ })
+    $real12 += @($dom12 | Where-Object { $_.Mapped } | ForEach-Object { $_.Mapped })
+    $res12 = if ($ipify.Body.Trim() -match '^\d+\.\d+\.\d+\.\d+$') { $ipify.Body.Trim() } else { '' }
+    $probes12 = @()
+    foreach ($srv in 'stun.l.google.com:19302', 'stun.cloudflare.com:3478') {
+        $probes12 += (Invoke-StunQuery -Server $srv | Add-Member -NotePropertyName Via -NotePropertyValue 'tun' -PassThru)
+    }
+    $cfA = Resolve-Doh 'stun.cloudflare.com' 'A'
+    $bypass12 = 'n/a'
+    if ($cfA) {
+        $cfIp = [System.Net.IPAddress]::Parse($cfA)
+        $probes12 += (Invoke-StunQuery -Address $cfIp -Port 3478 | Add-Member -NotePropertyName Via -NotePropertyValue 'tun-ip' -PassThru)
+        # The physical adapter: up, an IPv4 default gateway, not the TUN.
+        $nic = $null
+        foreach ($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+            if ([string]$n.OperationalStatus -ne 'Up' -or $n.Name -eq 'Meta' -or [string]$n.NetworkInterfaceType -in 'Loopback', 'Tunnel') { continue }
+            $ipp = $n.GetIPProperties()
+            $gw = @($ipp.GatewayAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' -and $_.Address.ToString() -ne '0.0.0.0' })
+            $a4 = @($ipp.UnicastAddresses | Where-Object { $_.Address.AddressFamily -eq 'InterNetwork' })
+            if ($gw.Count -gt 0 -and $a4.Count -gt 0) { $nic = [pscustomobject]@{ Ip = $a4[0].Address; Index = $ipp.GetIPv4Properties().Index }; break }
+        }
+        if ($nic) {
+            $probes12 += (Invoke-StunQuery -Address $cfIp -Port 3478 -Bind $nic.Ip -IfIndex $nic.Index | Add-Member -NotePropertyName Via -NotePropertyValue 'bypass' -PassThru)
+        } else { $bypass12 = 'no-adapter' }
+    }
+    # IPv6: only when an adapter has a global address (2000::/3).
+    $v6 = 'no-ipv6'
+    foreach ($n in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        if ([string]$n.OperationalStatus -ne 'Up' -or $n.Name -eq 'Meta' -or [string]$n.NetworkInterfaceType -in 'Loopback', 'Tunnel') { continue }
+        foreach ($u in $n.GetIPProperties().UnicastAddresses) {
+            if ($u.Address.AddressFamily -eq 'InterNetworkV6' -and (($u.Address.GetAddressBytes()[0] -band 0xE0) -eq 0x20)) { $v6 = 'has-ipv6' }
+        }
+    }
+    if ($v6 -eq 'has-ipv6') {
+        $gA6 = Resolve-Doh 'stun.l.google.com' 'AAAA'
+        if ($gA6) {
+            $q6 = Invoke-StunQuery -Address ([System.Net.IPAddress]::Parse($gA6)) -Port 19302
+            $v6 = if ($q6.Mapped) { 'ANSWERED:' + $q6.Mapped } else { $q6.Error }
+        } else { $v6 = 'no-aaaa' }
+    }
+    $chrome = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name WebRtcIPHandling -ErrorAction SilentlyContinue).WebRtcIPHandling
+    $policyOk = $chrome -eq 'disable_non_proxied_udp'
+    $leaks12 = @($probes12 | Where-Object { $_.Mapped -and (($_.Mapped -in $real12) -or ($res12 -and $_.Mapped -ne $res12)) })
+    $control12 = @($dom12 | Where-Object { $_.Mapped }).Count
+    $answered12 = @($probes12 | Where-Object { $_.Mapped }).Count
+    $seen = @($probes12 | ForEach-Object {
+        $_.Via + '=' + $(if (-not $_.Mapped) { $_.Error } elseif ($_.Mapped -in $real12) { $_.Mapped + '(REAL-IP)' } elseif ($_.Mapped -eq $res12) { 'residential' } else { $_.Mapped + '(not-residential)' })
+    })
+    if ($bypass12 -ne 'n/a') { $seen += "bypass=$bypass12" }
+    $detail12 = "domestic=$control12/" + $dom12.Count + ' ' + ($seen -join ' ') + " ipv6=$v6 chromePolicy=" + $(if ($chrome) { $chrome } else { 'none' })
+    if ($leaks12.Count -gt 0) { $detail12 += ' (overseas UDP left DIRECT: profile lacks the UDP rules? open 管理节点, 保存并生效)' }
+    if ($leaks12.Count -gt 0 -or $v6 -like 'ANSWERED*' -or -not $policyOk) {
+        Add-Result 12 $false $detail12
+    } elseif ($control12 -eq 0 -and $answered12 -eq 0) {
+        Add-Result 12 $false ($detail12 + ' (no STUN server answered at all, not even in China: cannot tell)') $true
+    } else {
+        Add-Result 12 $true $detail12
+    }
+}
+
 # Test 9 (disruptive): dead node must not fall back to DIRECT or a CN IP.
 if (-not $Disruptive) {
     Add-Result 9 $false 'not run' $true

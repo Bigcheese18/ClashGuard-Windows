@@ -1,178 +1,939 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Timer = System.Windows.Forms.Timer;
 
 namespace ClashGuard
 {
     /// <summary>
-    /// The main panel (tray icon click). Top to bottom: the verdict, the protection
-    /// switch, exit IPs, what keeps protection running, and every feature as a labelled
-    /// tile, so nothing hides in the right-click menu.
+    /// The main window (tray icon click): an ordinary window that can be resized and
+    /// maximized and remembers where it was. The side bar on the left switches what the
+    /// right shows, all in this one window: the overview (verdict, the three sites' scores,
+    /// what each site sees, the protection switch with what keeps it running and the last
+    /// test run), the three sites' own pages, 管理节点, 遇到问题 (offline steps and the
+    /// diagnostics zip) and settings (部署向导 and 恢复到部署前 among them). Narrow, the side
+    /// bar shrinks to icons and the overview stacks.
     /// </summary>
     sealed class StatusForm : Form
     {
         readonly TrayApp _app;
-        readonly ScrollPanel _scroll;
-        readonly FlowLayoutPanel _root;
-        readonly FlowLayoutPanel _banner, _notice;
-        readonly Callout _noticeText;
-        readonly Card _hero;
-        readonly PictureBox _icon;
-        readonly Label _headline, _advice;
-        readonly Panel _protRow;
-        readonly Label _protTitle, _protText;
-        readonly ToggleSwitch _toggle;
-        readonly FlatButton _deploy;
-        readonly StatusLine _overseas, _domestic;
-        readonly StatusLine[] _states;
-        readonly Label _checked;
-        readonly FlatButton _refresh;
-        readonly ActionTile _tileAcceptance;
+        readonly SideBar _side;
+        readonly Panel _pages;            // right of the side bar: one page shown at a time
+        readonly ScrollPanel _scroll;     // the overview page
+        readonly Timer _relayout;
+        readonly ToolTip _tips = new ToolTip { InitialDelay = 400 };  // side bar (built once)
+        ToolTip _pageTips;                                             // the overview (replaced with it)
+
+        // side bar (built once; collapses to icons when the window is narrow)
+        PictureBox _logo;
+        Label _brand, _ver, _sitesLabel, _proxyLabel;
+        NavItem _navHome, _navTask, _navWizard, _navNodes, _navVerge, _navHelp, _navSettings;
+        readonly List<NavItem> _navSites = new List<NavItem>();
+        readonly Dictionary<NavItem, string> _navTips = new Dictionary<NavItem, string>();
+        bool _collapsed, _sideDone;
+        bool _taskOn, _wizardOn;          // whether 执行中 / 部署向导 are in the side bar (Visible reads false until shown)
+
+        // the pages other than the overview (made when first opened)
+        Control _current;
+        readonly Dictionary<string, WebPage> _webPages = new Dictionary<string, WebPage>();
+        FormHost _nodesHost, _wizardHost, _runnerHost;
+        Control _runnerBack;              // what was shown when the run started; shown again when it closes
+        CardPage _nodesError, _helpPage, _settingsPage;
+        string _diagZip, _diagError;
+
+        // the overview, built for the current width (see Build)
+        FlowLayoutPanel _main;
+        FlowLayoutPanel _banner, _notice;
+        Callout _noticeText;
+        HeroCard _hero;
+        PictureBox _icon;
+        Label _headline, _advice, _checked;
+        FlatButton _refresh, _hide;
+        StatTile _kSuper, _kPure, _kTrust;
+        SourceRow _rOverseas, _rClaude, _rType, _rUdp, _rDomestic;
+        Section _exitCard, _protCard;     // side by side when wide: kept the same height
+        bool _sideBySide;
+        Panel _protRow;
+        Label _protTitle, _protText;
+        ToggleSwitch _toggle;
+        FlatButton _deploy;
+        StatusLine[] _states;
+        FlowLayoutPanel _runBox;
+        FlatButton _runTest, _runLog;
+        string _runShown;
+        int _w;
+
+        // The last Render arguments, drawn again after a rebuild.
+        LocalState _l;
+        ExitState _x;
+        Verdict _v;
+        bool _busy, _restricted;
+        string _exitNotice;
+
+        bool _hideIps;
 
         static readonly string[] StateRows = { "虚拟网卡（TUN）", "Clash Verge 服务", "自愈任务" };
+
+        // ------------------------------------------------------------ the sites
+
+        // What IPSuper's report shows, read from the page once it has rendered (its own
+        // lookup API is guarded against bots, so the app never calls it directly).
+        // Opened with its own ?ip= link it looks the exit up by itself; until a lookup has
+        // finished the card holds placeholders and no IP address.
+        const string IpSuperProbe =
+            "(function(){function t(s){var e=document.querySelector(s);return e?(e.innerText||'').replace(/\\s+/g,' ').trim():'';}" +
+            "var m=t('.basic-info-card').match(/IP\\s*地址[^0-9a-fA-F:]{0,16}([0-9]{1,3}(?:\\.[0-9]{1,3}){3}|[0-9a-fA-F]{0,4}:[0-9a-fA-F:]+)/);if(!m)return null;" +
+            "return JSON.stringify({score:t('.score-center-text'),badge:t('.score-sidebar .status-badge')||t('.status-badge'),threats:t('.threat-num'),ip:m[1]});})()";
+
+        static readonly WebSite SiteSuper = new WebSite
+        {
+            Key = "ipsuper", Name = "IPSuper", Host = "ipsuper.com", Url = "https://ipsuper.com/", Glyph = Theme.GlyphShield, Tint = Theme.Accent,
+            Blurb = "打开就查当前海外出口，结果记到概览。汇总 IPQualityScore、Scamalytics、AbuseIPDB、IP2Location 等多个库",
+            Probe = IpSuperProbe,
+        };
+
+        static readonly WebSite SitePure = new WebSite
+        {
+            Key = "ippure", Name = "IPPure", Host = "ippure.com", Url = "https://ippure.com/", Glyph = Theme.GlyphDiagnostic, Tint = Theme.Good,
+            Blurb = "IPPure 风险系数（越小越干净）、住宅还是机房、原生还是广播 IP",
+            Zoom = 0.7, // its ad columns cover the report below about 1400 px
+        };
+
+        static readonly WebSite SiteCoffee = new WebSite
+        {
+            Key = "netcoffee", Name = "ip.net.coffee", Host = "ip.net.coffee", Url = "https://ip.net.coffee/claude/", Glyph = Theme.GlyphGlobe,
+            Tint = Color.FromArgb(217, 119, 87),
+            Blurb = "Claude 信任评分、VPN / 代理 / 滥用检测、DNS 和 WebRTC 泄漏",
+            // Its page reports the IPs it found (the domestic one too) back to the site; not from here.
+            Block = new[] { "https://ip.net.coffee/api/session*" },
+        };
+
+        static readonly WebSite[] Sites = { SiteSuper, SitePure, SiteCoffee };
+
+        /// <summary>IPSuper's own link for a report on the current overseas exit (its page offers the same).</summary>
+        string SuperUrl()
+        {
+            ExitInfo o = _x == null ? null : _x.Overseas;
+            return o != null && o.Ok && !string.IsNullOrEmpty(o.Ip) ? SiteSuper.Url + "?ip=" + Uri.EscapeDataString(o.Ip) : null;
+        }
+
+        static int Pad { get { return Ui.Px(24); } }
+        static int Gap { get { return Ui.Px(16); } }
+        static int MinContent { get { return Ui.Px(440); } }
+        static int MaxContent { get { return Ui.Px(1200); } }
+        static int SideWide { get { return Ui.Px(216); } }
+        static int SideNarrow { get { return Ui.Px(64); } }
+
+        static string BoundsPath { get { return Path.Combine(Paths.DataDir, "window.txt"); } }
+        static string HideIpsPath { get { return Path.Combine(Paths.DataDir, "hide-ip.on"); } }
 
         public StatusForm(TrayApp app)
         {
             _app = app;
             Text = "ClashGuard";
             Theme.Window(this);
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            MaximizeBox = false;
             StartPosition = FormStartPosition.Manual;
+            MinimumSize = SizeFromClientSize(new Size(SideNarrow + MinContent + Pad * 2 + SystemInformation.VerticalScrollBarWidth, Ui.Px(640)));
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            Size want = SizeFromClientSize(Ui.Size(1140, 800));
+            Size = new Size(Math.Min(want.Width, wa.Width - Ui.Px(40)), Math.Min(want.Height, wa.Height - Ui.Px(40)));
+            try { _hideIps = File.Exists(HideIpsPath); } catch { }
 
-            // The content sizes itself; the window fits it, and scrolls when the screen is
-            // shorter (1080p at 150% has about 690 px of height to give).
-            int w = Ui.Px(440);
-            _scroll = new ScrollPanel { Dock = DockStyle.Fill, AutoScrollMargin = new Size(0, Ui.Px(10)) };
-            var root = _root = new FlowLayoutPanel
+            _pages = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
+            _scroll = new ScrollPanel { Dock = DockStyle.Fill, AutoScrollMargin = new Size(0, Pad) };
+            _pages.Controls.Add(_scroll);
+            _current = _scroll;
+            _side = new SideBar { Dock = DockStyle.Left, Width = SideWide };
+            // (docked in reverse order: the side bar takes the left edge, the pages the rest)
+            Controls.Add(_pages);
+            Controls.Add(_side);
+            BuildSide();
+            _side.Resize += (s, e) => LayoutSide();
+
+            // Dragging the edge resizes many times a second: rebuild once it pauses.
+            _relayout = new Timer { Interval = 120 };
+            _relayout.Tick += (s, e) => { _relayout.Stop(); LayoutNow(); };
+            LayoutNow();
+        }
+
+        // ------------------------------------------------------------ side bar
+
+        void BuildSide()
+        {
+            _logo = new PictureBox { Size = Ui.Size(32, 32), SizeMode = PictureBoxSizeMode.Zoom, Image = Icons.Draw(Icons.Brand, Glyph.Check, Ui.Px(32)), BackColor = Color.Transparent };
+            _brand = new Label { Text = "ClashGuard", AutoSize = true, Font = Theme.H2, ForeColor = Theme.Text, BackColor = Color.Transparent };
+            _ver = new Label { Text = "版本 " + App.Version, AutoSize = true, Font = Theme.Small, ForeColor = Theme.Faint, BackColor = Color.Transparent };
+            _side.Controls.Add(_logo);
+            _side.Controls.Add(_brand);
+            _side.Controls.Add(_ver);
+
+            _navHome = Nav(Theme.GlyphDashboard, "概览", "状态、三个网站的评分、各网站看到的出口、断网保护", ShowOverview);
+            _navHome.Selected = true;
+            // shown while a script run is open (运行验收, 关闭 / 开启保护, 恢复, 部署)
+            _navTask = Nav(Theme.GlyphPlay, "执行中", "正在执行或刚执行完的操作", () => { if (_runnerHost != null) Show(_runnerHost); });
+            _navTask.Visible = false;
+            // shown until deployed, and while the wizard is open (otherwise it is in 设置)
+            _navWizard = Nav(Theme.GlyphRocket, "部署向导", "第一次使用：一步步把这台电脑配置好", OpenWizard);
+            _navWizard.Visible = false;
+
+            _sitesLabel = GroupLabel("IP 检测");
+            foreach (WebSite site in Sites)
             {
-                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown,
-                WrapContents = false, Margin = Padding.Empty, Location = new Point(Ui.Px(14), Ui.Px(14)),
+                WebSite s = site;
+                NavItem n = Nav(s.Glyph, s.Name, s.Blurb, () => OpenSite(s.Key));
+                n.Tint = s.Tint;
+                n.Tag = s.Key;
+                _navSites.Add(n);
+            }
+
+            _proxyLabel = GroupLabel("代理");
+            _navNodes = Nav(Theme.GlyphSwitch, "管理节点", "换住宅、加跳板、切换线路、测速", OpenNodes);
+            _navVerge = Nav(Theme.GlyphOpen, "Clash Verge", "打开 Clash Verge 自己的窗口：节点延迟、连接和日志", () => { if (_app != null) _app.OpenClashVerge(); });
+
+            _navHelp = Nav(Theme.GlyphHelp, "遇到问题", "断网了怎么办（按顺序的应急步骤）、导出诊断包", OpenHelp);
+            _navHelp.Tint = Theme.Warn;
+            _navSettings = Nav(Theme.GlyphSettings, "设置", "开机自启、IP 变动提醒、部署向导、恢复到部署前、关于、退出", OpenSettings);
+        }
+
+        Label GroupLabel(string text)
+        {
+            var l = new Label { Text = text, AutoSize = true, Font = Theme.Small, ForeColor = Theme.Faint, BackColor = Color.Transparent };
+            _side.Controls.Add(l);
+            return l;
+        }
+
+        NavItem Nav(char glyph, string text, string tip, Action click)
+        {
+            var n = new NavItem(glyph, text);
+            if (click != null) n.Click += (s, e) => click();
+            _navTips[n] = tip;
+            _side.Controls.Add(n);
+            return n;
+        }
+
+        IEnumerable<NavItem> AllNav { get { return _navTips.Keys; } }
+
+        void LayoutSide()
+        {
+            int sw = _side.Width;
+            int x = Ui.Px(10), w = sw - x * 2;
+            int y = Ui.Px(18);
+            _brand.Visible = _ver.Visible = _sitesLabel.Visible = _proxyLabel.Visible = !_collapsed;
+            if (_collapsed) _logo.Location = new Point((sw - _logo.Width) / 2, y);
+            else
+            {
+                _logo.Location = new Point(Ui.Px(22), y);
+                _brand.Location = new Point(_logo.Right + Ui.Px(10), y - Ui.Px(2));
+                _ver.Location = new Point(_brand.Left + Ui.Px(1), _brand.Bottom);
+            }
+            y = _logo.Bottom + Ui.Px(20);
+            Place(_navHome, x, ref y, w);
+            _navWizard.Visible = _wizardOn;
+            _navTask.Visible = _taskOn;
+            if (_wizardOn) Place(_navWizard, x, ref y, w);
+            if (_taskOn) Place(_navTask, x, ref y, w);
+            Group(_sitesLabel, x, ref y);
+            foreach (NavItem n in _navSites) Place(n, x, ref y, w);
+            Group(_proxyLabel, x, ref y);
+            Place(_navNodes, x, ref y, w);
+            Place(_navVerge, x, ref y, w);
+            // 遇到问题 and 设置 sit at the bottom (below the rest when the window is short)
+            int bottom = Math.Max(y + Ui.Px(12), _side.Height - Ui.Px(14) - Ui.Px(40) * 2);
+            Place(_navHelp, x, ref bottom, w);
+            Place(_navSettings, x, ref bottom, w);
+            foreach (KeyValuePair<NavItem, string> t in _navTips)
+                _tips.SetToolTip(t.Key, _collapsed ? t.Key.Text + "：" + t.Value : t.Value);
+            _side.Invalidate();
+        }
+
+        void Group(Label label, int x, ref int y)
+        {
+            if (_collapsed) { y += Ui.Px(10); return; }
+            y += Ui.Px(8);
+            label.Location = new Point(x + Ui.Px(14), y);
+            y = label.Bottom + Ui.Px(4);
+        }
+
+        void Place(NavItem n, int x, ref int y, int w)
+        {
+            n.Collapsed = _collapsed;
+            n.Bounds = new Rectangle(x, y, w, Ui.Px(38));
+            y += Ui.Px(40);
+        }
+
+        // ------------------------------------------------------------ pages
+
+        /// <summary>Shows <paramref name="page"/> right of the side bar and selects its entry there.</summary>
+        void Show(Control page)
+        {
+            if (page == null || page.IsDisposed) page = _scroll;
+            if (!_pages.Controls.Contains(page))
+            {
+                page.Dock = DockStyle.Fill;
+                page.Visible = false;
+                _pages.Controls.Add(page);
+            }
+            _pages.SuspendLayout();
+            page.Visible = true;
+            page.BringToFront();
+            foreach (Control c in _pages.Controls) if (c != page) c.Visible = false;
+            _pages.ResumeLayout(true);
+            _current = page;
+
+            NavItem nav = NavFor(page);
+            foreach (NavItem n in AllNav) n.Selected = n == nav;
+            Text = nav == null || nav == _navHome ? "ClashGuard" : "ClashGuard · " + nav.Text;
+
+            var web = page as WebPage;
+            if (web != null && Visible) web.Load();
+            var cards = page as CardPage;
+            if (cards != null) cards.Relayout();
+            if (page == _scroll) Arrange();
+        }
+
+        NavItem NavFor(Control page)
+        {
+            if (page == _scroll) return _navHome;
+            var web = page as WebPage;
+            if (web != null) return _navSites.FirstOrDefault(n => (string)n.Tag == web.Info.Key);
+            if (page == _nodesHost || page == _nodesError) return _navNodes;
+            if (page == _wizardHost) return _navWizard;
+            if (page == _runnerHost) return _navTask;
+            if (page == _helpPage) return _navHelp;
+            if (page == _settingsPage) return _navSettings;
+            return null;
+        }
+
+        public void ShowOverview()
+        {
+            Show(_scroll);
+            _scroll.AutoScrollPosition = Point.Empty;
+            Arrange();
+        }
+
+        public WebPage OpenSite(string key)
+        {
+            WebPage page;
+            if (!_webPages.TryGetValue(key, out page))
+            {
+                WebSite site = Sites.First(s => s.Key == key);
+                page = new WebPage(site);
+                if (site.Probe != null) page.Probed += OnProbed;
+                if (site == SiteSuper) page.StartUrl = SuperUrl;
+                _webPages[key] = page;
+            }
+            Show(page);
+            return page;
+        }
+
+        /// <summary>Sets <paramref name="f"/> into the window; when it closes, <paramref name="closed"/> runs and the page goes.</summary>
+        FormHost Host(Form f, Action closed)
+        {
+            var host = new FormHost(f);
+            f.FormClosed += (s, e) =>
+            {
+                bool run = host == _runnerHost;
+                if (closed != null) closed();
+                if (_current == host) Show(run ? Back() : _scroll);
+                // (still inside the form's own close: take the page down afterwards)
+                BeginInvoke(new Action(() =>
+                {
+                    _pages.Controls.Remove(host);
+                    host.Dispose();
+                }));
             };
+            return host;
+        }
+
+        Control Back()
+        {
+            Control b = _runnerBack;
+            return b != null && !b.IsDisposed && _pages.Controls.Contains(b) ? b : _scroll;
+        }
+
+        public void OpenNodes()
+        {
+            if (_nodesHost != null && !_nodesHost.IsDisposed) { Show(_nodesHost); return; }
+            string err = "预览模式没有配置文件。";
+            string path = _app != null ? ProfileEditor.CurrentProfilePath(out err) : null;
+            if (path == null)
+            {
+                // the reason, in place of the page (Clash Verge missing, no profile yet...)
+                if (_nodesError != null) { _pages.Controls.Remove(_nodesError); _nodesError.Dispose(); }
+                string reason = err;
+                _nodesError = new CardPage("管理节点", null)
+                {
+                    Fill = (col, w) =>
+                    {
+                        var c = new Callout(w);
+                        c.Set(Mark.Info, reason);
+                        col.Controls.Add(c);
+                        var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = Padding.Empty };
+                        var retry = new FlatButton("重试", ButtonKind.Primary, Theme.GlyphRefresh);
+                        retry.Click += (s, e) => OpenNodes();
+                        var verge = new FlatButton("打开 Clash Verge", ButtonKind.Secondary, Theme.GlyphOpen);
+                        verge.Click += (s, e) => { if (_app != null) _app.OpenClashVerge(); };
+                        row.Controls.Add(retry);
+                        row.Controls.Add(verge);
+                        col.Controls.Add(row);
+                    },
+                };
+                Show(_nodesError);
+                return;
+            }
+            OpenNodes(new NodesForm(_app, path));
+        }
+
+        /// <summary>管理节点 with a form made elsewhere (previews).</summary>
+        public void OpenNodes(NodesForm f)
+        {
+            if (_nodesError != null) { _pages.Controls.Remove(_nodesError); _nodesError.Dispose(); _nodesError = null; }
+            _nodesHost = Host(f, () => { _nodesHost = null; if (_app != null) _app.RefreshNow(); });
+            Show(_nodesHost);
+            f.Show();
+        }
+
+        public void OpenWizard() { OpenWizard(null); }
+
+        /// <summary>部署向导; <paramref name="f"/> is for previews.</summary>
+        public void OpenWizard(WizardForm f)
+        {
+            if (_wizardHost != null && !_wizardHost.IsDisposed) { Show(_wizardHost); return; }
+            f = f ?? new WizardForm(_app);
+            _wizardHost = Host(f, () => { _wizardHost = null; ShowWizardNav(); if (_app != null) _app.RefreshNow(); });
+            ShowWizardNav();
+            Show(_wizardHost);
+            f.Show();
+        }
+
+        /// <summary>部署向导 in the side bar: until deployed (the first thing to do), and while it is open.</summary>
+        void ShowWizardNav()
+        {
+            bool show = _wizardHost != null || (_l != null && !_l.Deployed);
+            if (show == _wizardOn) return;
+            _wizardOn = show;
+            LayoutSide();
+        }
+
+        /// <summary>A script run: shown here until it is closed, then back to what was shown before.</summary>
+        public void OpenRunner(RunnerForm r)
+        {
+            if (_runnerHost != null && !_runnerHost.IsDisposed && _runnerHost.Form == r) { Show(_runnerHost); return; }
+            _runnerBack = _current == _runnerHost ? Back() : _current;
+            if (_runnerBack == _wizardHost && _wizardHost != null) r.CloseText = "返回部署向导";
+            else if (_runnerBack != _scroll) r.CloseText = "返回";
+            _runnerHost = Host(r, () =>
+            {
+                _runnerHost = null;
+                _taskOn = false;
+                LayoutSide();
+            });
+            _navTask.Text = r.Action.Title;
+            _navTips[_navTask] = r.Action.Title + "：正在执行或刚执行完";
+            _taskOn = true;
+            LayoutSide();
+            Show(_runnerHost);
+            r.Show();
+        }
+
+        void OpenAcceptance()
+        {
+            if (_runnerHost != null && !_runnerHost.IsDisposed && ((RunnerForm)_runnerHost.Form).Action.Key == "acceptance" &&
+                ((RunnerForm)_runnerHost.Form).Busy)
+            {
+                Show(_runnerHost);
+                return;
+            }
+            if (_app != null) _app.RunAcceptance(this);
+        }
+
+        // ------------------------------------------------------------ 遇到问题: 断网了怎么办, 导出诊断包
+
+        public void OpenHelp()
+        {
+            if (_helpPage == null)
+                _helpPage = new CardPage("遇到问题", "开着 ClashGuard 完全上不了网时，按顺序试 1-4；别的问题，导出诊断包发给帮你看的人。") { Fill = FillHelp };
+            else _helpPage.Rebuild();
+            Show(_helpPage);
+        }
+
+        /// <summary>遇到问题, scrolled to 导出诊断包; with <paramref name="exportNow"/> it exports one right away.</summary>
+        public void OpenDiagnostics(bool exportNow)
+        {
+            OpenHelp();
+            if (exportNow) ExportDiagnostics();
+            else _helpPage.ScrollToEnd();
+        }
+
+        void ExportDiagnostics()
+        {
+            if (_app == null) { _diagZip = "ClashGuard-diagnostics-preview.zip"; _diagError = null; }
+            else
+            {
+                Cursor = Cursors.WaitCursor;
+                try
+                {
+                    _diagZip = _app.ExportDiagnosticsZip();
+                    _diagError = null;
+                }
+                catch (Exception e)
+                {
+                    App.Log("diagnostics failed: " + e);
+                    _diagZip = null;
+                    _diagError = e.Message;
+                }
+                finally { Cursor = Cursors.Default; }
+            }
+            _helpPage.Rebuild();
+            _helpPage.ScrollToEnd(); // the result is at the bottom
+        }
+
+        void FillDiagnostics(FlowLayoutPanel col, int w)
+        {
+            var what = new Section(w, "导出诊断包") { Margin = Padding.Empty };
+            int cw = what.ContentWidth;
+            what.Add(Ui.Text("出问题时把它发给帮你看的人，或者附在 GitHub Issues 里。包里有防火墙、TUN、Clash Verge 服务和自愈任务的状态，出口检测的结果，最近几次验收和执行的日志。",
+                cw, Theme.Text, Ui.Pad(0, 0, 0, 6)));
+            what.Add(Ui.Text("不含节点配置；密码、节点地址、用户名已替换，公网 IP 只保留前两段。发出去前可以先解压看一眼。",
+                cw, Theme.Muted, Ui.Pad(0, 0, 0, 12)));
+            if (_diagZip != null || _diagError != null)
+            {
+                var c = new Callout(cw);
+                if (_diagZip != null) c.Set(Mark.Ok, "已保存到桌面：" + Path.GetFileName(_diagZip));
+                else c.Set(Mark.Fail, "导出失败：" + _diagError);
+                what.Add(c);
+            }
+            var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = Padding.Empty };
+            row.Controls.Add(Btn(_diagZip == null ? "导出到桌面" : "再导出一份", ButtonKind.Primary, Theme.GlyphPackage, ExportDiagnostics));
+            if (_diagZip != null)
+            {
+                string zip = _diagZip;
+                row.Controls.Add(Btn("在文件夹中显示", ButtonKind.Secondary, Theme.GlyphFolder, () => Shell.RevealInExplorer(zip)));
+                row.Controls.Add(Btn("打开 GitHub Issues", ButtonKind.Ghost, Theme.GlyphLink, () => Shell.Open(Paths.RepoUrl + "/issues")));
+            }
+            foreach (Control b in row.Controls) b.Margin = Ui.Pad(0, 0, 8, 0);
+            what.Add(row);
+            col.Controls.Add(what);
+        }
+
+        void FillHelp(FlowLayoutPanel col, int w)
+        {
+            col.Controls.Add(Ui.Text("断网了怎么办", w, Theme.Muted, Ui.Pad(2, 0, 0, 8), Theme.Strong));
+            LocalState l = _l;
+            bool canOff = l != null && l.Deployed && !l.OffFlag;
+            Step(col, w, "1", "打开 Clash Verge，等 1 分钟", "代理恢复以后，网络会自己回来。",
+                Btn("打开 Clash Verge", ButtonKind.Primary, Theme.GlyphOpen, () => { if (_app != null) _app.OpenClashVerge(); }));
+            Step(col, w, "2", "还不行：关闭断网保护",
+                canOff ? "会弹管理员确认（UAC），点「是」。防火墙恢复成部署前的样子，代理断开时程序会直接用真实 IP 上网。"
+                       : l == null ? "正在检查保护状态…" : !l.Deployed ? "还没部署，断网不是 ClashGuard 造成的。" : "断网保护已经关了。",
+                canOff ? Btn("关闭断网保护…", ButtonKind.Danger, Theme.GlyphPower, () => { if (_app != null) _app.TurnOff(this); }) : null);
+            bool shortcut = File.Exists(Shell.EmergencyShortcutPath);
+            Step(col, w, "3", "这个程序打不开时", "双击桌面上的「ClashGuard 恢复网络」，在弹窗里点「是」。它不依赖托盘程序。",
+                Btn(shortcut ? "重新创建桌面快捷方式" : "在桌面创建快捷方式", ButtonKind.Secondary, Theme.GlyphLink,
+                    () => { if (_app != null) _app.CreateShortcut(true); _helpPage.Rebuild(); }));
+            string doc = Path.Combine(Paths.ExeDir, "docs", "emergency.md");
+            Step(col, w, "4", "都不行", "照着应急说明里的手动步骤做；可以先用手机热点查资料。",
+                Btn("打开应急说明", ButtonKind.Secondary, Theme.GlyphLog, () => Shell.Open(File.Exists(doc) ? doc : Paths.RepoUrl + "/blob/main/docs/emergency.md")));
+            col.Controls.Add(Ui.Text("其他问题", w, Theme.Muted, Ui.Pad(2, 12, 0, 8), Theme.Strong));
+            FillDiagnostics(col, w);
+        }
+
+        static FlatButton Btn(string text, ButtonKind kind, char glyph, Action click)
+        {
+            var b = new FlatButton(text, kind, glyph) { Margin = Padding.Empty };
+            b.Click += (s, e) => click();
+            return b;
+        }
+
+        static void Step(FlowLayoutPanel col, int w, string n, string title, string text, Control action)
+        {
+            var s = new Section(w);
+            var row = new Panel { Width = s.ContentWidth, Margin = Padding.Empty };
+            // the step number in a round badge
+            var num = new Pill(n, Theme.Accent, Theme.AccentSoft2, Theme.Strong) { AutoSize = false, Padding = Padding.Empty, Margin = Padding.Empty };
+            num.Size = Ui.Size(28, 28);
+            num.Location = Point.Empty;
+            int tx = Ui.Px(44);
+            int aw = action != null ? action.Width + Ui.Px(16) : 0;
+            var t = new Label { Text = title, AutoSize = true, Font = Theme.H2, Location = new Point(tx, Ui.Px(2)), UseMnemonic = false };
+            var d = Ui.Text(text, s.ContentWidth - tx - aw, Theme.Muted, Padding.Empty);
+            row.Controls.Add(num);
+            row.Controls.Add(t);
+            row.Controls.Add(d);
+            d.Location = new Point(tx, t.Bottom + Ui.Px(4));
+            int h = Math.Max(d.Bottom, Ui.Px(28));
+            if (action != null)
+            {
+                row.Controls.Add(action);
+                action.Location = new Point(s.ContentWidth - action.Width, Math.Max(0, (h - action.Height) / 2));
+                h = Math.Max(h, action.Bottom);
+            }
+            row.Height = h;
+            s.Add(row);
+            col.Controls.Add(s);
+        }
+
+        // ------------------------------------------------------------ 设置
+
+        public void OpenSettings()
+        {
+            if (_settingsPage == null) _settingsPage = new CardPage("设置", null) { Fill = FillSettings };
+            else _settingsPage.Rebuild();
+            Show(_settingsPage);
+        }
+
+        void FillSettings(FlowLayoutPanel col, int w)
+        {
+            var general = new Section(w, "常规");
+            bool auto = _app != null && _app.AutostartOn;
+            var autoT = new ToggleSwitch { Checked = auto };
+            autoT.Click += (s, e) => { if (_app != null) { _app.ToggleAutostart(); autoT.Checked = _app.AutostartOn; } };
+            general.Add(Setting(general.ContentWidth, "开机自动启动", "登录 Windows 后自动在托盘运行，持续检查保护和出口。", autoT, false));
+            var alertT = new ToggleSwitch { Checked = _app == null || _app.IpAlertOn };
+            alertT.Click += (s, e) => { if (_app != null) { _app.ToggleIpAlert(); alertT.Checked = _app.IpAlertOn; } };
+            general.Add(Setting(general.ContentWidth, "海外出口 IP 变了就提醒", "住宅服务商换了 IP，或者在 Clash Verge 里选了别的节点时弹通知；在「管理节点」里自己换的不提醒。", alertT, false));
+            bool shortcut = File.Exists(Shell.EmergencyShortcutPath);
+            general.Add(Setting(general.ContentWidth, "桌面「恢复网络」快捷方式",
+                (shortcut ? "已经在桌面上。" : "桌面上还没有。") + "托盘程序打不开时，双击它关闭断网保护。",
+                Btn(shortcut ? "重新创建" : "创建", ButtonKind.Secondary, Theme.GlyphLink, () => { if (_app != null) _app.CreateShortcut(true); _settingsPage.Rebuild(); }), true));
+            col.Controls.Add(general);
+
+            var deploy = new Section(w, "部署");
+            int dw = deploy.ContentWidth;
+            FlatButton wizard = Btn("打开部署向导", ButtonKind.Secondary, Theme.GlyphRocket, OpenWizard);
+            wizard.Enabled = Paths.ScriptsDir != null;
+            deploy.Add(Setting(dw, "部署向导", "换了电脑环境，或者想从头配置时用。只是加跳板、换住宅的话，用「管理节点」就行。", wizard, false));
+            bool canRestore = _app == null || _app.RestoreAvailable;
+            FlatButton restoreBtn = Btn("恢复到部署前…", ButtonKind.Danger, Theme.GlyphUndo, () => { if (_app != null) _app.ConfirmRestore(this); });
+            restoreBtn.Enabled = canRestore;
+            deploy.Add(Setting(dw, "恢复到部署前",
+                "防火墙恢复原样，删除 ClashGuard 的规则和自愈任务，Clash Verge 配置换回部署前的备份（原来用 v2rayN 的会切回去）。只想临时关掉保护，用概览里的开关就够了。" +
+                (canRestore ? "" : "\n没有找到部署前的备份。"), restoreBtn, true));
+            col.Controls.Add(deploy);
+
+            var about = new Section(w, "关于") { Margin = Padding.Empty };
+            about.Add(Ui.Text("ClashGuard " + App.Version + " · MIT 许可", about.ContentWidth, Theme.Text, Ui.Pad(0, 0, 0, 4)));
+            about.Add(Ui.Text("程序：" + Paths.ExeDir + "\n数据：" + Paths.DataDir, about.ContentWidth, Theme.Muted, Ui.Pad(0, 0, 0, 12)));
+            var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, MaximumSize = new Size(about.ContentWidth, 0), Margin = Padding.Empty };
+            row.Controls.Add(Btn("GitHub 主页", ButtonKind.Secondary, Theme.GlyphLink, () => Shell.Open(Paths.RepoUrl)));
+            row.Controls.Add(Btn("程序文件夹", ButtonKind.Ghost, Theme.GlyphFolder, () => Shell.Open(Paths.ExeDir)));
+            row.Controls.Add(Btn("数据文件夹", ButtonKind.Ghost, Theme.GlyphFolder, () => Shell.Open(Paths.DataDir)));
+            row.Controls.Add(Btn("退出 ClashGuard", ButtonKind.Ghost, Theme.GlyphCancel, () => { if (_app != null) _app.Quit(); }));
+            foreach (Control b in row.Controls) b.Margin = Ui.Pad(0, 0, 8, 0);
+            about.Add(row);
+            col.Controls.Add(about);
+        }
+
+        /// <summary>A setting: name and what it does on the left, its switch or button on the right.</summary>
+        static Panel Setting(int w, string title, string text, Control right, bool last)
+        {
+            var row = new Panel { Width = w, Margin = Padding.Empty };
+            int rw = right.Width + Ui.Px(24);
+            var t = new Label { Text = title, AutoSize = true, Font = Theme.Strong, Location = new Point(0, Ui.Px(10)), UseMnemonic = false };
+            var d = Ui.Text(text, w - rw, Theme.Muted, Padding.Empty);
+            row.Controls.Add(t);
+            row.Controls.Add(d);
+            d.Location = new Point(0, t.Bottom + Ui.Px(3));
+            int h = d.Bottom + Ui.Px(12);
+            row.Controls.Add(right);
+            right.Location = new Point(w - right.Width, (h - right.Height) / 2);
+            row.Height = h;
+            if (!last)
+                row.Paint += (s, e) => { using (var pen = new Pen(Theme.Border)) e.Graphics.DrawLine(pen, 0, row.Height - 1, row.Width, row.Height - 1); };
+            return row;
+        }
+
+        // ------------------------------------------------------------ IPSuper's result
+
+        /// <summary>What the IPSuper page showed: kept (with the IP it was for) so the overview can show it later.</summary>
+        void OnProbed(WebPage page, string json)
+        {
+            try
+            {
+                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+                Func<string, string> get = k => { object o; return d.TryGetValue(k, out o) && o != null ? o.ToString().Trim() : ""; };
+                var r = new IpSuperResult { Time = DateTime.Now, Score = get("score"), Badge = get("badge"), Threats = get("threats"), Ip = get("ip") };
+                if (r.Score.Length == 0 || r.ScoreValue < 0) return;
+                // Another IP looked up in the page is not this exit's result.
+                ExitInfo exit = _x == null ? null : _x.Overseas;
+                if (exit != null && exit.Ok && !string.IsNullOrEmpty(exit.Ip) && r.Ip != exit.Ip) return;
+                IpSuperResult.Last = r;
+                r.Save();
+                App.Log("ipsuper " + r.Score + " " + r.Badge + " threats=" + r.Threats);
+                if (_v != null) Draw();
+            }
+            catch (Exception e) { App.Log("ipsuper probe: " + e.Message); }
+        }
+
+        // ------------------------------------------------------------ layout
+
+        void Measure(out bool collapsed, out int w)
+        {
+            collapsed = ClientSize.Width < Ui.Px(940);
+            int side = collapsed ? SideNarrow : SideWide;
+            int avail = ClientSize.Width - side - Pad * 2 - SystemInformation.VerticalScrollBarWidth;
+            w = Math.Max(MinContent, Math.Min(avail, MaxContent));
+            w -= w % Ui.Px(8); // fewer rebuilds while dragging
+        }
+
+        /// <summary>Collapses or widens the side bar, rebuilds the overview when its width changes, then centers it.</summary>
+        public void LayoutNow()
+        {
+            bool collapsed;
+            int w;
+            Measure(out collapsed, out w);
+            if (!_sideDone || collapsed != _collapsed)
+            {
+                _sideDone = true;
+                _collapsed = collapsed;
+                _side.Width = collapsed ? SideNarrow : SideWide;
+                LayoutSide();
+            }
+            if (_main == null || w != _w)
+            {
+                Build(w);
+                if (_v != null) Draw();
+            }
+            Arrange();
+            var cards = _current as CardPage;
+            if (cards != null) cards.Relayout();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (_scroll == null || WindowState == FormWindowState.Minimized) return;
+            if (!Visible) { LayoutNow(); return; }
+            Arrange();
+            _relayout.Stop();
+            _relayout.Start();
+        }
+
+        void Build(int w)
+        {
+            _w = w;
+            _runShown = null;
+            bool three = w >= Ui.Px(540);      // the three scores side by side
+            bool wide = w >= Ui.Px(700);       // the two cards under them side by side
+            int colW = wide ? (w - Gap) / 2 : w;
+
+            _scroll.SuspendLayout();
+            if (_icon != null && _icon.Image != null) _icon.Image.Dispose();
+            foreach (Control c in _scroll.Controls.Cast<Control>().ToArray()) c.Dispose();
+            _scroll.Controls.Clear();
+            // A tooltip keeps every control it was given: start a new one with the new page.
+            if (_pageTips != null) _pageTips.Dispose();
+            _pageTips = new ToolTip { InitialDelay = 400 };
+            _scroll.AutoScrollPosition = Point.Empty;
+
+            _main = Column();
 
             // Shown only when antivirus is boxing the exe in (see TrayApp.Restricted).
-            _banner = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = Padding.Empty, Visible = false };
+            _banner = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = Ui.Pad(0, 0, 0, 8), Visible = false };
             var bannerText = new Callout(w);
             bannerText.Set(Mark.Warn, TrayApp.RestrictedText);
             bannerText.Margin = Ui.Pad(0, 0, 0, 4);
-            var bannerLink = new FlatButton("打开 ClashGuard 所在文件夹", ButtonKind.Ghost, Theme.GlyphFolder) { Margin = Ui.Pad(0, 0, 0, 8) };
+            var bannerLink = new FlatButton("打开 ClashGuard 所在文件夹", ButtonKind.Ghost, Theme.GlyphFolder) { Margin = Padding.Empty };
             bannerLink.Click += (s, e) => Shell.Open(Paths.ExeDir);
             _banner.Controls.Add(bannerText);
             _banner.Controls.Add(bannerLink);
-            root.Controls.Add(_banner);
+            _main.Controls.Add(_banner);
 
             // Shown when the overseas exit IP changed without a switch in 管理节点, until dismissed.
-            _notice = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = Padding.Empty, Visible = false };
+            _notice = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = Ui.Pad(0, 0, 0, 8), Visible = false };
             _noticeText = new Callout(w) { Margin = Ui.Pad(0, 0, 0, 4) };
-            var noticeRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 0, 0, 8) };
+            var noticeRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty };
             var noticeOk = new FlatButton("知道了", ButtonKind.Ghost, Theme.GlyphCheck) { Margin = Ui.Pad(0, 0, 4, 0) };
             noticeOk.Click += (s, e) => { if (_app != null) _app.DismissExitNotice(); };
             var noticeNodes = new FlatButton("打开管理节点", ButtonKind.Ghost, Theme.GlyphSwitch) { Margin = Padding.Empty };
-            noticeNodes.Click += (s, e) => { if (_app != null) _app.ShowNodes(); };
+            noticeNodes.Click += (s, e) => OpenNodes();
             noticeRow.Controls.Add(noticeOk);
             noticeRow.Controls.Add(noticeNodes);
             _notice.Controls.Add(_noticeText);
             _notice.Controls.Add(noticeRow);
-            root.Controls.Add(_notice);
+            _main.Controls.Add(_notice);
 
-            // 1. the verdict: shield, headline, what to do
-            _hero = new Card { Width = w, Padding = Ui.Pad(16, 16, 16, 16) };
-            _icon = new PictureBox { Size = Ui.Size(48, 48), SizeMode = PictureBoxSizeMode.Zoom, Location = new Point(Ui.Px(16), Ui.Px(16)), BackColor = Color.Transparent };
-            int tx = Ui.Px(16 + 48 + 14), tw = w - tx - Ui.Px(16);
-            _headline = new Label { AutoSize = true, Font = Theme.Title, Location = new Point(tx, Ui.Px(14)), MaximumSize = new Size(tw, 0), BackColor = Color.Transparent };
-            _advice = new Label { AutoSize = true, ForeColor = Theme.Muted, MaximumSize = new Size(tw, 0), BackColor = Color.Transparent, UseMnemonic = false };
+            // the verdict, with 隐藏 IP / 立即检查 and when it was checked (laid out in LayoutHero once the text is known)
+            _hero = new HeroCard { Width = w, Height = Ui.Px(100), Margin = new Padding(0, 0, 0, Gap) };
+            _icon = new PictureBox { Size = Ui.Size(52, 52), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Transparent };
+            _headline = new Label { AutoSize = true, Font = Theme.Title, BackColor = Color.Transparent, UseMnemonic = false };
+            _advice = new Label { AutoSize = true, ForeColor = Theme.Text2, BackColor = Color.Transparent, UseMnemonic = false };
+            _checked = new Label { AutoSize = true, ForeColor = Theme.Muted, Font = Theme.Small, BackColor = Color.Transparent };
+            _refresh = new FlatButton("立即检查", ButtonKind.Ghost, Theme.GlyphRefresh) { Margin = Padding.Empty };
+            _refresh.Click += (s, e) => { if (_app != null) _app.RefreshNow(); };
+            _hide = new FlatButton(_hideIps ? "显示 IP" : "隐藏 IP", ButtonKind.Ghost, _hideIps ? Theme.GlyphView : Theme.GlyphHide) { Margin = Padding.Empty };
+            _hide.Click += (s, e) => ToggleHideIps();
+            _pageTips.SetToolTip(_hide, "把界面上的 IP 打码，方便截图");
             _hero.Controls.Add(_icon);
             _hero.Controls.Add(_headline);
             _hero.Controls.Add(_advice);
-            root.Controls.Add(_hero);
+            _hero.Controls.Add(_checked);
+            _hero.Controls.Add(_hide);
+            _hero.Controls.Add(_refresh);
+            _main.Controls.Add(_hero);
 
-            // 2. the protection switch
-            var prot = new Section(w);
-            _protRow = new Panel { Width = prot.ContentWidth, Margin = Padding.Empty };
+            // the three sites' scores, IPSuper first; each opens its site's page
+            int per = three ? 3 : 1;
+            int tw = (w - Gap * (per - 1)) / per;
+            var figures = new FlowLayoutPanel
+            {
+                AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true,
+                MaximumSize = new Size(w, 0), Margin = Padding.Empty,
+            };
+            _kSuper = SiteTile(SiteSuper, "IPSuper 安全分", tw, "查看报告");
+            _kSuper.BorderColor = Theme.Mix(Theme.Accent, Color.White, 0.7f);
+            _kSuper.HigherIsBetter = true;
+            _kPure = SiteTile(SitePure, "IPPure 纯净度", tw, "打开");
+            _kTrust = SiteTile(SiteCoffee, "Claude 信任评分", tw, "打开");
+            _kTrust.HigherIsBetter = true;
+            StatTile[] tiles = { _kSuper, _kPure, _kTrust };
+            for (int i = 0; i < tiles.Length; i++)
+            {
+                tiles[i].Margin = new Padding(0, 0, i % per == per - 1 ? 0 : Gap, Gap);
+                figures.Controls.Add(tiles[i]);
+            }
+            _pageTips.SetToolTip(_kSuper, "IPSuper 综合安全分：汇总多个 IP 库加权得出，0-100，越大越好（80 以上安全，50 以下危险）。它的查询接口有防机器人校验，程序不直接调：点开在右边打开它的页面（自动查当前出口），这里会记下结果");
+            _pageTips.SetToolTip(_kPure, "IPPure 风险系数：0-100，越小越干净（my.ippure.com 公开接口）。点开在右边看 ippure.com");
+            _pageTips.SetToolTip(_kTrust, "ip.net.coffee 的 Claude 信任评分：0-100，越大越可信，也查 VPN、代理、Tor、滥用记录。点开在右边看它的 Claude 检测页");
+            _main.Controls.Add(figures);
+
+            // what each site sees
+            int lw = LabelWidth(new[] { "海外网站", "国内网站", "海外 UDP" }, Theme.Body, new[] { "IPPure · ip-api", "Cloudflare" }, Theme.Small);
+            _exitCard = new Section(colW, "各网站看到的出口") { Margin = Padding.Empty };
+            int cw = _exitCard.ContentWidth;
+            _rOverseas = Row(_exitCard, cw, lw, "海外网站", "Cloudflare");
+            _rClaude = Row(_exitCard, cw, lw, "Claude", "claude.ai");
+            _rType = Row(_exitCard, cw, lw, "IP 类型", "IPPure · ip-api");
+            _rUdp = Row(_exitCard, cw, lw, "海外 UDP", "STUN");
+            _rDomestic = Row(_exitCard, cw, lw, "国内网站", "ipip.net");
+            _rDomestic.Last = true;
+            _pageTips.SetToolTip(_rType, "住宅还是机房：IPPure 和 ip-api.com 各查一次。原生 IP = 注册地和所在国家一致；广播 IP = 从别的地区宣告过来的");
+            _pageTips.SetToolTip(_rUdp, "海外 STUN 服务器看到的地址：WebRTC、QUIC 走的就是 UDP");
+
+            // the protection switch, what keeps it running, the last test run
+            _protCard = new Section(colW) { Margin = Padding.Empty };
+            int pw = _protCard.ContentWidth;
+            _protRow = new Panel { Width = pw, Margin = Padding.Empty };
             _protTitle = new Label { Text = "断网保护", AutoSize = true, Font = Theme.H2, Location = new Point(0, 0) };
-            _protText = new Label { AutoSize = true, ForeColor = Theme.Muted, MaximumSize = new Size(prot.ContentWidth - Ui.Px(120), 0), UseMnemonic = false };
+            _protText = new Label { AutoSize = true, ForeColor = Theme.Muted, MaximumSize = new Size(pw - Ui.Px(64), 0), UseMnemonic = false };
             _toggle = new ToggleSwitch();
-            _toggle.Click += (s, e) => _app.ToggleProtection(this);
+            _toggle.Click += (s, e) => { if (_app != null) _app.ToggleProtection(this); };
             _deploy = new FlatButton("开始部署", ButtonKind.Primary, Theme.GlyphPlay) { Visible = false, Margin = Padding.Empty };
-            _deploy.Click += (s, e) => _app.ToggleProtection(this);
+            _deploy.Click += (s, e) => { if (_app != null) _app.ToggleProtection(this); };
             _protRow.Controls.Add(_protTitle);
             _protRow.Controls.Add(_protText);
             _protRow.Controls.Add(_toggle);
             _protRow.Controls.Add(_deploy);
-            prot.Add(_protRow);
-            root.Controls.Add(prot);
-
-            // 3. exit IPs, and what keeps protection running
-            _refresh = new FlatButton("立即检查", ButtonKind.Ghost, Theme.GlyphRefresh) { Margin = Padding.Empty };
-            _refresh.Click += (s, e) => _app.RefreshNow();
-            _checked = new Label { AutoSize = true, ForeColor = Theme.Faint, Font = Theme.Small };
-            var states = new Section(w, "状态", null, _checked, _refresh);
-            _overseas = AddRow(states, "海外网站看到");
-            _domestic = AddRow(states, "国内网站看到");
+            _protCard.Add(_protRow);
+            _protCard.Add(Divider(pw));
             _states = new StatusLine[StateRows.Length];
-            for (int i = 0; i < StateRows.Length; i++) _states[i] = AddRow(states, StateRows[i]);
-            root.Controls.Add(states);
+            int slw = LabelWidth(StateRows, Theme.Body, new string[0], Theme.Small);
+            for (int i = 0; i < StateRows.Length; i++) _states[i] = AddRow(_protCard, StateRows[i], slw);
+            _protCard.Add(Divider(pw));
 
-            // 5. every feature, labelled
-            root.Controls.Add(new Label { Text = "功能", AutoSize = true, Font = Theme.Strong, ForeColor = Theme.Muted, Margin = Ui.Pad(4, 2, 0, 8) });
-            var tiles = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, MaximumSize = new Size(w + Ui.Px(8), 0), Margin = Padding.Empty };
-            int tw2 = (w - Ui.Px(8)) / 2;
-            tiles.Controls.Add(Tile(Theme.GlyphSwitch, "管理节点", "换住宅、加跳板、切换线路", tw2, () => _app.ShowNodes()));
-            _tileAcceptance = Tile(Theme.GlyphTasks, "运行验收 1-8", "检查保护是否到位，不断网", tw2, () => _app.RunAcceptance(this));
-            tiles.Controls.Add(_tileAcceptance);
-            tiles.Controls.Add(Tile(Theme.GlyphSettings, "部署向导", "第一次使用，或重新部署", tw2, () => _app.ShowWizard()));
-            tiles.Controls.Add(Tile(Theme.GlyphOpen, "打开 Clash Verge", "看节点延迟、连接和日志", tw2, () => _app.OpenClashVerge()));
-            tiles.Controls.Add(Tile(Theme.GlyphPackage, "导出诊断包", "出问题时发给别人看，已脱敏", tw2, () => _app.ExportDiagnostics(this)));
-            var help = Tile(Theme.GlyphHelp, "断网了怎么办？", "按步骤恢复上网", tw2, () => _app.ShowOfflineHelp(this));
-            help.Tint = Theme.Warn;
-            tiles.Controls.Add(help);
-            root.Controls.Add(tiles);
+            var runHead = new Panel { Width = pw, Height = Ui.Px(32), Margin = Ui.Pad(0, 0, 0, 6) };
+            runHead.Controls.Add(new Label { Text = "最近一次验收", AutoSize = true, Font = Theme.Strong, Location = new Point(0, Ui.Px(7)) });
+            _runTest = new FlatButton("运行验收", ButtonKind.Secondary, Theme.GlyphTasks) { Margin = Padding.Empty };
+            _runTest.Click += (s, e) => OpenAcceptance();
+            _pageTips.SetToolTip(_runTest, "检查保护是否到位（1-8、12 项）：不断网，约 1 分钟");
+            _runLog = new FlatButton("看日志", ButtonKind.Ghost, Theme.GlyphLog) { Margin = Padding.Empty, Visible = false };
+            _runLog.Click += (s, e) =>
+            {
+                LastRun r = LastRun.Read();
+                if (r != null) Shell.Open(r.LogPath);
+            };
+            _runTest.Location = new Point(pw - _runTest.Width, (runHead.Height - _runTest.Height) / 2);
+            _runLog.Location = new Point(_runTest.Left - Ui.Px(4) - _runLog.Width, _runTest.Top);
+            runHead.Controls.Add(_runTest);
+            runHead.Controls.Add(_runLog);
+            _runBox = Column();
+            _protCard.Add(runHead, _runBox);
 
-            // 6. footer: the rest (restore, autostart, shortcut, about, quit)
-            var foot = new Panel { Width = w, Height = Ui.Px(34), Margin = Ui.Pad(0, 0, 0, 0) };
-            var more = new FlatButton("更多", ButtonKind.Ghost, Theme.GlyphMore) { Location = new Point(0, 0) };
-            more.Click += (s, e) => _app.ShowMoreMenu(more);
-            var ver = new Label { Text = "ClashGuard " + App.Version, AutoSize = true, ForeColor = Theme.Faint, Font = Theme.Small };
-            foot.Controls.Add(more);
-            foot.Controls.Add(ver);
-            ver.Location = new Point(w - ver.PreferredWidth, (foot.Height - ver.PreferredHeight) / 2);
-            root.Controls.Add(foot);
+            _sideBySide = wide;
+            if (wide)
+            {
+                var cols = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty };
+                _exitCard.Margin = new Padding(0, 0, Gap, 0);
+                cols.Controls.Add(_exitCard);
+                cols.Controls.Add(_protCard);
+                _main.Controls.Add(cols);
+            }
+            else
+            {
+                _protCard.Margin = new Padding(0, 0, 0, Gap);
+                _main.Controls.Add(_protCard);
+                _main.Controls.Add(_exitCard);
+            }
 
-            _scroll.Controls.Add(root);
-            Controls.Add(_scroll);
-            FitToScreen();
+            _scroll.Controls.Add(_main);
+            _scroll.ResumeLayout(true);
         }
 
-        /// <summary>For previews: pretend the screen's working area is this tall.</summary>
-        public static int TestScreenHeight;
-
-        /// <summary>Sizes the window to the content, capped at the screen height (the content then scrolls).</summary>
-        void FitToScreen()
+        StatTile SiteTile(WebSite site, string label, int width, string link)
         {
-            Size content = _root.GetPreferredSize(Size.Empty);
-            int cw = _root.Left + content.Width + Ui.Px(14);
-            int ch = _root.Top + content.Height + Ui.Px(10);
-            Rectangle wa = (IsHandleCreated ? Screen.FromControl(this) : Screen.PrimaryScreen).WorkingArea;
-            int screenH = TestScreenHeight > 0 ? TestScreenHeight : wa.Height;
-            int chrome = Height - ClientSize.Height;
-            int maxH = Math.Max(Ui.Px(240), screenH - Ui.Px(24) - chrome);
-            bool scroll = ch > maxH;
-            var size = new Size(cw + (scroll ? SystemInformation.VerticalScrollBarWidth : 0), Math.Min(ch, maxH));
-            if (ClientSize != size) ClientSize = size;
-        }
-
-        static ActionTile Tile(char glyph, string title, string desc, int width, Action click)
-        {
-            var t = new ActionTile(glyph, title, desc, width);
-            t.Click += (s, e) => click();
+            var t = new StatTile(site.Glyph, label, width) { Tint = site.Tint, Link = link };
+            t.Click += (s, e) => OpenSite(site.Key);
             return t;
         }
 
-        /// <summary>One label / value row in a section.</summary>
-        static StatusLine AddRow(Section s, string label)
+        static FlowLayoutPanel Column()
         {
-            int lw = Ui.Px(118);
-            var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 3, 0, 3) };
+            return new FlowLayoutPanel
+            {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown,
+                WrapContents = false, Margin = Padding.Empty,
+            };
+        }
+
+        /// <summary>Centers the overview in the area right of the side bar.</summary>
+        void Arrange()
+        {
+            if (_main == null) return;
+            int avail = _scroll.Width - Pad * 2 - SystemInformation.VerticalScrollBarWidth;
+            int x = Pad + Math.Max(0, (avail - _w) / 2);
+            Point o = _scroll.AutoScrollPosition;
+            _main.Location = new Point(o.X + x, o.Y + Pad);
+        }
+
+        /// <summary>
+        /// Side by side, the two cards under the scores end on the same line: the shorter one
+        /// grows to the taller one's height (again whenever what they show changes).
+        /// </summary>
+        void Balance()
+        {
+            if (!_sideBySide || _exitCard == null) return;
+            var free = new Size(_exitCard.Width, 0);
+            _exitCard.MinimumSize = free;
+            _protCard.MinimumSize = free;
+            int h = Math.Max(_exitCard.GetPreferredSize(Size.Empty).Height, _protCard.GetPreferredSize(Size.Empty).Height);
+            _exitCard.MinimumSize = new Size(free.Width, h);
+            _protCard.MinimumSize = new Size(free.Width, h);
+        }
+
+        /// <summary>The label column for rows: the widest label in its font, and some room after it.</summary>
+        static int LabelWidth(IEnumerable<string> labels, Font font, IEnumerable<string> small, Font smallFont)
+        {
+            int w = 0;
+            foreach (string t in labels) w = Math.Max(w, TextRenderer.MeasureText(t, font).Width);
+            foreach (string t in small) w = Math.Max(w, TextRenderer.MeasureText(t, smallFont).Width);
+            return w + Ui.Px(20);
+        }
+
+        static SourceRow Row(Section s, int width, int labelWidth, string what, string source)
+        {
+            var r = new SourceRow(width, what, source, labelWidth);
+            s.Add(r);
+            return r;
+        }
+
+        /// <summary>One label / value row in a section.</summary>
+        static StatusLine AddRow(Section s, string label, int lw)
+        {
+            var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 4, 0, 4) };
             row.Controls.Add(new Label { Text = label, AutoSize = false, Width = lw, Height = Ui.Px(20), ForeColor = Theme.Muted, Margin = Padding.Empty, TextAlign = ContentAlignment.TopLeft });
             var v = new StatusLine(s.ContentWidth - lw) { AutoHide = false, Margin = Padding.Empty };
             v.Set(Mark.Wait, "检查中…");
@@ -181,15 +942,99 @@ namespace ClashGuard
             return v;
         }
 
+        /// <summary>A thin line between the parts of a card.</summary>
+        static Panel Divider(int width)
+        {
+            return new Panel { Width = width, Height = 1, BackColor = Theme.Border, Margin = Ui.Pad(0, 12, 0, 12) };
+        }
+
+        // ------------------------------------------------------------ window
+
+        /// <summary>Shows the window where it was last time (or centered), maximized if it was.</summary>
+        public void ShowRestored()
+        {
+            bool max = false;
+            try
+            {
+                string[] p = File.Exists(BoundsPath) ? File.ReadAllText(BoundsPath).Split(' ') : new string[0];
+                int x, y, w, h;
+                if (p.Length >= 5 && int.TryParse(p[0], out x) && int.TryParse(p[1], out y) && int.TryParse(p[2], out w) && int.TryParse(p[3], out h))
+                {
+                    var r = new Rectangle(x, y, Math.Max(w, MinimumSize.Width), Math.Max(h, MinimumSize.Height));
+                    // Only where a screen still is (a monitor may be gone): its title bar must be reachable.
+                    var grip = new Rectangle(r.X + Ui.Px(40), r.Y, Math.Max(1, r.Width - Ui.Px(80)), Ui.Px(30));
+                    if (Screen.AllScreens.Any(sc => sc.WorkingArea.IntersectsWith(grip)))
+                    {
+                        Bounds = r;
+                        max = p[4] == "1";
+                    }
+                    else Center();
+                }
+                else Center();
+            }
+            catch { Center(); }
+            Show();
+            if (max) WindowState = FormWindowState.Maximized;
+        }
+
+        void Center()
+        {
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            Location = new Point(wa.Left + (wa.Width - Width) / 2, wa.Top + (wa.Height - Height) / 2);
+        }
+
+        void SaveBounds()
+        {
+            if (!IsHandleCreated || WindowState == FormWindowState.Minimized) return;
+            Rectangle b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            try
+            {
+                File.WriteAllText(BoundsPath, b.X + " " + b.Y + " " + b.Width + " " + b.Height + " " +
+                                              (WindowState == FormWindowState.Maximized ? "1" : "0"));
+            }
+            catch { }
+        }
+
+        FormWindowState _lastState = FormWindowState.Normal;
+
+        protected override void OnResizeEnd(EventArgs e)
+        {
+            base.OnResizeEnd(e);
+            SaveBounds();
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            if (WindowState != _lastState)
+            {
+                _lastState = WindowState;
+                if (Visible) SaveBounds();
+            }
+        }
+
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
             ActiveControl = null; // the switch would otherwise open with a focus ring
         }
 
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            // A web page's browser takes a lot of memory: free it while the window is hidden.
+            if (!Visible) foreach (WebPage p in _webPages.Values) p.Unload();
+            else
+            {
+                var web = _current as WebPage;
+                if (web != null) web.Load();
+            }
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            // Closing the panel only hides it; the tray keeps running.
+            SaveBounds();
+            // Closing the window only hides it; the tray keeps running (and so does a script run).
             if (e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
@@ -199,55 +1044,161 @@ namespace ClashGuard
             base.OnFormClosing(e);
         }
 
-        public void PlaceNearTray()
+        protected override void Dispose(bool disposing)
         {
-            PerformLayout();
-            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-            Location = new Point(wa.Right - Width - Ui.Px(12), wa.Bottom - Height - Ui.Px(12));
+            if (disposing)
+            {
+                _relayout.Dispose();
+                _tips.Dispose();
+                if (_pageTips != null) _pageTips.Dispose();
+                if (_logo != null && _logo.Image != null) _logo.Image.Dispose();
+            }
+            base.Dispose(disposing);
         }
 
-        protected override void OnSizeChanged(EventArgs e)
+        void ToggleHideIps()
         {
-            base.OnSizeChanged(e);
-            // AutoSize grows the panel after it is placed (banner, long values): keep it on screen.
-            if (!Visible) return;
-            Rectangle wa = Screen.FromControl(this).WorkingArea;
-            int x = Math.Min(Left, wa.Right - Width - Ui.Px(12));
-            int y = Math.Min(Top, wa.Bottom - Height - Ui.Px(12));
-            if (x != Left || y != Top) Location = new Point(Math.Max(wa.Left, x), Math.Max(wa.Top, y));
+            _hideIps = !_hideIps;
+            try
+            {
+                if (_hideIps) File.WriteAllText(HideIpsPath, "");
+                else File.Delete(HideIpsPath);
+            }
+            catch { }
+            ShowHideButton();
+            _runShown = null;
+            if (_v != null) Draw();
         }
+
+        void ShowHideButton()
+        {
+            _hide.Text = _hideIps ? "显示 IP" : "隐藏 IP";
+            _hide.Glyph = _hideIps ? Theme.GlyphView : Theme.GlyphHide;
+        }
+
+        /// <summary>For previews: mask the IPs without touching the saved setting.</summary>
+        public void PreviewHideIps(bool on)
+        {
+            _hideIps = on;
+            ShowHideButton();
+            _runShown = null;
+        }
+
+        /// <summary>Text as shown: with the IPs masked while 「隐藏 IP」 is on (for screenshots).</summary>
+        string M(string s) { return _hideIps ? Redactor.MaskIps(s) : s; }
+
+        // ------------------------------------------------------------ state
 
         public void Render(LocalState l, ExitState x, Verdict v, bool busy, bool restricted, string exitNotice = null)
         {
-            SuspendLayout();
-            _banner.Visible = restricted;
-            bool notice = !string.IsNullOrEmpty(exitNotice); // (Visible reads false until the window is shown)
-            _notice.Visible = notice;
-            if (notice) _noticeText.Set(Mark.Warn, exitNotice);
+            _l = l; _x = x; _v = v; _busy = busy; _restricted = restricted; _exitNotice = exitNotice;
+            Draw();
+        }
 
-            // verdict
+        void Draw()
+        {
+            LocalState l = _l;
+            ExitState x = _x;
+            Verdict v = _v;
+            bool busy = _busy;
+            _scroll.SuspendLayout();
+            _banner.Visible = _restricted;
+            bool notice = !string.IsNullOrEmpty(_exitNotice); // (Visible reads false until the window is shown)
+            _notice.Visible = notice;
+            if (notice) _noticeText.Set(Mark.Warn, M(_exitNotice));
+
+            _refresh.Enabled = !busy;
+            _checked.Text = busy ? "正在检查…" : x != null ? "上次检查 " + x.Time.ToString("HH:mm:ss") : "";
+            DrawHero(v);
+
+            // the three sites' scores
+            DrawSuper(x);
+            DrawPure(x, busy);
+            DrawTrust(x, busy);
+
+            // what each site sees
+            SetOverseasRow(x, busy);
+            SetClaudeRow(x, busy);
+            SetTypeRow(x, busy);
+            SetUdpRow(x, busy);
+            SetExit(_rDomestic, x == null ? null : x.Domestic, busy, false);
+
+            DrawProtection(l);
+            ShowWizardNav();
+
+            // runtime
+            if (l != null)
+            {
+                _states[0].Set(l.TunUp ? Mark.Ok : Mark.Fail, l.TunUp ? "已连接（Meta）" : "未连接");
+                _states[1].Set(!l.ServiceInstalled ? Mark.Fail : l.ServiceRunning ? Mark.Ok : Mark.Fail,
+                    !l.ServiceInstalled ? "未安装" : l.ServiceRunning ? "运行中" : "已停止");
+                Mark wm;
+                string wt = Watchdog(l, out wm);
+                _states[2].Set(wm, wt);
+            }
+            _runTest.Enabled = Paths.ScriptsDir != null;
+            DrawLastRun();
+            _scroll.ResumeLayout(true);
+            Balance();
+            Arrange();
+        }
+
+        void DrawHero(Verdict v)
+        {
             Color soft, edge;
             switch (v.Severity)
             {
-                case Severity.Good: case Severity.Info: soft = Theme.GoodSoft; edge = Theme.GoodSoft2; break;
-                case Severity.Warn: soft = Theme.WarnSoft; edge = Theme.WarnSoft2; break;
-                case Severity.Bad: soft = Theme.BadSoft; edge = Theme.BadSoft2; break;
-                default: soft = Theme.Surface; edge = Theme.Border; break;
+                case Severity.Good: case Severity.Info: soft = Theme.GoodSoft2; edge = Theme.Mix(Theme.GoodSoft2, Theme.Good, 0.25f); break;
+                case Severity.Warn: soft = Theme.WarnSoft2; edge = Theme.Mix(Theme.WarnSoft2, Theme.Warn, 0.3f); break;
+                case Severity.Bad: soft = Theme.BadSoft2; edge = Theme.Mix(Theme.BadSoft2, Theme.Bad, 0.3f); break;
+                default: soft = Theme.Hover; edge = Theme.Border; break;
             }
-            _hero.BackColor = soft;
+            _hero.Tint = soft;
             _hero.BorderColor = edge;
             Image old = _icon.Image;
-            _icon.Image = TrayApp.BitmapFor(v, Ui.Px(48));
+            _icon.Image = TrayApp.BitmapFor(v, Ui.Px(52));
             if (old != null) old.Dispose();
             _headline.Text = v.Headline;
             Color hc = TrayApp.ColorFor(v);
             _headline.ForeColor = hc == SystemColors.ControlText ? Theme.Text : hc;
-            _advice.Text = v.Advice;
-            _advice.Location = new Point(_headline.Left, _headline.Bottom + Ui.Px(4));
-            _hero.Height = Math.Max(_icon.Bottom, _advice.Bottom) + Ui.Px(16);
-            _hero.Invalidate();
+            _advice.Text = M(v.Advice);
+            LayoutHero();
+            _hero.Invalidate(true);
+        }
 
-            // protection
+        void LayoutHero()
+        {
+            int w = _hero.Width, p = Ui.Px(22);
+            _icon.Location = new Point(p, p);
+            int tx = _icon.Right + Ui.Px(18);
+            bool side = w >= Ui.Px(640); // buttons on the right; below the text when narrow
+            int bw = _hide.Width + Ui.Px(4) + _refresh.Width;
+            int tw = side ? w - tx - bw - p - Ui.Px(12) : w - tx - p;
+            _headline.MaximumSize = new Size(tw, 0);
+            _advice.MaximumSize = new Size(tw, 0);
+            _headline.Location = new Point(tx, p - Ui.Px(3));
+            _advice.Location = new Point(tx, _headline.Bottom + Ui.Px(6));
+            int bottom = Math.Max(_icon.Bottom, _advice.Bottom);
+            if (side)
+            {
+                // the buttons top right, when it was checked under them (lined up with the text in the button)
+                _refresh.Location = new Point(w - p + Ui.Px(8) - _refresh.Width, p - Ui.Px(6));
+                _hide.Location = new Point(_refresh.Left - Ui.Px(4) - _hide.Width, _refresh.Top);
+                _checked.Location = new Point(_refresh.Right - Ui.Px(14) - _checked.PreferredWidth, _refresh.Bottom + Ui.Px(2));
+                bottom = Math.Max(bottom, _checked.Bottom);
+            }
+            else
+            {
+                _hide.Location = new Point(tx - Ui.Px(14), bottom + Ui.Px(8));
+                _refresh.Location = new Point(_hide.Right + Ui.Px(4), _hide.Top);
+                _checked.Location = new Point(_refresh.Right + Ui.Px(6), _refresh.Top + (_refresh.Height - _checked.PreferredHeight) / 2);
+                bottom = _refresh.Bottom - Ui.Px(6);
+            }
+            _hero.Height = bottom + p;
+        }
+
+        void DrawProtection(LocalState l)
+        {
             bool deployed = l != null && l.Deployed;
             bool on = deployed && !l.OffFlag && l.FirewallBlock;
             _protText.Text = l == null ? "正在检查…" :
@@ -263,39 +1214,226 @@ namespace ClashGuard
             _toggle.Enabled = l != null && (on ? l.Deployed : Paths.ScriptsDir != null);
             _deploy.Visible = showDeploy;
             _deploy.Enabled = Paths.ScriptsDir != null;
-            _protText.Location = new Point(0, _protTitle.Bottom + Ui.Px(4));
             Control right = showDeploy ? (Control)_deploy : _toggle;
+            _protText.MaximumSize = new Size(Math.Max(Ui.Px(120), _protRow.Width - right.Width - Ui.Px(20)), 0);
+            _protText.Location = new Point(0, _protTitle.Bottom + Ui.Px(4));
             int h = Math.Max(_protText.Bottom, right.Height);
             right.Location = new Point(_protRow.Width - right.Width, Math.Max(0, (h - right.Height) / 2));
             _protRow.Height = h + Ui.Px(2);
-
-            // exits
-            SetExit(_domestic, x == null ? null : x.Domestic, busy, false);
-            SetExit(_overseas, x == null ? null : x.Overseas, busy, x != null && Probe.IsLeak(x));
-            _refresh.Enabled = !busy;
-
-            // runtime
-            if (l != null)
-            {
-                _states[0].Set(l.TunUp ? Mark.Ok : Mark.Fail, l.TunUp ? "已连接（Meta）" : "未连接");
-                _states[1].Set(!l.ServiceInstalled ? Mark.Fail : l.ServiceRunning ? Mark.Ok : Mark.Fail,
-                    !l.ServiceInstalled ? "未安装" : l.ServiceRunning ? "运行中" : "已停止");
-                Mark wm;
-                string wt = Watchdog(l, out wm);
-                _states[2].Set(wm, wt);
-                _checked.Text = "上次检查 " + l.Time.ToString("HH:mm:ss");
-                _checked.Location = new Point(_refresh.Left - Ui.Px(6) - _checked.PreferredWidth, (_checked.Parent.Height - _checked.PreferredHeight) / 2);
-            }
-            _tileAcceptance.Enabled = Paths.ScriptsDir != null;
-            ResumeLayout(true);
-            FitToScreen();
         }
 
-        static void SetExit(StatusLine line, ExitInfo e, bool busy, bool leak)
+        // ------------------------------------------------------------ the figures
+
+        static Color ScoreColor(int score) { return score < 30 ? Theme.Good : score < IpPure.RiskyScore ? Theme.Warn : Theme.Bad; }
+
+        static Color TrustColor(int score) { return score >= 50 ? Theme.Good : score >= 25 ? Theme.Warn : Theme.Bad; }
+
+        /// <summary>Why there is nothing to show yet, for a figure that needs the overseas exit.</summary>
+        static string Pending(ExitState x, bool busy)
         {
-            if (e == null) { line.Set(Mark.Wait, busy ? "检查中…" : "—"); return; }
-            if (!e.Ok) { line.Set(Mark.Fail, "连不上（" + e.Error + "）"); return; }
-            line.Set(leak ? Mark.Fail : Mark.Ok, e.Ip + (string.IsNullOrEmpty(e.Where) ? "" : " · " + e.Where));
+            if (x == null || x.Overseas == null) return busy ? "检查中…" : "等待检查";
+            if (!x.Overseas.Ok) return "海外出口连不上";
+            if (Probe.IsLeak(x)) return "出口泄漏时不查";
+            return busy ? "检查中…" : "还没查到";
+        }
+
+        static string When(DateTime t)
+        {
+            TimeSpan ago = DateTime.Now - t;
+            return ago.TotalMinutes < 1 ? "刚刚" : t.Date == DateTime.Today ? "今天 " + t.ToString("HH:mm") : t.ToString("MM-dd HH:mm");
+        }
+
+        /// <summary>IPSuper's score, as its page showed it last for the exit in use now.</summary>
+        void DrawSuper(ExitState x)
+        {
+            IpSuperResult r = IpSuperResult.Last;
+            bool current = r != null && x != null && x.Overseas != null && x.Overseas.Ok && r.Ip == x.Overseas.Ip;
+            if (!current)
+            {
+                _kSuper.Set("去查询", Theme.Accent, r == null ? "点开就查当前出口" : "出口换过了，点开重新查");
+                return;
+            }
+            var parts = new List<string>();
+            if (r.Badge.Length > 0) parts.Add(r.Badge);
+            if (r.Threats.Length > 0) parts.Add("威胁 " + r.Threats);
+            parts.Add(When(r.Time) + " 查的");
+            _kSuper.Set(r.Score, r.Color, string.Join(" · ", parts), "/ 100", r.ScoreValue);
+        }
+
+        void DrawPure(ExitState x, bool busy)
+        {
+            IpPure p = Probe.CurrentPure(x);
+            if (p == null) { _kPure.Set("—", Theme.Faint, Pending(x, busy)); return; }
+            if (!p.Ok) { _kPure.Set("—", Theme.Faint, "IPPure 查不到（" + p.Error + "）"); return; }
+            if (p.Score < 0) { _kPure.Set("—", Theme.Faint, "IPPure 不给这个 IP 打分（IPv6）"); return; }
+            _kPure.Set(p.Score.ToString(), ScoreColor(p.Score),
+                "风险系数 · " + p.ScoreWord + (p.Ip != p.ForIp ? " · 它看到的 IP 不同" : ""), "/ 100", p.Score);
+        }
+
+        void DrawTrust(ExitState x, bool busy)
+        {
+            IpTrust t = Probe.CurrentTrust(x);
+            if (t == null) { _kTrust.Set("—", Theme.Faint, Pending(x, busy)); return; }
+            if (!t.Ok) { _kTrust.Set("—", Theme.Faint, "查不到（" + t.Error + "）"); return; }
+            if (t.Score < 0) { _kTrust.Set("—", Theme.Faint, "ip.net.coffee 没给这个 IP 评分"); return; }
+            List<string> flags = t.Flags;
+            _kTrust.Set(t.Score.ToString(), TrustColor(t.Score),
+                t.ScoreWord + " · " + (flags.Count > 0 ? "标记为 " + string.Join("、", flags) : "没有 VPN、代理、滥用记录"), "/ 100", t.Score);
+        }
+
+        // ------------------------------------------------------------ the rows
+
+        void SetExit(SourceRow row, ExitInfo e, bool busy, bool leak)
+        {
+            if (e == null) { row.Set(Mark.Wait, busy ? "检查中…" : "—"); return; }
+            if (!e.Ok) { row.Set(Mark.Fail, "连不上（" + e.Error + "）"); return; }
+            row.Set(leak ? Mark.Fail : Mark.Ok, M(e.Ip) + (string.IsNullOrEmpty(e.Where) ? "" : " · " + e.Where));
+        }
+
+        /// <summary>The overseas exit, with where it is and whose network (IPPure, else ip-api.com) under it.</summary>
+        void SetOverseasRow(ExitState x, bool busy)
+        {
+            ExitInfo e = x == null ? null : x.Overseas;
+            bool leak = x != null && Probe.IsLeak(x);
+            SetExit(_rOverseas, e, busy, leak);
+            if (e == null || !e.Ok || leak) return;
+            var where = new List<string>();
+            IpPure p = Probe.CurrentPure(x);
+            IpType t = Probe.CurrentType(x);
+            if (p != null && p.Ok && p.Ip == p.ForIp)
+            {
+                string place = p.Place;
+                if (place.Length > 0) where.Add(place);
+                if (p.Asn > 0) where.Add("AS" + p.Asn + (p.AsOrg.Length > 0 ? " " + p.AsOrg : ""));
+            }
+            else if (t != null && t.Ok)
+            {
+                string who = t.As.Length > 0 ? t.As : t.Isp;
+                if (who.Length > 0) where.Add(who);
+            }
+            if (where.Count > 0)
+                _rOverseas.Set(Mark.Ok, M(e.Ip) + (string.IsNullOrEmpty(e.Where) ? "" : " · " + e.Where) + "\n" + string.Join(" · ", where));
+        }
+
+        /// <summary>What claude.ai's own edge saw: through the Claude rules, not the catch-all.</summary>
+        void SetClaudeRow(ExitState x, bool busy)
+        {
+            ExitInfo c = x == null ? null : x.Claude;
+            if (c == null) { _rClaude.Set(Mark.Wait, busy ? "检查中…" : "每 5 分钟查一次"); return; }
+            if (!c.Ok) { _rClaude.Set(Mark.Warn, "查不到（" + c.Error + "）"); return; }
+            bool leak = Probe.ClaudeLeak(x);
+            bool region = c.Country == "HK" || c.Country == "MO";
+            bool differs = !leak && x.Overseas != null && x.Overseas.Ok && x.Overseas.Ip != c.Ip;
+            string note = leak ? "（不是住宅出口！）" : region ? "（Claude 不支持这个地区）" : differs ? "（和海外网站看到的不同）" : "";
+            _rClaude.Set(leak ? Mark.Fail : region || differs ? Mark.Warn : Mark.Ok,
+                M(c.Ip) + (c.Country.Length > 0 ? " · " + c.Country : "") + note);
+        }
+
+        /// <summary>Residential or data center by IPPure and ip-api.com together, and native or announced.</summary>
+        void SetTypeRow(ExitState x, bool busy)
+        {
+            IpPure p = Probe.CurrentPure(x);
+            IpType t = Probe.CurrentType(x);
+            bool pureOk = p != null && p.Ok && p.Ip == p.ForIp, apiOk = t != null && t.Ok;
+            if (!pureOk && !apiOk)
+            {
+                _rType.Set(Mark.Wait, t != null && !t.Ok ? "查不到（" + t.Error + "）" : Pending(x, busy));
+                return;
+            }
+            bool? pureRes = pureOk ? p.Residential : (bool?)null;
+            bool? apiRes = apiOk ? !t.Hosting : (bool?)null;
+            string what, why;
+            Mark mark;
+            string by = pureOk && apiOk ? "IPPure、ip-api 一致" : pureOk ? "据 IPPure" : "据 ip-api";
+            if (pureRes != false && apiRes != false) { what = apiOk && t.Mobile ? "移动网络" : "住宅"; mark = Mark.Ok; why = by; }
+            else if (pureRes != true && apiRes != true) { what = "机房 IP（数据中心）"; mark = Mark.Warn; why = by; }
+            else
+            {
+                what = "说法不一";
+                mark = Mark.Warn;
+                why = "IPPure 说" + (pureRes == true ? "住宅" : "机房") + "，ip-api 说" + (apiRes == true ? "住宅" : "机房");
+            }
+            if (pureOk) what += " · " + (p.Broadcast ? "广播 IP" : "原生 IP");
+            if (apiOk && t.Proxy) { why += " · 被标记为代理"; mark = Mark.Warn; }
+            _rType.Set(mark, what + "\n" + why);
+        }
+
+        /// <summary>
+        /// What overseas STUN servers saw (WebRTC and QUIC go this way): nothing (refused, the
+        /// residential is TCP only), the residential exit, or the real IP.
+        /// </summary>
+        void SetUdpRow(ExitState x, bool busy)
+        {
+            if (x == null || x.Udp == null) { _rUdp.Set(Mark.Wait, busy ? "检查中…" : "每 5 分钟查一次"); return; }
+            StunReply leak = Probe.UdpLeak(x);
+            if (leak != null)
+            {
+                int i = leak.Server.LastIndexOf(':');
+                _rUdp.Set(Mark.Fail, "漏了：" + (i > 0 ? leak.Server.Substring(0, i) : leak.Server) + " 看到 " + M(leak.Mapped));
+                return;
+            }
+            StunReply via = Array.Find(x.Udp.Overseas, o => o.Ok);
+            if (via != null) _rUdp.Set(Mark.Ok, "走住宅出口（" + M(via.Mapped) + "）");
+            else if (Array.Exists(x.Udp.Domestic, d => d.Ok)) _rUdp.Set(Mark.Ok, "已拦截：WebRTC、QUIC 不会漏");
+            else _rUdp.Set(Mark.Warn, "无法确认（国内的 STUN 也没响应）");
+        }
+
+        /// <summary>The newest acceptance log: a summary line, then each failed test by name.</summary>
+        void DrawLastRun()
+        {
+            LastRun r = LastRun.Read();
+            string key = r == null ? "none" : r.LogPath + "|" + r.Finished + "|" + r.Running + "|" + r.Tests.Count + "|" +
+                         string.Join(",", r.Tests.Select(t => t.State)) + "|" + _hideIps;
+            if (key == _runShown) return;
+            _runShown = key;
+
+            FlowLayoutPanel body = _runBox;
+            body.SuspendLayout();
+            foreach (Control c in body.Controls.Cast<Control>().ToArray()) c.Dispose();
+            int w = _protCard.ContentWidth;
+            _runLog.Visible = r != null;
+            if (r == null)
+            {
+                body.Controls.Add(Line(w, Mark.None, "还没跑过：点右边的「运行验收」检查一遍保护是否到位（不断网，约 1 分钟）。"));
+                body.ResumeLayout(true);
+                return;
+            }
+            int pass = r.Tests.Count(t => t.State == "PASS"), fail = r.Tests.Count(t => t.State == "FAIL");
+            string[] skipped = r.Tests.Where(t => t.State == "SKIP").Select(t => t.Number.ToString()).ToArray();
+            string when = (r.Time.Date == DateTime.Today ? "今天 " : r.Time.ToString("MM-dd ")) + r.Time.ToString("HH:mm");
+            if (r.Running)
+                body.Controls.Add(Line(w, Mark.Wait, "正在运行…（" + when + " 开始写日志）"));
+            else
+            {
+                string summary = when + " · " + (fail > 0 ? "失败 " + fail + " 项，通过 " + pass + " 项" : "通过 " + pass + " 项") +
+                                 (skipped.Length > 0 ? "，跳过 " + string.Join("、", skipped) : "") +
+                                 (r.Finished ? "" : "（没跑完）");
+                body.Controls.Add(Line(w, fail > 0 ? Mark.Fail : r.Finished ? Mark.Ok : Mark.Warn, summary));
+            }
+            foreach (TestResult t in r.Tests.Where(t => t.State == "FAIL"))
+            {
+                string name = RunnerForm.TestName(t.Number);
+                var line = Line(w, Mark.Fail, t.Number + ". " + (name.Length > 0 ? name : "测试 " + t.Number) +
+                                              (t.Detail.Length > 0 ? "\n" + M(t.Detail) : ""));
+                line.Margin = Ui.Pad(0, 2, 0, 2);
+                body.Controls.Add(line);
+            }
+            if (skipped.Length > 0 && !r.Running)
+            {
+                var note = new StatusLine(w, Theme.Small) { AutoHide = false, Margin = Ui.Pad(0, 2, 0, 0) };
+                note.Set(Mark.None, skipped.All(n => n == "9" || n == "10" || n == "11")
+                    ? "9-11 会短暂断网，要单独跑（部署向导的最后一步）。"
+                    : "跳过的项目说明没法判断，详情看日志。");
+                body.Controls.Add(note);
+            }
+            body.ResumeLayout(true);
+        }
+
+        static StatusLine Line(int width, Mark mark, string text)
+        {
+            var l = new StatusLine(width) { AutoHide = false, QuietTail = true, Margin = Ui.Pad(0, 2, 0, 4) };
+            l.Set(mark, text);
+            return l;
         }
 
         static string Watchdog(LocalState l, out Mark mark)
@@ -311,6 +1449,84 @@ namespace ClashGuard
             if (l.WatchdogFailed) { mark = Mark.Fail; return "上次报错（" + when + "）"; }
             if (Probe.WatchdogStale(l)) { mark = Mark.Warn; return "超过 " + Probe.WatchdogStaleMinutes + " 分钟没运行（" + when + "）"; }
             return "正常（" + when + "）";
+        }
+    }
+
+    /// <summary>
+    /// What the IPSuper page showed last (score, its own word for it, threats, the IP it
+    /// looked at), kept in the data folder so the overview still has it after a restart.
+    /// </summary>
+    sealed class IpSuperResult
+    {
+        public string Ip = "", Score = "", Badge = "", Threats = "";
+        public DateTime Time;
+
+        /// <summary>For previews: where to write instead of the data folder.</summary>
+        public static string PreviewOut;
+
+        static string FilePath { get { return PreviewOut ?? Path.Combine(Paths.DataDir, "ipsuper.txt"); } }
+        static IpSuperResult _last;
+        static bool _loaded;
+
+        /// <summary>The newest result (read from disk the first time).</summary>
+        public static IpSuperResult Last
+        {
+            get
+            {
+                if (!_loaded)
+                {
+                    _loaded = true;
+                    if (PreviewOut != null) return null;
+                    try
+                    {
+                        string[] p = File.Exists(FilePath) ? File.ReadAllLines(FilePath) : new string[0];
+                        long ticks;
+                        if (p.Length >= 5 && long.TryParse(p[0], out ticks))
+                            _last = new IpSuperResult { Time = new DateTime(ticks), Ip = p[1], Score = p[2], Badge = p[3], Threats = p[4] };
+                    }
+                    catch (Exception e) { App.Log("ipsuper.txt: " + e.Message); }
+                }
+                return _last;
+            }
+            set { _loaded = true; _last = value; }
+        }
+
+        public void Save()
+        {
+            try { File.WriteAllLines(FilePath, new[] { Time.Ticks.ToString(), Ip, Score, Badge, Threats }); }
+            catch (Exception e) { App.Log("ipsuper.txt: " + e.Message); }
+        }
+
+        public int ScoreValue
+        {
+            get
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(Score ?? "", @"\d+");
+                int n;
+                return m.Success && int.TryParse(m.Value, out n) ? Math.Max(0, Math.Min(100, n)) : -1;
+            }
+        }
+
+        /// <summary>
+        /// IPSuper's 综合安全分 is larger-is-better: 安全 from 80, 普通 from 50, 危险 below (its
+        /// own words, used when shown; the score otherwise).
+        /// </summary>
+        public Mark Mark
+        {
+            get
+            {
+                string b = Badge ?? "";
+                if (b.Contains("危") || b.Contains("风险")) return Mark.Fail;
+                if (b.Contains("普通") || b.Contains("一般")) return Mark.Warn;
+                if (b.Contains("安全")) return Mark.Ok;
+                int s = ScoreValue;
+                return s < 0 ? Mark.None : s >= 80 ? Mark.Ok : s >= 50 ? Mark.Warn : Mark.Fail;
+            }
+        }
+
+        public Color Color
+        {
+            get { Mark m = Mark; return m == Mark.Ok ? Theme.Good : m == Mark.Warn ? Theme.Warn : m == Mark.Fail ? Theme.Bad : Theme.Faint; }
         }
     }
 }

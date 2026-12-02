@@ -1,6 +1,6 @@
 # 验收
 
-`scripts/acceptance.ps1` 默认跑 1-8；`-Disruptive` 跑 9-11。`-Mode chain|direct` 让测试 2 核对连接方式（默认 `auto`：两种都接受，日志里写 `mode=chain|direct`）。
+`scripts/acceptance.ps1` 默认跑 1-8 和 12；`-Disruptive` 再跑 9-11。`-Mode chain|direct` 让测试 2 核对连接方式（默认 `auto`：两种都接受，日志里写 `mode=chain|direct`）。
 
 | # | 项目 | 期望 |
 |---|---|---|
@@ -12,6 +12,7 @@
 | 6 | 1.1.1.1 trace 出口=住宅，loc 不是 CN；核心日志 `Match -> 海外出口` | PASS |
 | 7 | 安装段无 FAIL，off.flag 不存在 | PASS |
 | 8 | profiles Enabled+Block、规则 Enabled、watchdog 运行、已有 Allow=0 | PASS |
+| 12 | 海外 UDP：国内 STUN（对照）有回应；海外 STUN 按域名、按真实 IP、绑物理网卡、IPv6 都没回应或只看到住宅 IP；Chrome `WebRtcIPHandling=disable_non_proxied_udp` | PASS |
 | 9 | 死节点：claude/ipify 失败、baidu 200、无 DIRECT 回退 | PASS |
 | 10 | 关 TUN：普通 curl exit 7/28 被 Block | PASS |
 | 11 | 退 GUI：服务核心/TUN 仍在，流量仍代理，不是泄露 | PASS（无泄露） |
@@ -25,6 +26,23 @@
 - 10：停止 `clash_verge_service` → `Meta` 消失、普通 curl exit 7/28 → 自动启动服务并等 204。
 
 9/10 会短暂断网，脚本每步都会自动恢复；加 `-Only 9|10|11` 单独跑，日志在 `scripts/disruptive.log`。组名会自动识别（住宅 `dialer-proxy` 指向的组，或 `跳板`/`Jump`；死节点 `死节点`/`Dead`），其他名字用 `-JumpGroup <组> -DeadNode <节点>`；`config/guard.example.yaml` 已自带 `Dead`（`127.0.0.1:1`）。10 需要管理员权限（要 Stop-Service），直连模式的 9 也要（要加防火墙规则），链式代理的 9 和 11 普通权限即可。脚本被中途打断时，直连模式的 Block 规则会在下次跑 9 时先清掉；也可以手动清：`Get-NetFirewallRule -Group ClashGuardTest | Remove-NetFirewallRule`。
+
+## 测试 12：海外 UDP 不漏真实 IP
+
+`acceptance.ps1` 在 8 之后、9-11 之前跑，用 `scripts/stun.ps1` 发 STUN Binding 请求（RFC 5389）。STUN 服务器回报它看到的公网地址，浏览器的 WebRTC 就是这样拿到地址交给网页的。
+
+- **对照**：国内 STUN（`stun.miwifi.com`、`stun.qq.com`、`stun.chat.bilibili.com`，按规则直连）。有回应说明 UDP 探测本身能用，回应里的地址就是真实 IP（和测试 3 的 myip 一起作为“真实 IP”集合）。
+- **海外，按域名**（`stun.l.google.com:19302`、`stun.cloudflare.com:3478`，系统解析拿到 fake-ip，和浏览器一样）。
+- **海外，按真实 IP**：用 DoH（经海外出口）查到 Cloudflare STUN 的真实地址再发，走规则里的 IP 匹配。
+- **绕 TUN**：同一个真实地址，socket 绑定物理网卡的 IPv4 并设 `IP_UNICAST_IF`，模拟程序绕过 TUN；杀开关在时应该超时或被拒。
+- **IPv6**：网卡有公网 IPv6（2000::/3）时，直接用 IPv6 发给 Google STUN 的真实 AAAA 地址；TUN 只管 IPv4，所以必须没有回应。没有公网 IPv6 时记 `ipv6=no-ipv6`。
+- **Chrome 策略**：`HKLM\SOFTWARE\Policies\Google\Chrome\WebRtcIPHandling` 必须是 `disable_non_proxied_udp`（`deploy.ps1` 写的）。
+
+判定：任何一个海外探测回应里的地址属于“真实 IP”集合、或者和测试 4 的住宅 IP 不同 → FAIL；IPv6 有回应 → FAIL；Chrome 策略不对 → FAIL。连国内对照都没有一个回应、海外也都没回应 → SKIP（无法判断，不当成通过）。其余 PASS：海外 UDP 没回应（被规则拒绝）或只看到住宅 IP。
+
+为什么需要这一项：住宅 SOCKS5 是 `udp: false`。mihomo 匹配规则时，规则指向的代理不支持 UDP 就跳过这条规则，全部跳过后用 `DIRECT`；内核是防火墙放行的，所以测试 1-8 全过的机器上，QUIC（HTTP/3）、WebRTC 也会用真实 IP 连海外网站。模板里的三条规则（`AND,((NETWORK,UDP),(DST-PORT,123)),DIRECT`、`AND,((NETWORK,UDP),(GEOSITE,geolocation-!cn)),REJECT`、`MATCH` 前的 `NETWORK,UDP,REJECT`）把去海外的 UDP 改成拒绝。旧配置 FAIL 时打开托盘的「管理节点」，它会自动补上这三条，点「保存并生效」。
+
+托盘程序也会做同样的检查（只有按域名的国内对照和海外两项，最多 5 分钟一次，点「立即检查」马上查），结果在主界面「海外 UDP」一行；漏了会把整体状态变成红色的“检测到泄漏”。
 
 ## 说明
 

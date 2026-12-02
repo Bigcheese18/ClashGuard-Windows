@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -88,7 +89,7 @@ namespace ClashGuard
                 Key = "on", Title = "开启断网保护",
                 Script = RepoScript("deploy.ps1"),
                 Args = "-Mode " + mode, Elevated = true, MustNotInterrupt = true, ParseTests = true,
-                Running = "正在开启断网保护（备份 → 装杀开关 → 验收 1-8），大约 1-2 分钟…",
+                Running = "正在开启断网保护（备份 → 装杀开关 → 验收 1-8、12），大约 1-2 分钟…",
                 Success = "断网保护已开启，验收全部通过。",
                 Failure = "没有全部成功。看下面标红的项和日志里的 FAIL 行。\n如果只是验收没过，保护本身可能已经开着。",
             };
@@ -109,11 +110,11 @@ namespace ClashGuard
         {
             return new ScriptAction
             {
-                Key = "acceptance", Title = "运行验收 1-8",
+                Key = "acceptance", Title = "运行验收 1-8、12",
                 Script = RepoScript("acceptance.ps1"),
                 Args = "-Mode auto", Elevated = false, ParseTests = true,
-                Running = "正在运行验收 1-8（不会断网），大约 30-60 秒…",
-                Success = "验收 1-8 全部通过。",
+                Running = "正在运行验收 1-8、12（不会断网），大约 30-60 秒…",
+                Success = "验收 1-8、12 全部通过。",
                 Failure = "有验收没通过，看下面标红的项。",
             };
         }
@@ -146,7 +147,14 @@ namespace ClashGuard
             { 9, "出口挂掉时海外失败、不回落直连" },
             { 10, "停掉代理服务后普通程序被拦" },
             { 11, "退出 Clash Verge 界面不泄漏" },
+            { 12, "海外 UDP（WebRTC、QUIC）不漏真实 IP" },
         };
+
+        public static string TestName(int n)
+        {
+            string name;
+            return TestNames.TryGetValue(n, out name) ? name : "";
+        }
 
         readonly ScriptAction _action;
         readonly Panel _header;
@@ -171,6 +179,12 @@ namespace ClashGuard
 
         /// <summary>Exit code, or null when the user cancelled UAC / it never started.</summary>
         public int? ExitCode { get; private set; }
+        bool _done;
+        /// <summary>Not finished yet (also before the script starts).</summary>
+        public bool Busy { get { return !_done; } }
+        public ScriptAction Action { get { return _action; } }
+        /// <summary>The close button's text (inside the main window it goes back to the page before).</summary>
+        public string CloseText { set { _close.Text = value; } }
         public event Action<RunnerForm> Finished;
         public Action ExportDiagnostics;
         /// <summary>Optional next step offered after success (e.g. turn protection back on after "off").</summary>
@@ -183,8 +197,11 @@ namespace ClashGuard
             Text = "ClashGuard · " + action.Title;
             Theme.Window(this);
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = Ui.Size(680, 560);
+            // Tall enough for all 12 results above the log; smaller screens get what fits.
+            ClientSize = Ui.Size(720, 900);
             MinimumSize = Ui.Size(520, 420);
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            if (Height > wa.Height - Ui.Px(20)) Height = Math.Max(MinimumSize.Height, wa.Height - Ui.Px(20));
 
             // header: what runs, and how it is going
             _header = new Panel { Dock = DockStyle.Top, BackColor = Theme.Surface, Height = Ui.Px(76) };
@@ -276,11 +293,13 @@ namespace ClashGuard
         {
             base.OnResize(e);
             if (_header != null) LayoutHeader();
+            if (_testsCard != null && _testsCard.Visible) FitTests();
         }
 
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            if (_testsCard.Visible) FitTests(); // results shown before the window had its final size
             if (_preview) return;
             _bar.Start();
             Start();
@@ -293,7 +312,9 @@ namespace ClashGuard
             var f = new RunnerForm(a) { _preview = true };
             string log = "> acceptance.ps1 -Mode auto\r\nTEST 1 PASS mode=rule tun=on autostart=on ipv6=off\r\nTEST 2 PASS mode=chain group=海外出口 inUse=住宅SOCKS5\r\n" +
                          "TEST 3 PASS myip=CN log=loyalsoldier-direct -> DIRECT\r\nTEST 4 " + (state == "fail" ? "FAIL ipify=timeout" : "PASS country=US") + "\r\n" +
-                         "TEST 5 PASS fake-ip aaaa=none doh=海外出口\r\nTEST 6 PASS loc=US\r\nTEST 7 PASS\r\nTEST 8 PASS rules=12 watchdog=ok\r\n";
+                         "TEST 5 PASS fake-ip aaaa=none doh=海外出口\r\nTEST 6 PASS loc=US\r\nTEST 7 PASS\r\nTEST 8 PASS rules=12 watchdog=ok\r\n" +
+                         "TEST 12 PASS domestic=3/3 tun=timeout tun=timeout tun-ip=timeout bypass=timeout ipv6=no-ipv6 chromePolicy=disable_non_proxied_udp\r\n" +
+                         "TEST 9 SKIP not run\r\nTEST 10 SKIP not run\r\nTEST 11 SKIP not run\r\n";
             if (state == "running")
             {
                 f._log.Text = log.Substring(0, log.IndexOf("TEST 4", StringComparison.Ordinal));
@@ -454,6 +475,7 @@ namespace ClashGuard
         void Done(int? code, string message, bool ok)
         {
             _running = false;
+            _done = true;
             ExitCode = code;
             Mark mark = ok ? Mark.Ok : code == null ? Mark.Warn : Mark.Fail;
             _bar.Stop(Marks.Color(mark));
@@ -484,8 +506,18 @@ namespace ClashGuard
                 int n = int.Parse(m.Groups[1].Value);
                 map[n] = new TestResult { Number = n, State = m.Groups[2].Value, Detail = m.Groups[3].Value };
             }
-            return new List<TestResult>(map.Values);
+            var list = new List<TestResult>(map.Values);
+            // Run order, not number order: 12 runs right after 8, the disruptive 9-11
+            // after it, and anything skipped goes to the bottom.
+            list.Sort((a, b) =>
+            {
+                int c = (a.State == "SKIP").CompareTo(b.State == "SKIP");
+                return c != 0 ? c : Place(a.Number).CompareTo(Place(b.Number));
+            });
+            return list;
         }
+
+        static int Place(int n) { return n >= 9 && n <= 11 ? n + 100 : n; }
 
         void ShowTests(List<TestResult> tests)
         {
@@ -500,9 +532,71 @@ namespace ClashGuard
             _tests.EndUpdate();
             _testsTitle.Text = "验收结果 · 通过 " + pass + " 项" + (fail > 0 ? "，失败 " + fail + " 项" : "");
             _testsTitle.ForeColor = fail > 0 ? Theme.Bad : Theme.Text;
-            // Show up to 6 rows; the log keeps the rest of the window.
-            _testsCard.Height = _testsCard.Padding.Vertical + _tests.ItemHeight * Math.Min(tests.Count, 6) + Ui.Px(2);
             _testsCard.Visible = true;
+            FitTests();
+        }
+
+        /// <summary>Every result row when the window has room, keeping at least a few lines of log below.</summary>
+        void FitTests()
+        {
+            int rows = _tests.Items.Count;
+            Control body = _testsCard.Parent;
+            int room = body.ClientSize.Height - body.Padding.Vertical - Ui.Px(12) - Ui.Px(110) - _testsCard.Padding.Vertical - Ui.Px(2);
+            int fit = Math.Max(3, room / _tests.ItemHeight);
+            _testsCard.Height = _testsCard.Padding.Vertical + _tests.ItemHeight * Math.Min(rows, fit) + Ui.Px(2);
+        }
+    }
+
+    /// <summary>
+    /// The newest acceptance results the tray has (「运行验收」 or 「开启断网保护」, which runs
+    /// them too), read back from its run log for the main window.
+    /// </summary>
+    sealed class LastRun
+    {
+        public string LogPath;
+        public DateTime Time;
+        public List<TestResult> Tests;
+        public bool Finished;  // the log has acceptance.ps1's SUMMARY line
+        public bool Running;   // no SUMMARY yet and written to in the last 15 minutes
+
+        static string _cacheKey;
+        static LastRun _cache;
+
+        /// <summary>For previews: <see cref="Override"/> (sample results, or none) instead of this machine's logs.</summary>
+        public static bool Preview;
+        public static LastRun Override;
+
+        public static LastRun Read()
+        {
+            if (Preview) return Override;
+            try
+            {
+                var dir = new DirectoryInfo(Paths.RunsDir);
+                if (!dir.Exists) return null;
+                FileInfo[] logs = dir.GetFiles("run-*.log")
+                    .Where(f => f.Name.StartsWith("run-acceptance-", StringComparison.Ordinal) || f.Name.StartsWith("run-on-", StringComparison.Ordinal))
+                    .OrderByDescending(f => f.LastWriteTimeUtc).Take(5).ToArray();
+                string key = string.Join("|", logs.Select(f => f.Name + ":" + f.Length + ":" + f.LastWriteTimeUtc.Ticks));
+                if (key == _cacheKey) return _cache;
+                LastRun found = null;
+                foreach (FileInfo f in logs)
+                {
+                    string text = Probe.ReadTail(f.FullName, 256 * 1024) ?? "";
+                    var r = new LastRun { LogPath = f.FullName, Time = f.LastWriteTime, Tests = RunnerForm.ParseTests(text) };
+                    r.Finished = text.Contains("SUMMARY pass=");
+                    r.Running = !r.Finished && (DateTime.Now - f.LastWriteTime).TotalMinutes < 15;
+                    // A run that failed before the tests (UAC declined, deploy error) says nothing about them.
+                    if (r.Tests.Count > 0 || r.Running) { found = r; break; }
+                }
+                _cacheKey = key;
+                _cache = found;
+                return found;
+            }
+            catch (Exception e)
+            {
+                App.Log("last run: " + e.Message);
+                return null;
+            }
         }
     }
 }

@@ -107,6 +107,9 @@ namespace ClashGuard
         // group has selected. LegacyJumpExits: jump nodes put in the exit group one by one
         // (an earlier dev build did that); AddJumpOnlyOption replaces them with the group.
         public bool JumpOnlyOption { get; private set; }
+        // No "NETWORK,UDP,REJECT" rule: a profile made before the templates had UDP rules,
+        // where UDP to overseas sites leaves DIRECT with the real IP (see AddUdpGuard).
+        public bool UdpGuardMissing { get; private set; }
         public readonly List<string> LegacyJumpExits = new List<string>();
         // Every member of the exit group, in order (residentials, the jump group, legacy jumps).
         public readonly List<string> ExitMembers = new List<string>();
@@ -404,6 +407,48 @@ namespace ClashGuard
             Analyze();
             Changes.Add("加住宅地址 " + host);
             return host;
+        }
+
+        public const string UdpNtpRule = "AND,((NETWORK,UDP),(DST-PORT,123)),DIRECT";
+        public const string UdpOverseasRule = "AND,((NETWORK,UDP),(GEOSITE,geolocation-!cn)),REJECT";
+        public const string UdpRejectRule = "NETWORK,UDP,REJECT";
+
+        static bool IsUdpReject(string rule)
+        {
+            return Regex.IsMatch(rule, @"^NETWORK\s*,\s*UDP\s*,\s*REJECT(-DROP)?\s*$", RegexOptions.IgnoreCase);
+        }
+
+        /// <summary>
+        /// Adds the UDP rules of config\guard*.example.yaml to a profile made before them. The
+        /// residential SOCKS5 is TCP only, and the core skips a rule whose proxy cannot carry
+        /// UDP; past the last rule it sends the packet DIRECT. So QUIC, WebRTC and game traffic
+        /// to overseas sites left with the real IP. After this, UDP that would go overseas is
+        /// refused (right before the geolocation-!cn rule, and right before MATCH for the rest);
+        /// NTP stays direct so Windows keeps its clock.
+        /// </summary>
+        public void AddUdpGuard()
+        {
+            RequireOk();
+            if (!UdpGuardMissing) throw new InvalidOperationException("已经有 UDP 防漏规则了");
+            Mutate(() =>
+            {
+                string prefix = Regex.Match(_lines[_ruleLines[0]], @"^\s*-\s*").Value;
+                int geo = -1;
+                for (int i = 0; i < _rules.Count; i++)
+                    if (Regex.IsMatch(_rules[i], @"^GEOSITE\s*,\s*geolocation-!cn\s*,", RegexOptions.IgnoreCase)) { geo = _ruleLines[i]; break; }
+                int match = _ruleLines[_ruleLines.Count - 1];
+                _lines.Insert(match, prefix + UdpRejectRule);
+                if (geo >= 0 && geo < match)
+                {
+                    _lines.Insert(geo, prefix + UdpOverseasRule);
+                    _lines.Insert(geo, prefix + UdpNtpRule);
+                }
+                else _lines.Insert(match, prefix + UdpNtpRule);
+                Analyze();
+                if (Problem != null || UdpGuardMissing)
+                    throw new InvalidOperationException("补 UDP 规则失败：" + (Problem ?? "规则没写进去"));
+            });
+            Changes.Add("补上 UDP 防漏规则：去海外的 UDP（QUIC、WebRTC 等）改成拒绝，不再绕过住宅直连漏出真实 IP；对时（NTP）照常直连");
         }
 
         public void RemoveRoute(string host)
@@ -829,7 +874,7 @@ namespace ClashGuard
 
         void Analyze()
         {
-            Problem = null; JumpProblem = null; Chain = false; JumpOnlyOption = false;
+            Problem = null; JumpProblem = null; Chain = false; JumpOnlyOption = false; UdpGuardMissing = false;
             ExitGroup = JumpGroup = RouteTarget = ExitName = ExitHost = ExitUser = null;
             ExitPort = 0;
             Jumps.Clear(); Routes.Clear(); Exits.Clear(); _ruleLines.Clear(); _rules.Clear();
@@ -865,6 +910,7 @@ namespace ClashGuard
                 _rules.Add(Scalar(l.Substring(ind + 1)));
             }
             if (_rules.Count == 0) { Problem = "rules 段是空的"; return; }
+            UdpGuardMissing = !_rules.Any(IsUdpReject);
 
             Match mm = Regex.Match(_rules[_rules.Count - 1], @"^MATCH\s*,\s*(.+?)\s*$");
             if (!mm.Success) { Problem = "最后一条规则不是 MATCH，不是 ClashGuard 的配置结构"; return; }

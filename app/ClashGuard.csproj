@@ -33,4 +33,13 @@
     <Reference Include="System.Web.Extensions" />
   </ItemGroup>
 
+  <!--
+    The IPSuper / IPPure / ip.net.coffee pages are shown inside the main window with
+    WebView2, the Edge engine Windows 11 ships (and Windows 10 gets with Edge). It adds
+    Microsoft.Web.WebView2.Core.dll, .WinForms.dll and WebView2Loader.dll next to the exe.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+  </ItemGroup>
+
 </Project>

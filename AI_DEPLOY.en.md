@@ -11,7 +11,7 @@ Message template for the user:
 > Connection mode: chained / direct (if omitted, the AI asks first)
 > Jump node: `<share link or host/port/password>` (not needed for direct)
 > Residential SOCKS5: `<host:port:user:pass>`
-> When done, run acceptance.ps1 (1-8) and disruptive.ps1 (9-11) and give me the 11 results as a table.
+> When done, run acceptance.ps1 (1-8, 12) and disruptive.ps1 (9-11) and give me the 12 results as a table.
 
 ---
 
@@ -190,7 +190,7 @@ curl.exe --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.goo
 
 ## Step 6: One-shot deploy (admin)
 
-What it does (see `scripts/deploy.ps1`): cutover (stop v2rayN/sing-box, clear system proxy, fix Clash Verge `config.yaml`, restart) → preflight → backup → Chrome WebRTC policy → kill switch → tests 1-8.
+What it does (see `scripts/deploy.ps1`): cutover (stop v2rayN/sing-box, clear system proxy, fix Clash Verge `config.yaml`, restart) → preflight → backup → Chrome WebRTC policy → kill switch → tests 1-8 and 12.
 
 Run directly if already admin; otherwise elevate via UAC and **wait**:
 
@@ -205,7 +205,7 @@ Get-Content "$repo\scripts\acceptance.log" -Tail 15
 
 Tell the user: "A UAC prompt will appear, click Yes; the window closes by itself." `-Mode` makes acceptance test 2 check that the profile really is the mode the user chose.
 
-- **Success**: `ExitCode` 0; `deploy.log` ends with `ClashGuard deploy done`; TEST 1-8 PASS in `acceptance.log` (9-11 SKIP is normal).
+- **Success**: `ExitCode` 0; `deploy.log` ends with `ClashGuard deploy done`; TEST 1-8 and TEST 12 PASS in `acceptance.log` (9-11 SKIP is normal).
 - **On failure**:
   - The `FAIL:` line in `deploy.log` is the reason. A kill-switch failure mid-install **rolls back automatically**; the network stays up.
   - Details: `C:\Program Files\ClashGuard\killswitch-install.log`, `cutover.log`.

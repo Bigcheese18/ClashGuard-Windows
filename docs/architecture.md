@@ -59,11 +59,14 @@ rules:
   - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve  # ② 局域网 / 保留地址（含 100.64/10）直连
   - IP-CIDR,<RESIDENTIAL_IP>/32,Jump,no-resolve  # ③ 住宅服务器本身经跳板连
   - DOMAIN-SUFFIX,bilibili.com,DIRECT         # ④ 个别要直连的国内服务
+  - AND,((NETWORK,UDP),(DST-PORT,123)),DIRECT # ⑧ 对时（NTP）直连
+  - AND,((NETWORK,UDP),(GEOSITE,geolocation-!cn)),REJECT  # ⑧ 去海外的 UDP 拒绝
   - GEOSITE,geolocation-!cn,Overseas          # ⑤ 海外域名名单 —— 必须在国内名单之前
   - RULE-SET,loyalsoldier-direct,DIRECT       # ⑥ 国内域名名单（Loyalsoldier，每天更新）
   - RULE-SET,loyalsoldier-cncidr,DIRECT,no-resolve  #   国内 IP 段
   - GEOSITE,cn,DIRECT
   - GEOIP,CN,DIRECT,no-resolve
+  - NETWORK,UDP,REJECT                        # ⑧ 其余 UDP 拒绝
   - MATCH,Overseas                            # ⑦ 其余全部走海外
 ```
 
@@ -73,6 +76,7 @@ rules:
 - **③ 住宅服务器走 Jump**：如果本机有程序（例如 AdsPower 之类指纹浏览器）自己直接连住宅 SOCKS5，这个连接的目标是住宅服务器 IP，它会落到 ⑦ `MATCH,Overseas`，也就是“经住宅代理去连住宅代理自己”，表现为 TCP 能连、SOCKS5 握手立刻被关。单独给它一条走 `Jump` 的规则就好了。
 - **`no-resolve`**：IP 类规则遇到域名时不去本地解析，避免为了匹配规则而发出一次 DNS 查询。
 - **`Overseas` 组里只有住宅代理，没有 DIRECT**：所以住宅或跳板挂了，海外请求直接失败，而不是悄悄换成直连（验收 9 就是在验证这一点）。
+- **⑧ UDP 规则**：“第一条命中生效”对 UDP 有例外。规则指向的代理不支持 UDP（住宅是 `udp: false`）时，Mihomo 跳过这条规则继续往下找，全部跳过后用 `DIRECT`（`tunnel/tunnel.go` 的 `match()`）。没有 ⑧ 的话，去海外的 UDP 会跳过 ① ⑤ ⑦，由内核用真实 IP 直连送出；内核是防火墙放行的，杀开关拦不住。实测海外 STUN 看到的是家宽 IP。所以 ⑤ 前面先拒掉命中海外名单的 UDP，`MATCH` 前面拒掉剩下的 UDP；国内 UDP 在中间的国内规则里已经直连了，不受影响。NTP（123 端口）放在最前面直连，否则 Windows 对时会失败、时钟慢慢跑偏。验收 12 检查这一项。
 
 ### 链式代理：为什么要“跳板”
 
@@ -85,7 +89,7 @@ rules:
 
 住宅 SOCKS5 通常在海外，国内直连不稳定甚至连不上；而且 SOCKS5 是明文协议，直连会被看到。`dialer-proxy: Jump` 的意思是：**连住宅服务器这一步本身，先经过 `Jump` 组里选中的节点**。最终链路是 `本机 → 跳板（加密）→ 住宅 SOCKS5 → 目标网站`，网站看到的是住宅 IP。
 
-`udp: false`：多数住宅 SOCKS5 不支持 UDP。走海外的 UDP（例如 QUIC）会直接失败，浏览器会自动退回 TCP/HTTPS，不会因此泄露。
+`udp: false`：多数住宅 SOCKS5 不支持 UDP。注意这**不会**让海外 UDP 自己失败：Mihomo 会跳过指向它的规则，最后用 `DIRECT` 送出（见上面 ⑧）。是 ⑧ 的 `REJECT` 让海外 UDP（例如 QUIC）失败，浏览器再自动退回 TCP/HTTPS 走住宅。
 
 `Dead` 节点（`127.0.0.1:1`）放在 `Jump` 组最后，平时不会被选中，只给验收 9 用：把跳板切到它，证明“跳板挂了 = 海外断网”。
 
@@ -198,7 +202,7 @@ deploy.ps1（管理员）
  │                      首次备份路径写入 C:\Program Files\ClashGuard\backup-path.txt
  ├─ 2b. Chrome 策略     HKLM\SOFTWARE\Policies\Google\Chrome\WebRtcIPHandling = disable_non_proxied_udp
  ├─ 3. killswitch_install.ps1   见第 6 节
- └─ 4. acceptance.ps1   验收 1-8
+ └─ 4. acceptance.ps1   验收 1-8、12
 ```
 
 任何一步失败都会 `exit 1` 并在 `deploy.log` 写 `FAIL:` 原因；杀开关自己的失败会自动回滚。
@@ -227,14 +231,15 @@ deploy.ps1（管理员）
 - 4：ipify / ipinfo / httpbin 三个独立来源看到同一个 IP，国家不是 CN/HK/MO。
 - 5：fake-ip 生效、没有 AAAA、DoH 连接本身走海外出口。
 - 6：直接请求 IP `1.1.1.1`（不经 DNS）也命中 `MATCH → Overseas`，说明 TUN 接管了纯 IP 流量。
+- 12：UDP 用 STUN 测（`scripts/stun.ps1`）。国内 STUN 作对照，拿到真实 IP；海外 STUN 按域名、按真实 IP、绑物理网卡绕 TUN、走 IPv6 各发一次，只能没有回应或看到住宅 IP。3-6 都是 TCP，测不出 ⑧ 那种 UDP 直连。
 
 `disruptive.ps1` 用**真故障**验证：通过内核 API 把 `Jump` 切到 `Dead`（9；直连模式没有跳板，改成临时加一条出站 Block 规则挡住住宅服务器地址——Block 优先于内核的 Allow——测完删掉）、`Stop-Service clash_verge_service` 让 TUN 消失（10）、杀掉 GUI 进程（11），每次都测完立刻恢复并等到 204。
 
 ## 11. 已知局限
 
 - **局域网放行**：同一局域网里如果有别的设备做代理/网关，程序仍可经它出去。这是为了打印机、NAS 等可用而做的取舍。
-- **WebRTC 策略只写了 Chrome**。Edge、Firefox 没有设策略，但它们绑定 WLAN 的 UDP 同样会被防火墙拦掉。
-- **UDP 应用**（ToDesk、Steam、部分游戏）：海外 UDP 因住宅不支持 UDP 而失败，直连 UDP 被杀开关拦，关掉杀开关即恢复。
+- **WebRTC 策略只写了 Chrome**。Edge、Firefox 没有设策略：它们绑定 WLAN 的 UDP 会被防火墙拦掉，走 TUN 去海外 STUN 的 UDP 被规则 ⑧ 拒绝。去国内 STUN 的 UDP 按规则直连，国内 STUN 看到的是真实 IP；网页如果指定国内 STUN 服务器，就能通过这些浏览器的 WebRTC 拿到它。Chrome 有策略，不受影响。
+- **UDP 应用**（ToDesk、Steam、部分游戏）：海外 UDP 被规则 ⑧ 拒绝（住宅不支持 UDP），程序自己直连的 UDP 被杀开关拦；关掉杀开关只恢复后者，海外 UDP 仍然不通。
 - **管理员级恶意程序**不在防护范围内：能拿到管理员的程序可以直接改防火墙。可选的 `harden_paths.ps1` 会收紧 Clash Verge 目录权限，防止普通进程替换被放行的 exe（放行规则是按程序路径匹配的）。
 - 原需求里的 `isp.ac` DNS 泄漏 API 已失效（NXDOMAIN），验收 5 改用内核日志证据，见 [`acceptance.md`](acceptance.md)。
 

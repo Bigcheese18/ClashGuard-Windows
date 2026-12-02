@@ -176,7 +176,7 @@ try {
 $acceptance = Join-Path $root 'acceptance.ps1'
 $acc = 0
 if (Test-Path -LiteralPath $acceptance) {
-    Log 'running acceptance 1-8'
+    Log 'running acceptance 1-8, 12'
     & $acceptance -Mode $Mode -ClashVergeDir $ClashVergeDir
     $acc = $LASTEXITCODE
     Log ('acceptance exit=' + $acc + ' (0=all pass; 1=some fail; skipped 9-11 are not failures; see acceptance.log)')

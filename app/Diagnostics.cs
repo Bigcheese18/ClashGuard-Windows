@@ -166,6 +166,32 @@ namespace ClashGuard
                 sb.AppendLine("国内: " + Describe(x.Domestic));
                 sb.AppendLine("海外: " + Describe(x.Overseas));
                 sb.AppendLine("泄漏判定: " + (Probe.IsLeak(x) ? "是" : "否") + "（海外出口等于国内出口、或海外出口在 CN，即判为泄漏；住宅地址本身会被打码）");
+                if (x.Claude != null)
+                    sb.AppendLine("Claude (claude.ai/cdn-cgi/trace): " + Describe(x.Claude) + "   泄漏判定: " + (Probe.ClaudeLeak(x) ? "是" : "否"));
+                if (x.Type != null)
+                    sb.AppendLine("出口类型 (ip-api.com, " + x.Type.Time.ToString("MM-dd HH:mm") + "): " +
+                                  (x.Type.Ok ? "hosting=" + x.Type.Hosting + " proxy=" + x.Type.Proxy + " mobile=" + x.Type.Mobile + " " + x.Type.As
+                                             : "查不到: " + x.Type.Error));
+                if (x.Pure != null)
+                    sb.AppendLine("IPPure (my.ippure.com, " + x.Pure.Time.ToString("MM-dd HH:mm") + "): " +
+                                  (x.Pure.Ok ? "score=" + x.Pure.Score + " residential=" + x.Pure.Residential + " broadcast=" + x.Pure.Broadcast +
+                                               " AS" + x.Pure.Asn + " " + x.Pure.AsOrg + " " + x.Pure.CountryCode +
+                                               (x.Pure.Ip != x.Pure.ForIp ? "（看到的 IP 和海外出口不同）" : "")
+                                             : "查不到: " + x.Pure.Error));
+                if (x.Trust != null)
+                    sb.AppendLine("ip.net.coffee (api/iprisk, " + x.Trust.Time.ToString("MM-dd HH:mm") + "): " +
+                                  (x.Trust.Ok ? "trust=" + x.Trust.Score + " residential=" + x.Trust.Residential + " datacenter=" + x.Trust.Datacenter +
+                                                " flags=" + (x.Trust.Flags.Count > 0 ? string.Join(",", x.Trust.Flags) : "none") +
+                                                " AS" + x.Trust.Asn + " " + x.Trust.AsOrg + " " + x.Trust.CountryCode
+                                              : "查不到: " + x.Trust.Error));
+                if (x.Udp != null)
+                {
+                    sb.AppendLine("UDP/STUN (" + x.Udp.Time.ToString("HH:mm:ss") + "):");
+                    foreach (StunReply r in x.Udp.Domestic.Concat(x.Udp.Overseas))
+                        sb.AppendLine("  " + r.Server + "  " + (r.Ok ? r.Mapped : "无回应: " + r.Error));
+                    StunReply leak = Probe.UdpLeak(x);
+                    sb.AppendLine("UDP 泄漏判定: " + (leak != null ? "是（" + leak.Server + "）" : "否") + "（海外 STUN 看到真实 IP、或看到的不是住宅出口，即判为泄漏）");
+                }
                 sb.AppendLine();
             }
             sb.AppendLine("== 安全软件 ==");
@@ -487,6 +513,23 @@ namespace ClashGuard
             if (_user.Length >= 3) text = Regex.Replace(text, @"(?i)(?<![\w])" + Regex.Escape(_user) + @"(?![\w])", "<user>");
             if (_machine.Length >= 3) text = Regex.Replace(text, @"(?i)(?<![\w])" + Regex.Escape(_machine) + @"(?![\w])", "<pc>");
             return text;
+        }
+
+        /// <summary>
+        /// For screenshots of the main window: public IPv4 keeps its first two octets, IPv6 its
+        /// first two groups. Times (12:34:56) are not addresses: IPv6 needs "::" or 3+ colons.
+        /// </summary>
+        public static string MaskIps(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            text = Regex.Replace(text, @"(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])", MaskIp);
+            return Regex.Replace(text, @"(?<![0-9A-Fa-f:])[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?![0-9A-Fa-f:])", m =>
+            {
+                string v = m.Value;
+                if (!v.Contains("::") && v.Split(':').Length < 4) return v;
+                string[] g = v.Split(':');
+                return g[0] + ":" + g[1] + ":*";
+            });
         }
 
         static readonly HashSet<string> KeepIps = new HashSet<string>

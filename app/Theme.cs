@@ -26,6 +26,7 @@ namespace ClashGuard
         public static readonly Color Text = Color.FromArgb(17, 24, 39);
         public static readonly Color Muted = Color.FromArgb(107, 114, 128);
         public static readonly Color Faint = Color.FromArgb(156, 163, 175);
+        public static readonly Color Text2 = Color.FromArgb(55, 65, 81); // secondary text that must stay readable
 
         // accent and states
         public static readonly Color Accent = Icons.Brand;
@@ -50,6 +51,7 @@ namespace ClashGuard
         public static readonly Font Small = new Font("Microsoft YaHei UI", 8.25f);
         public static readonly Font H2 = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold);
         public static readonly Font Title = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold);
+        public static readonly Font Stat = new Font("Microsoft YaHei UI", 16f, FontStyle.Bold);
         public static readonly Font Mono = new Font("Consolas", 9.5f);
 
         // ------------------------------------------------------------ icon font
@@ -61,7 +63,9 @@ namespace ClashGuard
             GlyphPower = '', GlyphRepair = '', GlyphSwitch = '', GlyphWarning = '', GlyphInfo = '',
             GlyphPackage = '', GlyphTasks = '', GlyphHome = '', GlyphUndo = '', GlyphSave = '',
             GlyphRocket = '', GlyphLink = '', GlyphLog = '', GlyphPlay = '', GlyphExit = '',
-            GlyphHistory = '', GlyphPin = '', GlyphGlobe = '', GlyphServer = '', GlyphSpeed = '';
+            GlyphHistory = '', GlyphPin = '', GlyphGlobe = '', GlyphServer = '', GlyphSpeed = '',
+            GlyphView = '', GlyphHide = '',
+            GlyphChat = '', GlyphDashboard = '', GlyphDiagnostic = '\uE9D9';
 
         static Font _iconFont;
         static bool _iconFontChecked;

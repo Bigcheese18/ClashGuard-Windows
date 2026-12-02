@@ -4,6 +4,7 @@ using System.IO;
 using System.Net.NetworkInformation;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 using Timer = System.Windows.Forms.Timer;
 
 namespace ClashGuard
@@ -16,12 +17,12 @@ namespace ClashGuard
     {
         const int LocalIntervalMs = 10 * 1000;
         const int ExitIntervalSec = 60;
+        const int SlowIntervalSec = 5 * 60; // STUN and claude.ai; also on 立即检查 and every confirming re-check
 
         readonly Control _ui; // marshals background results onto the UI thread
         readonly NotifyIcon _tray;
-        readonly ContextMenuStrip _menu, _more;
-        readonly ToolStripMenuItem _miHeadline, _miToggle, _miRestore, _miAcceptance, _miAutostart, _miRestore2, _miAutostart2,
-                                   _miIpAlert, _miIpAlert2;
+        readonly ContextMenuStrip _menu;
+        readonly ToolStripMenuItem _miHeadline, _miToggle, _miRestore, _miAcceptance, _miAutostart, _miIpAlert;
         readonly Timer _timer;
         readonly EventWaitHandle _showSignal;
         RegisteredWaitHandle _showWait;
@@ -32,7 +33,7 @@ namespace ClashGuard
         ExitState _exits;
         Verdict _verdict = new Verdict { State = Overall.Checking, Severity = Severity.Neutral, Headline = "正在检查…" };
         int _overseasFailStreak;
-        DateTime _lastExitCheck = DateTime.MinValue;
+        DateTime _lastExitCheck = DateTime.MinValue, _lastSlowCheck = DateTime.MinValue;
         int _localBusy, _exitBusy;
         Overall? _notified;
 
@@ -55,7 +56,7 @@ namespace ClashGuard
             _menu.Items.Add(new ToolStripSeparator());
             _miToggle = Item("关闭断网保护（临时）", Theme.GlyphPower, () => ToggleProtection(null));
             _menu.Items.Add(_miToggle);
-            _miAcceptance = Item("运行验收 1-8", Theme.GlyphTasks, () => RunAcceptance(null));
+            _miAcceptance = Item("运行验收 1-8、12", Theme.GlyphTasks, () => RunAcceptance(null));
             _menu.Items.Add(_miAcceptance);
             _menu.Items.Add(new ToolStripSeparator());
             var sub = Item("更多", Theme.GlyphMore, null);
@@ -79,23 +80,6 @@ namespace ClashGuard
             foreach (ToolStripItem it in _menu.Items) MenuRenderer.Item(it);
             _menu.Opening += (s, e) => UpdateMenu();
 
-            // The main panel's 更多 button: what has no tile there.
-            _more = new ContextMenuStrip();
-            MenuRenderer.Apply(_more);
-            _miRestore2 = Item("恢复到部署前…", Theme.GlyphUndo, () => ConfirmRestore(_form));
-            _more.Items.Add(_miRestore2);
-            _more.Items.Add(new ToolStripSeparator());
-            _miAutostart2 = Item("开机自动启动", '\0', ToggleAutostart);
-            _more.Items.Add(_miAutostart2);
-            _miIpAlert2 = Item("海外出口 IP 变了就提醒", '\0', ToggleIpAlert);
-            _more.Items.Add(_miIpAlert2);
-            _more.Items.Add(Item("在桌面创建「恢复网络」快捷方式", Theme.GlyphLink, () => CreateShortcut(true)));
-            _more.Items.Add(Item("关于 ClashGuard " + App.Version, Theme.GlyphInfo, () => Shell.Open(Paths.RepoUrl)));
-            _more.Items.Add(new ToolStripSeparator());
-            _more.Items.Add(Item("退出 ClashGuard", Theme.GlyphCancel, ExitThread));
-            foreach (ToolStripItem it in _more.Items) MenuRenderer.Item(it);
-            _more.Opening += (s, e) => UpdateMenu();
-
             _tray = new NotifyIcon
             {
                 Icon = IconFor(_verdict, SystemInformation.SmallIconSize.Width),
@@ -111,6 +95,8 @@ namespace ClashGuard
             _timer.Start();
 
             NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+            SystemEvents.TimeChanged += OnTimeChanged;
 
             _showSignal = showSignal;
             _showWait = ThreadPool.RegisterWaitForSingleObject(_showSignal,
@@ -139,13 +125,31 @@ namespace ClashGuard
         void OnNetworkChanged(object sender, EventArgs e)
         {
             // TUN up/down shows up here; re-check soon, including exits.
-            Post(() =>
-            {
-                _lastExitCheck = DateTime.MinValue;
-                var t = new Timer { Interval = 3000 };
-                t.Tick += (s, a) => { t.Stop(); t.Dispose(); Tick(false); };
-                t.Start();
-            });
+            Post(() => CheckSoon(3000, false));
+        }
+
+        void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            // Back from sleep: the TUN and the core may still be coming up, and the last
+            // results are from before the sleep. Check everything, the slow checks too.
+            if (e.Mode == PowerModes.Resume) Post(() => CheckSoon(5000, true));
+        }
+
+        void OnTimeChanged(object sender, EventArgs e)
+        {
+            // Clock or time zone changed. DateTime.Now keeps the old zone until the cache is
+            // cleared, and the watchdog log is written in local time: without this its age
+            // would be off by the zone difference ("自愈任务超过 5 分钟没运行").
+            TimeZoneInfo.ClearCachedData();
+            Post(() => CheckSoon(1000, false));
+        }
+
+        void CheckSoon(int delayMs, bool all)
+        {
+            _lastExitCheck = DateTime.MinValue;
+            var t = new Timer { Interval = delayMs };
+            t.Tick += (s, a) => { t.Stop(); t.Dispose(); Tick(all); };
+            t.Start();
         }
 
         public void RefreshNow()
@@ -171,11 +175,16 @@ namespace ClashGuard
             if (due && Interlocked.CompareExchange(ref _exitBusy, 1, 0) == 0)
             {
                 _lastExitCheck = DateTime.Now;
+                bool slow = forceExits || (DateTime.Now - _lastSlowCheck).TotalSeconds >= SlowIntervalSec;
+                if (slow) _lastSlowCheck = DateTime.Now;
+                IpType known = _exits != null ? _exits.Type : null;
+                IpPure knownPure = _exits != null ? _exits.Pure : null;
+                IpTrust knownTrust = _exits != null ? _exits.Trust : null;
                 if (_form != null && _form.Visible) Render();
                 ThreadPool.QueueUserWorkItem(_ =>
                 {
                     ExitState x = null;
-                    try { x = Probe.Exits(); }
+                    try { x = Probe.Exits(slow, known, knownPure, knownTrust); }
                     catch (Exception e) { App.Log("probe exits: " + e); }
                     finally { Interlocked.Exchange(ref _exitBusy, 0); }
                     if (x != null) Post(() => OnExits(x));
@@ -194,7 +203,9 @@ namespace ClashGuard
 
         static bool IpAlertEnabled { get { return !File.Exists(IpAlertOffPath); } }
 
-        void ToggleIpAlert()
+        public bool IpAlertOn { get { return IpAlertEnabled; } }
+
+        public void ToggleIpAlert()
         {
             try
             {
@@ -264,6 +275,12 @@ namespace ClashGuard
 
         void OnExits(ExitState x)
         {
+            if (_exits != null)
+            {
+                // not re-checked this time
+                if (x.Udp == null) x.Udp = _exits.Udp;
+                if (x.Claude == null) x.Claude = _exits.Claude;
+            }
             _exits = x;
             CheckExitChange(x);
             if (x.Overseas != null && !x.Overseas.Ok)
@@ -413,12 +430,12 @@ namespace ClashGuard
             // One item: off while protected, on otherwise (on a fresh machine it opens the wizard).
             _miToggle.Text = on ? "关闭断网保护（临时）…" : deployed ? "开启断网保护" : "开始部署…";
             _miToggle.Enabled = on ? deployed : Paths.ScriptsDir != null;
-            _miRestore.Enabled = _miRestore2.Enabled = l != null && l.RestoreAvailable;
+            _miRestore.Enabled = RestoreAvailable;
             _miAcceptance.Enabled = Paths.ScriptsDir != null;
             bool auto = false;
             try { auto = Shell.AutostartEnabled; } catch { }
-            _miAutostart.Checked = _miAutostart2.Checked = auto;
-            _miIpAlert.Checked = _miIpAlert2.Checked = IpAlertEnabled;
+            _miAutostart.Checked = auto;
+            _miIpAlert.Checked = IpAlertEnabled;
         }
 
         public void RunAcceptance(IWin32Window owner)
@@ -433,25 +450,14 @@ namespace ClashGuard
                 _form = new StatusForm(this);
             }
             Render();
-            if (!_form.Visible)
-            {
-                _form.Show();
-                _form.PlaceNearTray();
-            }
+            if (!_form.Visible) _form.ShowRestored();
             if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
             _form.Activate();
         }
 
         public LocalState Local { get { return _local; } }
 
-        /// <summary>
-        /// The main panel's 更多 menu: what has no tile there. Windows 11 hides new tray
-        /// icons under "^", so many people only ever see the panel.
-        /// </summary>
-        public void ShowMoreMenu(Control anchor)
-        {
-            _more.Show(anchor, new Point(0, anchor.Height));
-        }
+        public bool RestoreAvailable { get { return _local != null && _local.RestoreAvailable; } }
 
         public void ToggleProtection(IWin32Window owner)
         {
@@ -490,42 +496,21 @@ namespace ClashGuard
             else RunAction(ScriptAction.On(), owner);
         }
 
-        WizardForm _wizard;
+        // The tools open as pages of the main window (no windows of their own).
 
         public void ShowWizard()
         {
-            if (_wizard == null || _wizard.IsDisposed)
-            {
-                _wizard = new WizardForm(this);
-                _wizard.FormClosed += (s, e) => { _wizard = null; RefreshNow(); };
-                _wizard.Show();
-            }
-            if (_wizard.WindowState == FormWindowState.Minimized) _wizard.WindowState = FormWindowState.Normal;
-            _wizard.Activate();
+            ShowStatus();
+            _form.OpenWizard();
         }
-
-        NodesForm _nodes;
 
         public void ShowNodes()
         {
-            if (_nodes == null || _nodes.IsDisposed)
-            {
-                string err;
-                string path = ProfileEditor.CurrentProfilePath(out err);
-                if (path == null)
-                {
-                    MessageBox.Show(err, "ClashGuard · 管理节点", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return;
-                }
-                _nodes = new NodesForm(this, path);
-                _nodes.FormClosed += (s, e) => { _nodes = null; RefreshNow(); };
-                _nodes.Show();
-            }
-            if (_nodes.WindowState == FormWindowState.Minimized) _nodes.WindowState = FormWindowState.Normal;
-            _nodes.Activate();
+            ShowStatus();
+            _form.OpenNodes();
         }
 
-        void ConfirmRestore(IWin32Window owner)
+        public void ConfirmRestore(IWin32Window owner)
         {
             DialogResult r = MessageBox.Show(owner,
                 "恢复到部署 ClashGuard 之前的状态：\n\n" +
@@ -546,9 +531,14 @@ namespace ClashGuard
         {
             if (_runner != null && !_runner.IsDisposed)
             {
-                _runner.Activate();
-                MessageBox.Show(owner, "还有一个操作没结束（" + _runner.Text + "），等它跑完再试。", "ClashGuard");
-                return false;
+                if (_runner.Busy)
+                {
+                    ShowStatus();
+                    _form.OpenRunner(_runner);
+                    MessageBox.Show(_form, "还有一个操作没结束（" + _runner.Action.Title + "），等它跑完再试。", "ClashGuard");
+                    return false;
+                }
+                _runner.Close(); // finished: its page makes way for the new run
             }
             if (Restricted)
             {
@@ -561,7 +551,7 @@ namespace ClashGuard
                 if (r != DialogResult.Yes) return false;
             }
             _runner = new RunnerForm(a);
-            _runner.ExportDiagnostics = () => ExportDiagnostics(_runner);
+            _runner.ExportDiagnostics = () => ExportDiagnostics(_form);
             if (a.Key == "off")
             {
                 // Undo for a misclick: offered once protection is off.
@@ -576,55 +566,31 @@ namespace ClashGuard
                     try { done(r.ExitCode); } catch (Exception e) { App.Log("run callback: " + e); }
                 }
             };
-            _runner.FormClosed += (s, e) => { _runner = null; RefreshNow(); };
-            _runner.Show();
+            _runner.FormClosed += (s, e) => { if (s == _runner) _runner = null; RefreshNow(); };
+            ShowStatus();
+            _form.OpenRunner(_runner);
             return true;
         }
 
+        /// <summary>The 导出诊断包 page, exporting right away.</summary>
         public void ExportDiagnostics(IWin32Window owner)
         {
-            Cursor.Current = Cursors.WaitCursor;
-            try
-            {
-                string zip = Diagnostics.Export(_local, _exits, _verdict);
-                App.Log("diagnostics " + zip);
-                MessageBox.Show(owner,
-                    "诊断包已保存到桌面：\n" + Path.GetFileName(zip) + "\n\n" +
-                    "里面不含节点配置；密码、节点地址、用户名已替换，公网 IP 只保留前两段。\n" +
-                    "发给别人前可以先解压看一眼。提问请到 GitHub Issues。",
-                    "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                Shell.RevealInExplorer(zip);
-            }
-            catch (Exception e)
-            {
-                App.Log("diagnostics failed: " + e);
-                MessageBox.Show(owner, "导出失败：" + e.Message, "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                Cursor.Current = Cursors.Default;
-            }
+            ShowStatus();
+            _form.OpenDiagnostics(true);
+        }
+
+        /// <summary>Writes the diagnostics zip to the desktop and returns its path (throws on failure).</summary>
+        public string ExportDiagnosticsZip()
+        {
+            string zip = Diagnostics.Export(_local, _exits, _verdict);
+            App.Log("diagnostics " + zip);
+            return zip;
         }
 
         public void ShowOfflineHelp(IWin32Window owner)
         {
-            bool canOff = _local != null && _local.Deployed && !_local.OffFlag;
-            string text =
-                "开着 ClashGuard 后完全上不了网，按顺序试：\n\n" +
-                "1. 打开 Clash Verge，等 1 分钟。代理恢复后网络会自己回来。\n" +
-                "2. 还不行：关闭断网保护（会弹管理员确认，点「是」）。防火墙会恢复成部署前的样子。\n" +
-                "3. 这个托盘程序打不开时：双击桌面上的「ClashGuard 恢复网络」，在弹窗里点「是」。\n" +
-                "4. 都不行：照着 docs\\emergency.md 的手动步骤做，可以先用手机热点查资料。\n";
-            if (canOff)
-            {
-                DialogResult r = MessageBox.Show(owner, text + "\n现在就关闭断网保护吗？", "ClashGuard · 断网了怎么办",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
-                if (r == DialogResult.Yes) RunAction(ScriptAction.Off(), owner);
-            }
-            else
-            {
-                MessageBox.Show(owner, text, "ClashGuard · 断网了怎么办", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
+            ShowStatus();
+            _form.OpenHelp();
         }
 
         public void OpenClashVerge()
@@ -638,13 +604,22 @@ namespace ClashGuard
             Shell.Open(exe);
         }
 
-        void ToggleAutostart()
+        public bool AutostartOn
+        {
+            get
+            {
+                try { return Shell.AutostartEnabled; }
+                catch { return false; }
+            }
+        }
+
+        public void ToggleAutostart()
         {
             try { Shell.SetAutostart(!Shell.AutostartEnabled); }
             catch (Exception e) { MessageBox.Show("设置失败：" + e.Message, "ClashGuard"); }
         }
 
-        void CreateShortcut(bool interactive)
+        public void CreateShortcut(bool interactive)
         {
             if (!File.Exists(Paths.OffScript))
             {
@@ -668,20 +643,23 @@ namespace ClashGuard
             }
         }
 
+        public void Quit() { ExitThread(); }
+
         protected override void ExitThreadCore()
         {
-            if (_runner != null && !_runner.IsDisposed)
+            if (_runner != null && !_runner.IsDisposed && _runner.Busy)
             {
                 MessageBox.Show("还有脚本在运行，等它结束再退出。", "ClashGuard");
                 return;
             }
             NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            SystemEvents.TimeChanged -= OnTimeChanged;
             if (_showWait != null) _showWait.Unregister(null);
             _timer.Stop();
             _tray.Visible = false;
             _tray.Dispose();
             if (_form != null) _form.Dispose();
-            if (_wizard != null) _wizard.Dispose();
             _ui.Dispose();
             base.ExitThreadCore();
         }

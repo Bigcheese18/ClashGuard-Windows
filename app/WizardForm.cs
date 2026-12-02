@@ -717,7 +717,7 @@ namespace ClashGuard
         {
             FlowLayoutPanel p = Page();
             Section what = Card("开启断网保护", "会弹一次管理员确认（UAC），大约 1-2 分钟。");
-            what.Add(Para("会做这些：停掉 v2rayN / sing-box、清掉系统代理 → 备份防火墙和客户端配置 → Chrome WebRTC 策略 → 杀开关（出站默认阻断，只放行 TUN 和代理内核）→ 自愈任务 → 验收 1-8。", true, false, what.ContentWidth));
+            what.Add(Para("会做这些：停掉 v2rayN / sing-box、清掉系统代理 → 备份防火墙和客户端配置 → Chrome WebRTC 策略 → 杀开关（出站默认阻断，只放行 TUN 和代理内核）→ 自愈任务 → 验收 1-8、12。", true, false, what.ContentWidth));
             var safe = new StatusLine(what.ContentWidth) { AutoHide = false };
             safe.Set(Mark.Ok, "任何一步失败都会自动回滚，网络保持可用。");
             what.Add(safe);
@@ -744,7 +744,7 @@ namespace ClashGuard
                 if (code == 0)
                 {
                     _deployed = true;
-                    _p5Status.Set(Mark.Ok, "部署完成，验收 1-8 全部通过。");
+                    _p5Status.Set(Mark.Ok, "部署完成，验收 1-8、12 全部通过。");
                     UpdateButtons();
                     Go(6);
                     return;

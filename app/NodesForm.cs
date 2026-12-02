@@ -46,7 +46,8 @@ namespace ClashGuard
         // Jump nodes an earlier dev build put in the exit group one by one, converted on load.
         List<string> _migrated;
 
-        readonly Label _lbInfo;
+        readonly Label _lbInfo, _lbTitle;
+        int _left;                        // the column's left edge: centered when the window is wide
         readonly Callout _lbStatus;
         readonly Panel _bottom;
         readonly FlowLayoutPanel _body;
@@ -86,7 +87,8 @@ namespace ClashGuard
 
             int cw = Ui.Px(640);
             var header = new Panel { Dock = DockStyle.Top, Height = Ui.Px(78), BackColor = Theme.Surface };
-            header.Controls.Add(new Label { Text = "管理节点", AutoSize = true, Font = Theme.Title, Location = new Point(Ui.Px(20), Ui.Px(12)) });
+            _lbTitle = new Label { Text = "管理节点", AutoSize = true, Font = Theme.Title, Location = new Point(Ui.Px(20), Ui.Px(12)) };
+            header.Controls.Add(_lbTitle);
             _lbInfo = new Label
             {
                 AutoSize = true, MaximumSize = new Size(cw, 0), ForeColor = Theme.Muted, UseMnemonic = false,
@@ -207,21 +209,48 @@ namespace ClashGuard
             _lstRoutes.SelectedIndexChanged += (s, e) => UpdateButtons();
 
             Reload();
+            Center();
             LayoutBottom();
         }
 
         // ------------------------------------------------------------ layout helpers
+
+        static int ColumnWidth { get { return Ui.Px(640); } }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            Center();
+        }
+
+        /// <summary>
+        /// In a wide window (maximized, or inside the main window) the cards, the title over
+        /// them and the bar under them line up in one column in the middle.
+        /// </summary>
+        void Center()
+        {
+            if (_body == null || _lbTitle == null) return;
+            int pad = Ui.Px(20);
+            int left = Math.Max(pad, (ClientSize.Width - ColumnWidth - SystemInformation.VerticalScrollBarWidth) / 2);
+            if (left == _left) return;
+            _left = left;
+            _body.Padding = new Padding(left, Ui.Px(16), pad, Ui.Px(4));
+            _lbTitle.Left = left;
+            _lbInfo.Left = left + Ui.Px(2);
+            LayoutBottom();
+        }
 
         /// <summary>The status box over the buttons; the bottom bar grows with it.</summary>
         void LayoutBottom()
         {
             if (_bottom == null || _btnSave == null) return;
             int pad = Ui.Px(20);
-            int w = Math.Max(Ui.Px(200), _bottom.ClientSize.Width - pad * 2);
+            int left = Math.Max(pad, _left);
+            int w = Math.Max(Ui.Px(200), Math.Min(ColumnWidth, _bottom.ClientSize.Width - left - pad));
             if (_lbStatus.Width != w) _lbStatus.Width = w;
-            _lbStatus.Location = new Point(pad, Ui.Px(14));
+            _lbStatus.Location = new Point(left, Ui.Px(14));
             int y = _lbStatus.Bottom + Ui.Px(12);
-            _btnClose.Location = new Point(_bottom.ClientSize.Width - pad - _btnClose.Width, y);
+            _btnClose.Location = new Point(left + w - _btnClose.Width, y);
             _btnSave.Location = new Point(_btnClose.Left - Ui.Px(10) - _btnSave.Width, y);
             _btnUndo.Location = new Point(_btnSave.Left - Ui.Px(10) - _btnUndo.Width, y);
             int h = y + _btnSave.Height + Ui.Px(14);
@@ -400,6 +429,14 @@ namespace ClashGuard
                     SetHint(_hintMode, true, "配置是上个测试版的写法，已经替你改好，点「保存并生效」写进配置");
                 }
                 catch (Exception e) { SetHint(_hintMode, false, e.Message); }
+            }
+            // A profile made before the templates had UDP rules: UDP to overseas sites (QUIC, WebRTC)
+            // leaves DIRECT with the real IP. Add the rules the same way (pending, listed in the
+            // status below, saved with 保存并生效).
+            if (_ed != null && _ed.Problem == null && _ed.UdpGuardMissing)
+            {
+                try { _ed.AddUdpGuard(); }
+                catch (Exception e) { App.Log("udp guard: " + e.Message); }
             }
             SetHint(_hintJump, null, "");
             SetHint(_hintExit, null, "");

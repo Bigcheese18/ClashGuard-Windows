@@ -98,7 +98,13 @@ namespace ClashGuard
             ForeColor = Theme.Text;
         }
 
-        protected void ClearBack(Graphics g) { g.Clear(Theme.BackOf(Parent ?? this)); }
+        protected void ClearBack(Graphics g)
+        {
+            // On the tinted banner, show the gradient behind it rather than a flat box.
+            var hero = Parent as HeroCard;
+            if (hero != null) { hero.PaintBackFor(this, g); return; }
+            g.Clear(Theme.BackOf(Parent ?? this));
+        }
 
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Hot = true; Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); Hot = false; Down = false; Invalidate(); }
@@ -508,6 +514,8 @@ namespace ClashGuard
         Mark _mark;
         public bool AutoHide = true;
         public Color? TextColor;
+        /// <summary>Lines after the first in gray: the result first, the details under it.</summary>
+        public bool QuietTail;
 
         public StatusLine(int width, Font font = null)
         {
@@ -534,9 +542,21 @@ namespace ClashGuard
         int MarkSize { get { return Ui.Px(16); } }
         int TextLeft { get { return _mark == Mark.None ? 0 : MarkSize + Ui.Px(8); } }
 
+        /// <summary>With <see cref="QuietTail"/>, the text split at its first line break.</summary>
+        bool Split(out string head, out string tail)
+        {
+            string t = Text ?? "";
+            int i = QuietTail ? t.IndexOf('\n') : -1;
+            head = i < 0 ? t : t.Substring(0, i);
+            tail = i < 0 ? null : t.Substring(i + 1);
+            return i >= 0;
+        }
+
         protected override int HeightFor(int width)
         {
-            int th = TextHeight(Text, Font, width - TextLeft);
+            string head, tail;
+            int tw = width - TextLeft;
+            int th = Split(out head, out tail) ? TextHeight(head, Font, tw) + TextHeight(tail, Font, tw) : TextHeight(Text, Font, tw);
             return Math.Max(th, _mark == Mark.None || Text.Length == 0 ? th : MarkSize) + Ui.Px(2);
         }
 
@@ -547,7 +567,16 @@ namespace ClashGuard
             int line = TextRenderer.MeasureText("中", Font).Height;
             Marks.Draw(g, _mark, new Rectangle(0, Math.Max(0, (line - MarkSize) / 2) + Ui.Px(1), MarkSize, MarkSize));
             Color c = TextColor ?? (_mark == Mark.Fail ? Theme.Bad : _mark == Mark.None || _mark == Mark.Wait ? Theme.Muted : Theme.Text);
-            DrawWrapped(g, Text, Font, Enabled ? c : Theme.Faint, new Rectangle(TextLeft, Ui.Px(1), Width - TextLeft, Height));
+            var r = new Rectangle(TextLeft, Ui.Px(1), Width - TextLeft, Height);
+            string head, tail;
+            if (!Split(out head, out tail))
+            {
+                DrawWrapped(g, Text, Font, Enabled ? c : Theme.Faint, r);
+                return;
+            }
+            DrawWrapped(g, head, Font, Enabled ? c : Theme.Faint, r);
+            int hh = TextHeight(head, Font, r.Width);
+            DrawWrapped(g, tail, Font, Enabled ? Theme.Muted : Theme.Faint, new Rectangle(r.X, r.Y + hh, r.Width, Math.Max(0, r.Height - hh)));
         }
     }
 
@@ -771,7 +800,7 @@ namespace ClashGuard
     /// A scrolling panel. Scrolling moves child windows by copying pixels, which can
     /// leave stale copies of painted controls; repaint everything after a scroll.
     /// </summary>
-    sealed class ScrollPanel : Panel
+    class ScrollPanel : Panel
     {
         public ScrollPanel() { DoubleBuffered = true; ResizeRedraw = true; AutoScroll = true; }
 

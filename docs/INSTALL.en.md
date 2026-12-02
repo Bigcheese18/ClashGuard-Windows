@@ -97,7 +97,7 @@ It runs preflight → backup → Chrome WebRTC policy → kill switch → accept
 
 ### 6. Acceptance
 
-`scripts/acceptance.ps1` runs 1-8 by default; `-Disruptive` runs 9-11; `-Mode chain|direct` makes test 2 check the connection mode.  
+`scripts/acceptance.ps1` runs 1-8 and 12 by default; `-Disruptive` adds 9-11; `-Mode chain|direct` makes test 2 check the connection mode.  
 9-11 need you to switch to a dead node / turn TUN off / exit the GUI; see `docs/acceptance.md`.
 
 ### 7. Roll back

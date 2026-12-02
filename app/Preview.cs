@@ -1,6 +1,9 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace ClashGuard
@@ -39,8 +42,78 @@ namespace ClashGuard
             return 0;
         }
 
-        /// <summary>ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|restricted|ipchange|short]</summary>
-        public static int Status(string png, string state)
+        [DllImport("user32.dll")]
+        static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+
+        /// <summary>
+        /// Like <see cref="Shot"/> for a window showing a web page: it stays open for
+        /// <paramref name="waitMs"/> so the page can load, and is captured as the screen shows it
+        /// (a web page draws outside what DrawToBitmap sees).
+        /// </summary>
+        public static int ShotLive(Form f, string png, int waitMs, Action afterShow = null)
+        {
+            f.StartPosition = FormStartPosition.Manual;
+            f.Location = new Point(-20000, -20000);
+            f.ShowInTaskbar = false;
+            f.Show();
+            Application.DoEvents();
+            if (afterShow != null) afterShow();
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < waitMs)
+            {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(30);
+            }
+            Point origin = f.PointToScreen(Point.Empty);
+            var client = new Rectangle(origin.X - f.Left, origin.Y - f.Top, f.ClientSize.Width, f.ClientSize.Height);
+            using (var whole = new Bitmap(f.Width, f.Height))
+            using (var live = new Bitmap(f.Width, f.Height))
+            using (var bmp = new Bitmap(client.Width, client.Height))
+            {
+                // The window's own controls as DrawToBitmap paints them, the browser as the compositor shows it.
+                f.DrawToBitmap(whole, new Rectangle(0, 0, f.Width, f.Height));
+                using (Graphics g = Graphics.FromImage(live))
+                {
+                    IntPtr hdc = g.GetHdc();
+                    PrintWindow(f.Handle, hdc, 2); // PW_RENDERFULLCONTENT
+                    g.ReleaseHdc(hdc);
+                }
+                using (Graphics g = Graphics.FromImage(whole))
+                    foreach (Control web in Browsers(f))
+                    {
+                        Point p = web.PointToScreen(Point.Empty);
+                        var r = new Rectangle(p.X - f.Left, p.Y - f.Top, web.Width, web.Height);
+                        g.DrawImage(live, r, r, GraphicsUnit.Pixel);
+                    }
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.DrawImage(whole, new Rectangle(0, 0, client.Width, client.Height), client, GraphicsUnit.Pixel);
+                    using (var pen = new Pen(Theme.BorderStrong)) g.DrawRectangle(pen, 0, 0, client.Width - 1, client.Height - 1);
+                }
+                bmp.Save(png, ImageFormat.Png);
+            }
+            f.Dispose();
+            return 0;
+        }
+
+        static System.Collections.Generic.IEnumerable<Control> Browsers(Control c)
+        {
+            foreach (Control child in c.Controls)
+            {
+                if (child is Microsoft.Web.WebView2.WinForms.WebView2 && child.Visible) yield return child;
+                foreach (Control b in Browsers(child)) yield return b;
+            }
+        }
+
+        /// <summary>
+        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky]
+        /// [WxH] [page] [arg]: the window at that client size in 96-DPI pixels (default 1140x800; narrower than 940
+        /// shrinks the side bar to icons, and a narrow overview stacks in one column), showing page:
+        /// overview (default), ipsuper|ippure|netcoffee (loads the real site; arg = milliseconds to wait,
+        /// default 20000; what the IPSuper page showed goes to &lt;png&gt;.probe.txt), nodes (arg = a profile.yaml),
+        /// run, wizard, help (遇到问题), diag (遇到问题 scrolled to 导出诊断包) or settings.
+        /// </summary>
+        public static int Status(string png, string state, string size = null, string page = null, string arg = null)
         {
             var l = new LocalState
             {
@@ -52,7 +125,25 @@ namespace ClashGuard
             {
                 Time = DateTime.Now,
                 Domestic = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "中国 上海 电信", Country = "CN" },
-                Overseas = new ExitInfo { Ok = true, Ip = "203.0.113.45", Where = "美国 加州 洛杉矶 · Example ISP", Country = "US" },
+                Overseas = new ExitInfo { Ok = true, Ip = "203.0.113.45", Where = "US", Country = "US" },
+                Claude = new ExitInfo { Ok = true, Ip = "203.0.113.45", Where = "US", Country = "US" },
+                Type = new IpType { Time = DateTime.Now, Ok = true, Ip = "203.0.113.45", Country = "US", Isp = "Example Cable", As = "AS64500 Example Cable Communications" },
+                Pure = new IpPure
+                {
+                    Time = DateTime.Now, Ok = true, ForIp = "203.0.113.45", Ip = "203.0.113.45", CountryCode = "US", Country = "United States",
+                    Region = "New Jersey", City = "Newark", Asn = 64500, AsOrg = "Example Cable", Score = 3, Residential = true,
+                },
+                Trust = new IpTrust
+                {
+                    Time = DateTime.Now, Ok = true, ForIp = "203.0.113.45", CountryCode = "US", Country = "United States", Region = "New Jersey", City = "Newark",
+                    Asn = 64500, AsOrg = "Example Cable", Score = 92, Residential = true,
+                },
+                Udp = new UdpState
+                {
+                    Time = DateTime.Now,
+                    Domestic = new[] { new StunReply { Server = "stun.miwifi.com:3478", Mapped = "198.51.100.23" } },
+                    Overseas = new[] { new StunReply { Server = "stun.l.google.com:19302", Error = "无响应" }, new StunReply { Server = "stun.cloudflare.com:3478", Error = "无响应" } },
+                },
             };
             int streak = 0;
             switch (state)
@@ -61,15 +152,59 @@ namespace ClashGuard
                 case "new": l.Deployed = false; l.RestoreAvailable = false; l.FirewallBlock = false; l.WatchdogLast = null; break;
                 case "bad": x.Overseas = new ExitInfo { Ok = false, Error = "超时" }; streak = 2; l.TunUp = false; break;
                 case "leak": x.Overseas = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "中国 上海 电信", Country = "CN" }; break;
+                case "udpleak": x.Udp.Overseas[0] = new StunReply { Server = "stun.l.google.com:19302", Mapped = "198.51.100.23" }; break;
+                case "claudeleak": x.Claude = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "CN", Country = "CN" }; break;
+                case "hosting":
+                    x.Type.Hosting = true; x.Type.Isp = "Example Hosting"; x.Type.As = "AS64501 Example Hosting LLC";
+                    x.Pure.Residential = false; x.Pure.Score = 78; x.Pure.Asn = 64501; x.Pure.AsOrg = "Example Hosting LLC"; x.Pure.Region = "Virginia"; x.Pure.City = "Ashburn";
+                    break;
+                case "mixed": x.Pure.Score = 41; x.Pure.Broadcast = true; x.Type.Hosting = true; x.Trust.Score = 58; break;
+                case "risky": x.Trust.Score = 18; x.Trust.Vpn = true; x.Trust.Abuser = true; x.Trust.Residential = false; x.Trust.Datacenter = true; break;
+                case "checking": x.Udp = null; x.Claude = null; x.Pure = null; x.Type = null; x.Trust = null; break;
             }
             Verdict v = Probe.Evaluate(l, x, streak);
-            if (state == "short") StatusForm.TestScreenHeight = Ui.Px(600); // a screen too short for the window: it scrolls
+            var run = new LastRun { LogPath = "run-acceptance.log", Time = DateTime.Now.AddMinutes(-42), Finished = true, Tests = new System.Collections.Generic.List<TestResult>() };
+            foreach (int n in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 12 })
+                run.Tests.Add(new TestResult { Number = n, State = state == "failrun" && n == 4 ? "FAIL" : "PASS", Detail = state == "failrun" && n == 4 ? "ipify=timeout ipinfo=203.0.113.45 httpbin=203.0.113.45" : "" });
+            foreach (int n in new[] { 9, 10, 11 }) run.Tests.Add(new TestResult { Number = n, State = "SKIP", Detail = "not run" });
+            LastRun.Preview = true;
+            LastRun.Override = state == "norun" ? null : run;
+            IpSuperResult.PreviewOut = png + ".probe.txt";
+            WebPage.DataFolder = Path.Combine(Path.GetTempPath(), "ClashGuard-preview-webview2");
+            bool web = page == "ipsuper" || page == "ippure" || page == "netcoffee";
+            if (!web && state != "new" && state != "checking")
+                IpSuperResult.Last = new IpSuperResult { Time = DateTime.Now.AddMinutes(-12), Ip = "203.0.113.45", Score = "96", Badge = "安全", Threats = "0" };
             var f = new StatusForm(null);
+            int w = 1140, h = 800;
+            if (!string.IsNullOrEmpty(size))
+            {
+                string[] p = size.Split('x');
+                if (p.Length == 2) { int.TryParse(p[0], out w); int.TryParse(p[1], out h); }
+            }
+            f.ClientSize = Ui.Size(w, h);
+            f.PreviewHideIps(state == "hideip");
             string notice = state == "ipchange"
                 ? "14:05 海外出口 IP 变了：203.0.113.12（US）→ 203.0.113.45（US）\n不是你切换的话，先别登录重要账号：可能是住宅服务商换了 IP，或者在 Clash Verge 里选了别的节点。"
                 : null;
             f.Render(l, x, v, false, state == "restricted", notice);
-            return Shot(f, png);
+            Action open = () => { };
+            switch (page ?? "")
+            {
+                case "ipsuper": case "ippure": case "netcoffee": open = () => f.OpenSite(page); break;
+                case "nodes": open = () => f.OpenNodes(NodesForm.Preview(arg)); break;
+                case "run": open = () => f.OpenRunner(RunnerForm.Preview("pass")); break;
+                case "wizard": open = () => f.OpenWizard(WizardForm.Preview(0)); break;
+                case "diag": open = () => f.OpenDiagnostics(false); break;
+                case "help": open = () => f.OpenHelp(); break;
+                case "settings": open = () => f.OpenSettings(); break;
+            }
+            if (web)
+            {
+                int wait;
+                if (!int.TryParse(arg, out wait)) wait = 20000;
+                return ShotLive(f, png, wait, open);
+            }
+            return Shot(f, png, open);
         }
 
         /// <summary>ClashGuard.exe --preview-run &lt;png&gt; [running|pass|fail|off]</summary>
@@ -83,7 +218,7 @@ namespace ClashGuard
         {
             var strip = new ContextMenuStrip();
             MenuRenderer.Apply(strip);
-            foreach (string t in new[] { "保护中", "-", "打开主界面", "管理节点（换住宅 / 加跳板）…", "立即检查", "-", "关闭断网保护（临时）…", "运行验收 1-8", "-", "更多", "断网了怎么办？", "退出 ClashGuard" })
+            foreach (string t in new[] { "保护中", "-", "打开主界面", "管理节点（换住宅 / 加跳板）…", "立即检查", "-", "关闭断网保护（临时）…", "运行验收 1-8、12", "-", "更多", "断网了怎么办？", "退出 ClashGuard" })
             {
                 if (t == "-") { strip.Items.Add(new ToolStripSeparator()); continue; }
                 var mi = new ToolStripMenuItem(t) { Image = Theme.GlyphBitmap(Theme.GlyphHome, Theme.Muted, Ui.Px(16)) };

@@ -15,6 +15,15 @@ namespace ClashGuard
             // No UI; used by maintainers and AI agents to read what the tray would show.
             if (args.Length >= 2 && args[0] == "--selftest") return SelfTest(args[1]);
 
+            // ClashGuard.exe --stun-selftest <out.txt>: the STUN parser against RFC 5769's samples
+            // (no network). Writes "PASS ..." or "FAIL ..."; exit code 0 or 1.
+            if (args.Length >= 2 && args[0] == "--stun-selftest")
+            {
+                string r = Stun.SelfTest();
+                File.WriteAllText(args[1], r, new System.Text.UTF8Encoding(false));
+                return r.StartsWith("PASS", StringComparison.Ordinal) ? 0 : 1;
+            }
+
             // ClashGuard.exe --make-profile <input.txt> <out.yaml>: build a profile without installing it.
             // input.txt lines: mode=chain|direct, jump=<share link> (0-2), residential=<host:port:user:pass>
             if (args.Length >= 3 && args[0] == "--make-profile") return MakeProfile(args[1], args[2]);
@@ -71,14 +80,15 @@ namespace ClashGuard
                 return 0;
             }
 
-            // Screenshots with sample data (nothing runs): --preview-status <png> [good|off|bad|new|leak|restricted|ipchange|short],
+            // Screenshots with sample data (nothing runs): --preview-status <png> [state] [WxH] (states in Previews.Status),
             // --preview-run <png> [running|pass|fail|off], --preview-menu <png>, --preview-glyphs <png>.
             if (args.Length >= 2 && (args[0] == "--preview-status" || args[0] == "--preview-run" || args[0] == "--preview-menu" || args[0] == "--preview-glyphs"))
             {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 string state = args.Length >= 3 ? args[2] : "";
-                if (args[0] == "--preview-status") return Previews.Status(args[1], state);
+                if (args[0] == "--preview-status")
+                    return Previews.Status(args[1], state, args.Length >= 4 ? args[3] : null, args.Length >= 5 ? args[4] : null, args.Length >= 6 ? args[5] : null);
                 if (args[0] == "--preview-run") return Previews.Runner(args[1], state);
                 if (args[0] == "--preview-menu") return Previews.Menu(args[1]);
                 return Previews.Glyphs(args[1]);
@@ -183,6 +193,7 @@ namespace ClashGuard
                     else if (k == "jump-only") { if (v == "0") ed.RemoveJumpOnlyOption(); else ed.AddJumpOnlyOption(); }
                     else if (k == "to-direct") ed.SwitchToDirect();
                     else if (k == "to-chain") ed.SwitchToChain(v.Split(new[] { " | " }, StringSplitOptions.RemoveEmptyEntries).Select(LinkParser.ParseJump).ToList());
+                    else if (k == "udp-guard") ed.AddUdpGuard();
                     else if (k != "check") throw new FormatException("unknown op " + k);
                 }
                 if (ed.Problem != null) throw new InvalidOperationException(ed.Problem);
@@ -199,6 +210,7 @@ namespace ClashGuard
                 sb.AppendLine("routes=" + string.Join(",", ed.Routes.Select(r => Mask(r.Host) + (r.IsExit ? "(exit)" : ""))));
                 sb.AppendLine("proxies=" + string.Join(",", ed.ProxyNames));
                 sb.AppendLine("groups=" + string.Join(",", ed.GroupNames));
+                sb.AppendLine("udpGuard=" + (ed.UdpGuardMissing ? "missing" : "ok"));
                 sb.AppendLine("changes=" + ed.Changes.Count);
                 File.WriteAllText(output + ".summary.txt", sb.ToString(), new System.Text.UTF8Encoding(false));
                 return 0;
@@ -294,6 +306,26 @@ namespace ClashGuard
                 sb.AppendLine("domestic ok=" + x.Domestic.Ok + " ip=" + x.Domestic.Ip + " where=" + x.Domestic.Where + " err=" + x.Domestic.Error);
                 sb.AppendLine("overseas ok=" + x.Overseas.Ok + " ip=" + x.Overseas.Ip + " country=" + x.Overseas.Country + " err=" + x.Overseas.Error);
                 sb.AppendLine("leak=" + Probe.IsLeak(x));
+                if (x.Claude != null)
+                    sb.AppendLine("claude ok=" + x.Claude.Ok + " ip=" + x.Claude.Ip + " country=" + x.Claude.Country + " err=" + x.Claude.Error + " leak=" + Probe.ClaudeLeak(x));
+                if (x.Type != null)
+                    sb.AppendLine("type ok=" + x.Type.Ok + " ip=" + x.Type.Ip + " hosting=" + x.Type.Hosting + " proxy=" + x.Type.Proxy + " mobile=" + x.Type.Mobile +
+                                  " as=" + x.Type.As + " err=" + x.Type.Error);
+                if (x.Pure != null)
+                    sb.AppendLine("ippure ok=" + x.Pure.Ok + " ip=" + x.Pure.Ip + " for=" + x.Pure.ForIp + " score=" + x.Pure.Score +
+                                  " residential=" + x.Pure.Residential + " broadcast=" + x.Pure.Broadcast + " as=AS" + x.Pure.Asn + " " + x.Pure.AsOrg +
+                                  " where=" + x.Pure.Place + " " + x.Pure.CountryCode + " err=" + x.Pure.Error);
+                if (x.Trust != null)
+                    sb.AppendLine("netcoffee ok=" + x.Trust.Ok + " for=" + x.Trust.ForIp + " trust=" + x.Trust.Score + " residential=" + x.Trust.Residential +
+                                  " datacenter=" + x.Trust.Datacenter + " flags=" + string.Join(",", x.Trust.Flags) + " as=AS" + x.Trust.Asn + " " + x.Trust.AsOrg +
+                                  " cc=" + x.Trust.CountryCode + " err=" + x.Trust.Error);
+                string concern = Probe.QualityConcern(x);
+                if (concern != null) sb.AppendLine("quality_concern=" + concern);
+                if (x.Udp != null)
+                    foreach (StunReply r in x.Udp.Domestic.Concat(x.Udp.Overseas))
+                        sb.AppendLine("stun " + r.Server + " mapped=" + r.Mapped + " err=" + r.Error);
+                StunReply udpLeak = Probe.UdpLeak(x);
+                sb.AppendLine("udp_leak=" + (udpLeak != null) + (udpLeak != null ? " server=" + udpLeak.Server : ""));
                 sb.AppendLine("verdict=" + v.State + " severity=" + v.Severity);
                 sb.AppendLine("headline=" + v.Headline);
                 sb.AppendLine("advice=" + v.Advice.Replace("\n", " / "));

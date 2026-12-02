@@ -91,6 +91,50 @@ namespace ClashGuard
             catch (Exception e) { App.Log("open " + target + ": " + e.Message); }
         }
 
+        /// <summary>
+        /// A web page in a window of its own (Edge's app mode: no tabs or address bar), or
+        /// in the default browser when Edge is missing. Either way it goes out through Clash
+        /// like everything else, so the page sees the same exit as other sites.
+        /// </summary>
+        public static void OpenAppWindow(string url)
+        {
+            string edge = EdgePath();
+            if (edge != null)
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(edge, "--app=\"" + url + "\" --window-size=1280,900") { UseShellExecute = false });
+                    return;
+                }
+                catch (Exception e) { App.Log("edge --app " + url + ": " + e.Message); }
+            }
+            Open(url);
+        }
+
+        static string EdgePath()
+        {
+            const string key = @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe";
+            foreach (RegistryKey hive in new[] { Registry.LocalMachine, Registry.CurrentUser })
+            {
+                try
+                {
+                    using (RegistryKey k = hive.OpenSubKey(key))
+                    {
+                        string p = k == null ? null : k.GetValue("") as string;
+                        if (!string.IsNullOrEmpty(p) && File.Exists(p)) return p;
+                    }
+                }
+                catch { }
+            }
+            foreach (string root in new[] { Environment.GetEnvironmentVariable("ProgramFiles(x86)"), Environment.GetEnvironmentVariable("ProgramFiles") })
+            {
+                if (string.IsNullOrEmpty(root)) continue;
+                string p = Path.Combine(root, @"Microsoft\Edge\Application\msedge.exe");
+                if (File.Exists(p)) return p;
+            }
+            return null;
+        }
+
         public static void RevealInExplorer(string file)
         {
             try { Process.Start("explorer.exe", "/select,\"" + file + "\""); }

@@ -45,7 +45,7 @@ Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name WebRtcIPHandling 
 - `proxies`：跳板节点、住宅 SOCKS5（`udp: false`、`dialer-proxy: Jump`）。直连模式没有跳板节点，住宅也不写 `dialer-proxy`。
 - 如果本机有程序（AdsPower 等指纹浏览器）直接连住宅 SOCKS5，规则里要给住宅服务器地址加一条 `IP-CIDR,<住宅IP>/32,跳板,no-resolve`（直连模式是 `DIRECT`；域名则用 `DOMAIN-SUFFIX`），否则这条连接会被 `MATCH` 送回住宅自己，握手失败。
 - `proxy-groups`：`Jump`（select，直连模式没有；里面留一个 `Dead` 死节点给验收 9 用，平时别选它）、`Overseas`（select，**只放住宅**；可以放几个住宅，一次只用一个）。
-- `rules`：Claude 域名 → Overseas；私有/局域网 → DIRECT；`GEOSITE,geolocation-!cn` → Overseas；`GEOSITE,cn`/`GEOIP,CN` → DIRECT；最后 `MATCH,Overseas`。**不要有 DIRECT 回退**。
+- `rules`：Claude 域名 → Overseas；私有/局域网 → DIRECT；`AND,((NETWORK,UDP),(DST-PORT,123)),DIRECT`（对时）、`AND,((NETWORK,UDP),(GEOSITE,geolocation-!cn)),REJECT`；`GEOSITE,geolocation-!cn` → Overseas；`GEOSITE,cn`/`GEOIP,CN` → DIRECT；`NETWORK,UDP,REJECT`；最后 `MATCH,Overseas`。**不要有 DIRECT 回退**。三条 UDP 规则不能省：住宅是 `udp: false`，Mihomo 会跳过指向它的规则，最后把海外 UDP 用 `DIRECT` 送出（见 `docs/architecture.md` 第 3 节）。
 - `dns`：fake-ip；`nameserver` 用 `https://1.1.1.1/dns-query#Overseas`；`proxy-server-nameserver` 用国内 DNS；`fake-ip-filter` 加 `geosite:cn`/`geosite:private`。
 - `tun`：`stack: mixed`、`strict-route: true`、`dns-mode: hijack`；`ipv6: false`。
 

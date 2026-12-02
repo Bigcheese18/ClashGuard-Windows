@@ -102,6 +102,15 @@ rules:
   - DOMAIN-SUFFIX,wechat.com,DIRECT
   - DOMAIN-SUFFIX,weixin.com,DIRECT
   - DOMAIN-SUFFIX,wx.qq.com,DIRECT
+  # UDP. The residential SOCKS5 is TCP only (udp: false). When a rule's proxy
+  # cannot carry UDP the core skips that rule, and past the last rule it sends
+  # the packet DIRECT: QUIC (HTTP/3), WebRTC and game traffic to overseas sites
+  # would leave with your real IP. So UDP that would go overseas is refused
+  # here (browsers fall back to TCP through the residential), and the UDP
+  # REJECT just above MATCH catches the rest. NTP (port 123) stays direct so
+  # Windows keeps its clock: time servers only learn that this PC asks the time.
+  - AND,((NETWORK,UDP),(DST-PORT,123)),DIRECT
+  - AND,((NETWORK,UDP),(GEOSITE,geolocation-!cn)),REJECT
   # Overseas list MUST come before the China lists: the China lists contain some
   # overseas tracking domains (googletagmanager, doubleclick ...).
   - GEOSITE,geolocation-!cn,Overseas
@@ -109,6 +118,7 @@ rules:
   - RULE-SET,loyalsoldier-cncidr,DIRECT,no-resolve
   - GEOSITE,cn,DIRECT
   - GEOIP,CN,DIRECT,no-resolve
+  - NETWORK,UDP,REJECT
   - MATCH,Overseas
 
 dns:

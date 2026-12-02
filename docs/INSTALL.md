@@ -85,7 +85,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Mode c
 
 ### 6. 验收
 
-`scripts/acceptance.ps1` 默认跑 1-8；`-Disruptive` 跑 9-11；`-Mode chain|direct` 让测试 2 核对连接方式。  
+`scripts/acceptance.ps1` 默认跑 1-8 和 12；`-Disruptive` 再跑 9-11；`-Mode chain|direct` 让测试 2 核对连接方式。  
 9-11 需要你在 Clash Verge 里切死节点/关 TUN/退 GUI，详见 `docs/acceptance.md`。
 
 ### 7. 回滚

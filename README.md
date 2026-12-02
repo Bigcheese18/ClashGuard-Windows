@@ -33,7 +33,7 @@
 - [仓库里每个文件是干嘛的](#仓库里每个文件是干嘛的)
 - [装完之后机器上多了什么](#装完之后机器上多了什么)
 - [日常使用：检查、关闭、回滚](#日常使用检查关闭回滚)
-- [11 项验收](#11-项验收)
+- [12 项验收](#12-项验收)
 - [关键坑（实测）](#关键坑实测)
 - [免责声明](#免责声明)
 
@@ -49,7 +49,7 @@
 > 连接方式：链式代理 / 直连（不写的话 AI 会先问）
 > 跳板节点：`<分享链接，例如 hysteria2://... 或 vless://...，或 host/port/密码>`（直连不用填）
 > 住宅 SOCKS5：`<host:port:user:pass>`
-> 部署完跑 acceptance.ps1（1-8）和 disruptive.ps1（9-11），把 11 项结果用表格给我。
+> 部署完跑 acceptance.ps1（1-8、12）和 disruptive.ps1（9-11），把 12 项结果用表格给我。
 
 AI 会严格按 [`AI_DEPLOY.md`](AI_DEPLOY.md) 的步骤执行：检查环境 → 问你用链式代理还是直连 → 装 Clash Verge → 生成并安装 profile → 等你点两下 → 部署杀开关 → 跑验收 → 报告。中途需要你做的事情只有：
 
@@ -88,9 +88,9 @@ AI 会严格按 [`AI_DEPLOY.md`](AI_DEPLOY.md) 的步骤执行：检查环境 �
 | 2 | AI + 你 | 下载安装 Clash Verge Rev（你点安装向导/UAC），打开一次后退出 | — |
 | 3 | AI | 问你选链式代理还是直连，用你的节点信息填对应模板 → `%TEMP%\guard.yaml`，装成 Clash Verge 的当前 profile | `config/guard.example.yaml` 或 `config/guard.direct.example.yaml`、`scripts/install_profile.ps1` |
 | 4 | **你** | 打开 Clash Verge → 设置 → 虚拟网卡模式 → 安装服务 → 打开 TUN | 见下图 |
-| 5 | AI（管理员） | 一键部署：切换客户端 → 备份 → WebRTC 策略 → 杀开关 → 验收 1-8 | `scripts/deploy.ps1` |
+| 5 | AI（管理员） | 一键部署：切换客户端 → 备份 → WebRTC 策略 → 杀开关 → 验收 1-8、12 | `scripts/deploy.ps1` |
 | 6 | AI（管理员） | 自动跑破坏性验收 9-11（会短暂断网，每步自动恢复） | `scripts/disruptive.ps1` |
-| 7 | AI | 把 11 项结果和关闭/回滚命令告诉你 | — |
+| 7 | AI | 把 12 项结果和关闭/回滚命令告诉你 | — |
 
 第 4 步的两个画面：
 
@@ -102,13 +102,14 @@ AI 会严格按 [`AI_DEPLOY.md`](AI_DEPLOY.md) 的步骤执行：检查环境 �
 
 ## 原理速览：为什么普通 TUN 不够
 
-普通 TUN 只是**把默认路由指向虚拟网卡**，它不管“出不去时怎么办”。实测有三条漏法：
+普通 TUN 只是**把默认路由指向虚拟网卡**，它不管“出不去时怎么办”。实测有四条漏法：
 
 | 漏法 | 发生了什么 | ClashGuard 怎么堵 |
 |---|---|---|
 | 代理挂了 / TUN 掉了 | Windows 自动回落到 WLAN 默认路由，程序直接用真实 IP 上网 | 防火墙**出站默认 Block**，只放行 TUN 网卡、代理内核、loopback、局域网、DHCP |
 | 防火墙里已有的 Allow 规则 | Windows 里“显式 Allow”优先于“默认 Block”；ToDesk、svchost、商店应用等自带的 Allow 规则能绕过 | 备份后**全部禁用**已有出站 Allow（实测一台机器 144 条）；停掉会动态生成 Allow 的服务（SharedAccess/SSDP/UPnP/fdPHost） |
 | Chrome WebRTC | WebRTC 枚举所有网卡，把 UDP 绑在 WLAN IP 上，绕过 TUN | Chrome 策略 `WebRtcIPHandling=disable_non_proxied_udp`；杀开关本身也会挡掉这类包 |
+| 海外 UDP 被内核直连送出 | 住宅 SOCKS5 只走 TCP（`udp: false`）。mihomo 遇到“规则指向的代理不支持 UDP”会跳过这条规则，所有规则都跳过后改走 `DIRECT`：QUIC（HTTP/3）、WebRTC、游戏的 UDP 带着真实 IP 出去，而内核本身是防火墙放行的 | 模板里去海外的 UDP 一律 `REJECT`（浏览器自动退回 TCP 走住宅），只有对时（NTP）直连；验收 12 用 STUN 实测，托盘每 5 分钟查一次 |
 
 再加两条保证：
 
@@ -126,7 +127,9 @@ ClashGuard-Windows/
 ├─ app/                         托盘程序 ClashGuard.exe（C#，.NET Framework 4.8，Win10/11 自带）
 │  ├─ build.ps1                 编译并打包成 dist\ClashGuard\ 和 zip
 │  ├─ test.ps1                  回归测试：假链接 → 生成配置 / 管理节点的各种改法 → 用 mihomo 内核校验
-│  ├─ StatusForm.cs             主界面：状态、断网保护开关、出口 IP、每个功能一个按钮
+│  ├─ StatusForm.cs             主界面（可调大小）：左边侧栏切换页面；概览是状态、三个网站的评分、各网站看到的出口、断网保护（开关、运行状态、最近一次验收）
+│  ├─ Dashboard.cs              主界面专用控件：侧栏按钮、状态横幅、评分卡、出口检测行
+│  ├─ Pages.cs                  主界面右边的页面：内嵌网页（WebView2：IPSuper、IPPure、ip.net.coffee）、嵌进来的工具窗口、设置等卡片页
 │  ├─ Theme.cs / Widgets.cs     界面的颜色、字体和自绘控件（卡片、按钮、开关、列表、线路图）
 │  ├─ Preview.cs                界面截图预览（--preview-status / -run / -wizard / -nodes，示例数据，不执行任何操作）
 │  ├─ screenshots.ps1           用预览重新生成 README 里的截图（docs\images\ui-*.png）
@@ -136,8 +139,9 @@ ClashGuard-Windows/
 │  ├─ ProfileEditor.cs          就地修改当前 profile 里的节点和住宅规则，其余行原样保留
 │  ├─ LinkParser.cs             解析分享链接（hysteria2 / vless+REALITY / trojan / ss / vmess）和住宅 SOCKS5
 │  ├─ ProfileBuilder.cs         按 config/ 模板生成 profile（规则、DNS、TUN 原样保留）
-│  ├─ Probe.cs                  读状态：防火墙、TUN、服务、自愈任务、国内/海外出口 IP
-│  ├─ Runner.cs                 执行窗口：调用下面的脚本（需要时弹 UAC），实时显示日志和验收结果
+│  ├─ Probe.cs                  读状态：防火墙、TUN、服务、自愈任务、国内/海外出口 IP、Claude 出口、IPPure、ip.net.coffee 和 ip-api.com 的 IP 判断
+│  ├─ Stun.cs                   海外 UDP 检测：像浏览器的 WebRTC / QUIC 一样经 TUN 发 STUN 请求，国内服务器作对照，海外服务器只能看到住宅 IP 或不通
+│  ├─ Runner.cs                 执行页面（显示在主界面右边）：调用下面的脚本（需要时弹 UAC），实时显示日志和验收结果
 │  └─ Diagnostics.cs            导出诊断包（自动去掉密码、节点地址、用户名，公网 IP 只留前两段）
 ├─ config/
 │  ├─ guard.example.yaml        脱敏 profile 模板（链式代理）：跳板 + 住宅、分流规则、DNS、TUN
@@ -151,15 +155,15 @@ ClashGuard-Windows/
 │  ├─ killswitch_watchdog.ps1  watchdog 本体（装到 C:\Program Files\ClashGuard\watchdog.ps1）
 │  ├─ killswitch_off.ps1     [管理员] 关杀开关（装到 C:\Program Files\ClashGuard\off.ps1）
 │  ├─ restore.ps1            [管理员] 回到部署前的状态（装到 C:\Program Files\ClashGuard\restore.ps1）
-│  ├─ acceptance.ps1         验收 1-8（普通权限即可）
+│  ├─ acceptance.ps1         验收 1-8、12（普通权限即可）
+│  ├─ stun.ps1               验收 12 用的 STUN 探测（acceptance.ps1 自动加载）
 │  ├─ disruptive.ps1         [管理员] 验收 9-11：死节点 / 停服务 / 退 GUI，自动恢复
-│  ├─ harden_paths.ps1       [可选] 收紧 Clash Verge 目录权限，防止普通进程替换被放行的 exe
-│  └─ webrtc_leak_probe.py   [可选] 用 STUN 探测 UDP 能否绕过 TUN
+│  └─ harden_paths.ps1       [可选] 收紧 Clash Verge 目录权限，防止普通进程替换被放行的 exe
 └─ docs/
    ├─ architecture.md        原理详解（推荐个人开发者先读这个）
    ├─ INSTALL.md             半自动安装步骤
    ├─ manual.md              纯手动步骤 + 加跳板 / 换住宅
-   ├─ acceptance.md          11 项验收的含义和判定
+   ├─ acceptance.md          12 项验收的含义和判定
    ├─ emergency.md           断网急救（建议打印/拍照）
    ├─ audit-findings.md      审计时发现的问题和修复记录
    └─ requirements.md        原始需求
@@ -184,18 +188,21 @@ ClashGuard-Windows/
 **最省事：托盘程序 `ClashGuard.exe`。** 日常查看和开关都在这里；第一次用时它会打开**部署向导**，不用 AI 也能部署。
 
 <p>
-  <img src="docs/images/ui-main.png" alt="主界面：状态、断网保护开关、出口 IP、功能按钮" width="300">
+  <img src="docs/images/ui-main.png" alt="主界面：侧栏（IP 检测网站、管理节点）、状态、IPSuper 安全分 / IPPure 纯净度 / Claude 信任评分、各网站看到的出口、断网保护和运行状态" width="760">
+</p>
+<p>
   <img src="docs/images/ui-nodes.png" alt="管理节点：现在的线路、保存后的线路、测速" width="440">
+  <img src="docs/images/ui-runner.png" alt="执行页面：验收结果" width="350">
 </p>
 <p>
   <img src="docs/images/ui-wizard.png" alt="部署向导" width="440">
-  <img src="docs/images/ui-runner.png" alt="执行窗口：验收结果" width="350">
 </p>
 
 （截图是示例数据，用 `powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1` 重新生成。）
 
 - 获取：从 [GitHub Releases](https://github.com/Bigcheese18/ClashGuard-Windows/releases/latest) 下载 `ClashGuard-v*.zip`，解压到 `D:\ClashGuard` 这类非桌面目录（金山毒霸等会限制桌面上的未知程序），双击 `ClashGuard.exe`。exe 没有代码签名，SmartScreen 提示时点「更多信息 → 仍要运行」。也可以自己编译：`powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1`（需要 .NET SDK），产物在 `dist\ClashGuard\`。
-- 部署向导（主界面「部署向导」，新电脑上第一次运行会自动打开）：检查环境（没装 Clash Verge 可以用 winget 装）→ 选链式代理/直连 → 粘贴跳板分享链接和住宅 `host:port:用户名:密码` → 生成配置并用 Clash Verge 的内核校验 → 写入 Clash Verge → 引导你装服务、开 TUN（自动检测五项就绪）→ 开启断网保护（验收 1-8）→ 可选跑破坏性验收 9-11。每一步都调用仓库里的同一套脚本，和发给 AI 部署结果一致。
+- 主界面里的 IP 检测网页用 WebView2（Edge 内核，Win10/11 一般自带 WebView2 Runtime）显示。程序目录里的 `Microsoft.Web.WebView2.Core.dll`、`Microsoft.Web.WebView2.WinForms.dll` 和 `runtimes\` 文件夹（共约 1.3 MB）是它要用的，和 exe 放在一起别删。没有 WebView2 Runtime 时那几个页面会提示去装，其他功能不受影响。这几个页面里的 WebRTC 只能走中继（TURN），不收集本机和 STUN 地址，效果和部署时给 Chrome 设的 `WebRtcIPHandling` 策略一样。WebView2 不读这条策略，不限制的话，国内 STUN 服务器（按规则走 DIRECT）会看到真实 IP，IPPure 的 WebRTC 泄露检测就会报出来。
+- 部署向导（还没部署时在主界面侧栏，部署以后在「设置 → 部署」；新电脑上第一次运行会自动打开）：检查环境（没装 Clash Verge 可以用 winget 装）→ 选链式代理/直连 → 粘贴跳板分享链接和住宅 `host:port:用户名:密码` → 生成配置并用 Clash Verge 的内核校验 → 写入 Clash Verge → 引导你装服务、开 TUN（自动检测五项就绪）→ 开启断网保护（验收 1-8、12）→ 可选跑破坏性验收 9-11。每一步都调用仓库里的同一套脚本，和发给 AI 部署结果一致。
 - 管理节点（主界面或托盘右键「管理节点」）：最上面画出现在的线路（本机 → 跳板 → 住宅 → 网站），有待保存的切换时下面再画一条「保存后」的线路；粘贴分享链接加跳板、删跳板，粘贴 `host:port:用户名:密码` 换住宅出口或再加几个住宅出口（一次只用一个，选中点「用这个」再点「保存并生效」切过去，不会自己换 IP），添加 AdsPower 等指纹浏览器里用的其他住宅地址（让浏览器连它时先走跳板），选中某个跳板点「用这个」切换正在用的跳板。跳板和住宅列表都有「测速」：只测不切换，每一行显示延迟或「不通」，先测再切。最上面的「出口方式」选线路：「经过住宅」是本机 → 跳板 → 住宅 → 网站，「只用跳板」是本机 → 跳板 → 网站（不连住宅，网站看到的是跳板的 IP），两种方式用的是同一个跳板，跳板和住宅都留着，切回去不用重新粘贴链接。选线路、跳板、住宅都和加删节点一样，点「保存并生效」才切过去（只是切换时不改配置文件、不重启 Clash Verge；第一次选「只用跳板」会把「跳板」组加进海外出口组）。直连模式部署的配置，粘贴一个跳板链接就改成链式代理。不用改文件、不用关保护：保存时先用内核校验，备份原配置，自动重启 Clash Verge 加载，再检查外网和新跳板的延迟；90 秒内外网不通会提示一键恢复。只改节点、住宅和这几条住宅规则，其他配置一行不动。
 - **别放在桌面上运行。** 金山毒霸等杀软会限制桌面上的程序以及它启动的脚本（读不到防火墙、连不上 Clash 内核）。把整个文件夹放到 `D:\ClashGuard` 这类位置；程序检测到被限制时会提示。
 - 右下角盾牌的颜色就是状态：
@@ -205,13 +212,34 @@ ClashGuard-Windows/
 | 绿色 √ | 保护中，海外出口正常 |
 | 橙色 ! | 需要注意：节点/住宅挂了、TUN 没开、内核卡住。**这时不会漏 IP**，只是上不了网 |
 | 橙色 — | 断网保护已关闭 |
-| 红色 ! | 检测到泄漏（海外网站看到国内 IP），或防火墙没处于阻断状态 |
+| 红色 ! | 检测到泄漏（海外网站、Claude 或海外 UDP 看到的是国内 IP），或防火墙没处于阻断状态 |
 | 灰色 — | 还没部署 |
 
-- 单击图标打开主界面：最上面是现在的状态和该怎么做，下面是「断网保护」开关、出口 IP 和运行状态（TUN、Clash Verge 服务、自愈任务），再下面每个功能一个按钮，写着它是干什么的：管理节点、运行验收 1-8、部署向导、打开 Clash Verge、导出诊断包、断网了怎么办；左下角「更多」里是恢复到部署前、开机自启、恢复网络快捷方式和退出。右键菜单是同样的功能。Windows 11 默认把新的托盘图标收进任务栏右下角的 `^` 里；找不到图标的话，再双击一次 `ClashGuard.exe` 就会打开主界面。屏幕比主界面矮时（比如 1080p 开 150% 缩放），主界面会出滚动条。
-- 海外出口 IP 变了会提醒：托盘每分钟查一次海外 IP，换了 IP（隔 15 秒再查一次确认）就弹通知，主界面顶部也会一直显示，直到点「知道了」。在「管理节点」里自己切换的不提醒。不想要可以在「更多」里关掉「海外出口 IP 变了就提醒」。
-- 托盘本身不以管理员身份运行；关/开/恢复这类操作每次单独弹 UAC，执行窗口实时显示脚本日志，跑完给出结论。
-- 有问题点「导出诊断包」，把桌面上的 zip 附到 GitHub Issues。包里不含节点配置，密码、节点地址、用户名已替换，公网 IP 只保留前两段。
+- 单击图标打开主界面。它是普通窗口：可以拖大、最大化，下次打开还是原来的位置和大小。
+  - 左边侧栏切换右边的页面，所有功能都在主窗口里打开，不弹新窗口：
+    - 「概览」：现在的状态和各项检查（见下）。还没部署时下面多一项「部署向导」。
+    - 「IP 检测」：IPSuper、IPPure、ip.net.coffee 三个网站的检测页直接显示在右边（走 Clash，和其他海外网站是同一个出口）。页面上方有「重新检测」和「在浏览器打开」；页面里的外部链接用默认浏览器打开。
+    - 「代理」：管理节点；Clash Verge（打开它自己的窗口，看节点延迟、连接和日志）。
+    - 底部是「遇到问题」（断网了怎么办：按顺序的应急步骤，每步带按钮；还有导出诊断包）和「设置」（开机自启、出口 IP 变了就提醒、恢复网络快捷方式、部署向导、恢复到部署前、关于、退出）。
+
+    验收、部署这些脚本的执行过程也显示在右边，侧栏多出一项正在执行的操作，跑完点「返回」。鼠标停在侧栏按钮上会显示它是干什么的。
+  - 概览最上面是现在的状态和该怎么做，右上角是「隐藏 IP」「立即检查」和上次检查的时间。
+  - 下面三个评分：IPSuper 综合安全分（越大越好）、IPPure 纯净度（风险系数，越小越干净）、Claude 信任评分（ip.net.coffee，越大越好，下面写着有没有 VPN、代理、滥用标记）。点哪个就打开哪个网站的页面。
+  - 「各网站看到的出口」：海外网站（Cloudflare，下面一行是 IPPure 查到的地点和运营商）、Claude（claude.ai）、IP 类型（IPPure 和 ip-api.com 认作住宅还是机房、原生还是广播 IP）、海外 UDP（STUN 服务器）、国内网站（ipip.net）各自看到什么。
+  - 「断网保护」：开关，运行状态（TUN、Clash Verge 服务、自愈任务），最近一次验收的结果（失败的项目逐条列出）。「运行验收」跑一遍 1-8、12（不断网，约 1 分钟），「看日志」打开完整日志。
+
+  窗口拖窄了侧栏收成图标、内容变成一列，内容比窗口长时出滚动条；最大化时概览一屏就能放下。右键菜单是同样的功能。Windows 11 默认把新的托盘图标收进任务栏右下角的 `^` 里；找不到图标的话，再双击一次 `ClashGuard.exe` 就会打开主界面。
+- 各项检查是怎么查的：
+  - 「Claude」：每 5 分钟请求一次 `https://claude.ai/cdn-cgi/trace`（Cloudflare 返回它看到的 IP 和地区；不登录、不带 Cookie）。Claude 的流量走配置最前面的 Claude 域名规则，和其他海外网站不是同一条，所以单独查；看到国内 IP 判为泄漏。
+  - 「IPPure 纯净度」和「IP 类型」：海外出口 IP 变了才查（同一个 IP 一天查一次）。纯净度请求 IPPure 公开的 `https://my.ippure.com/v1/info`，得到风险系数（0-100，越大越可能被风控；30 以下算纯净，60 以上算高风险）、是不是住宅 IP、是不是广播 IP（从别的地区宣告过来的，不是原生 IP）；IP 类型请求 `http://ip-api.com/json/`，看它把出口认作住宅、机房（数据中心）、移动网络还是代理 / VPN。两个请求都从住宅出口发出，对方只看到住宅 IP，也就是任何网站都看得到的那个。认作机房或代理、或者风险系数到 60 时，状态里会提示，因为网站可能也这样看；这些是第三方的判断，仅供参考。
+  - 「IPSuper 安全分」：IPSuper 汇总 IPQualityScore、Scamalytics、AbuseIPDB、IP2Location 等多个库，给出综合安全分（0-100，越大越好；80 以上安全，50 以下危险）。它的查询接口有防机器人校验，程序不直接调用：点侧栏「IPSuper」或概览里的安全分，右边用它自己的 `https://ipsuper.com/?ip=<当前出口>` 链接打开页面，由页面自己查；查完程序从页面上读出安全分、评级和威胁数，记到概览。只记当前出口的结果，在页面里查别的 IP 不算；出口换了，概览会提示重新打开查一次。
+  - 「Claude 信任评分」（ip.net.coffee）：海外出口 IP 变了才查（同一个 IP 一天查一次），请求它公开的 `https://ip.net.coffee/api/iprisk/<出口 IP>`，得到 Claude 信任评分（0-100，越大越可信；95 以上极度纯净，80 以上纯净，50 以上良好，25 以上中性，再低算可疑），以及 VPN、代理、Tor、爬虫、滥用记录、机房 / 住宅这些标记。低于 50 时状态里会提示。它的 Claude 检测页会把查到的几个 IP（包括你的国内 IP）回传给网站；在主界面里打开时，程序把这个回传请求拦掉，页面照常显示。
+  - 「国内网站」：ipip.net（ip.net 会跳到这里）看到的 IP，应该是你本地宽带的国内 IP。
+  - 「隐藏 IP」：截图前点一下，主界面上的 IP 只显示前两段，再点「显示 IP」恢复；设置会记住。
+  - 电脑睡眠唤醒后马上全部重查一次（包括海外 UDP 和 Claude）；改了系统时间或时区也会重查，自愈任务的“上次运行”按新时区计算。
+- 海外出口 IP 变了会提醒：托盘每分钟查一次海外 IP，换了 IP（隔 15 秒再查一次确认）就弹通知，主界面顶部也会一直显示，直到点「知道了」。在「管理节点」里自己切换的不提醒。不想要可以在「设置」里关掉「海外出口 IP 变了就提醒」。
+- 托盘本身不以管理员身份运行；关/开/恢复这类操作每次单独弹 UAC，主界面右边实时显示脚本日志，跑完给出结论。
+- 有问题在「遇到问题」里点「导出到桌面」，把桌面上的诊断包 zip 附到 GitHub Issues。包里不含节点配置，密码、节点地址、用户名已替换，公网 IP 只保留前两段。
 - 部署成功后 `deploy.ps1` 会在桌面放一个「ClashGuard 恢复网络」快捷方式。托盘打不开又断网时双击它，在 UAC 里点「是」。
 
 **手动检查有没有漏。** 规则是“国内直连、其余走海外”，所以不同网站看到不同 IP 是正常的：
@@ -243,9 +271,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
 
 加跳板节点、换住宅 IP：看 [`docs/manual.md`](docs/manual.md) 第 8 节。
 
-## 11 项验收
+## 12 项验收
 
-`acceptance.ps1` 跑 1-8（不断网），`disruptive.ps1` 跑 9-11（会短暂断网，每步自动恢复）。下表是作者本机实测结果：
+`acceptance.ps1` 跑 1-8 和 12（不断网），`disruptive.ps1` 跑 9-11（会短暂断网，每步自动恢复）。下表是作者本机实测结果：
 
 | # | 验证什么 | 结果 |
 |---|---|---|
@@ -257,6 +285,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
 | 6 | 直接 curl 1.1.1.1 也从住宅出口出去 | PASS |
 | 7 | 杀开关安装日志无 FAIL，`off.flag` 不存在 | PASS |
 | 8 | 防火墙三个配置文件 Enabled+Block、规则启用、watchdog 在跑、已有 Allow=0 | PASS |
+| 12 | 海外 UDP（WebRTC、QUIC）不漏真实 IP：国内 STUN 作对照；海外 STUN（按域名、按 IP、绑物理网卡绕 TUN、IPv6）要么没回应，要么只看到住宅 IP；Chrome WebRTC 策略在 | 加 UDP 规则前 FAIL（海外 STUN 看到家宽 IP，见[关键坑](#关键坑实测) 12）；规则效果用独立的 mihomo 实例验证过 |
 | 9 | 模拟出口挂掉（链式代理：跳板切到死节点；直连：临时用防火墙挡住住宅）：海外站必须失败、国内站照常、不回落直连 | PASS |
 | 10 | 停掉代理服务（TUN 消失）：普通程序 curl 外网必须被拦（exit 7/28） | PASS |
 | 11 | 退出 Clash Verge 界面：服务模式下内核/TUN 仍在、流量仍走代理，不是泄露 | PASS（无泄露） |
@@ -276,10 +305,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
 9. 本机有程序直接连住宅 SOCKS5（AdsPower 等指纹浏览器）时，住宅服务器地址本身必须走「跳板」（直连模式走 `DIRECT`）；否则会被 `MATCH` 送回住宅自己，表现为 TCP 能连、SOCKS5 握手立刻断。
 10. PowerShell 变量名不区分大小写：脚本里写 `$mode = ...` 会覆盖参数 `$Mode`，参数带 `ValidateSet` 时直接报错退出。`acceptance.ps1` 曾因此在第 1 项就中断（已修复：改名 `$ruleMode`）。
 11. 金山毒霸（铠甲防御）会限制**放在桌面上的未知程序及它启动的所有子进程**：写不了 AppData/Temp/文档，`HNetCfg.FwPolicy2` 返回 `E_ACCESSDENIED`，连 Clash 内核的命名管道也被拒。同一个程序放到 `D:\` 或 `%LOCALAPPDATA%\Programs` 就正常。托盘程序读防火墙失败时会改读注册表里的本地策略，并提示用户把文件夹移出桌面。
+12. **海外 UDP 会被内核直连送出，带着真实 IP。** mihomo 匹配规则时，如果规则指向的代理不支持 UDP（住宅 SOCKS5 是 `udp: false`），就跳过这条规则接着往下找；全部跳过后用 `DIRECT`（`tunnel.go` 的 `match()`）。所以 TCP 全走住宅、验收 1-8 全过的机器上，QUIC（HTTP/3）、WebRTC 照样能用家宽 IP 连海外网站；内核是防火墙放行的，杀开关拦不住。实测：海外的 Google / Cloudflare STUN 看到的是家宽 IP。修法是模板里的三条规则：`AND,((NETWORK,UDP),(DST-PORT,123)),DIRECT`（对时）、`AND,((NETWORK,UDP),(GEOSITE,geolocation-!cn)),REJECT`、`MATCH` 前的 `NETWORK,UDP,REJECT`。旧配置打开「管理节点」会自动补上，点「保存并生效」写入。
 
 ## 免责声明
 
 - 仅用于你自己拥有或已获授权的网络与设备。
 - 不提供任何节点、订阅、住宅代理；示例配置不含真实凭据。
 - 杀开关会阻断普通程序直连；ToDesk、Steam 等依赖 UDP 直连的应用可能不可用，关掉杀开关即恢复。
+- 住宅代理只走 TCP，去海外的 UDP 一律拒绝：海外游戏、语音视频通话这类必须用 UDP 的功能用不了（浏览器会自动退回 TCP）；国内的 UDP 照常直连。
 - 先在测试机上或做好备份后使用；作者不对断网、数据或账号问题负责。

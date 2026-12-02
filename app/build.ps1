@@ -25,9 +25,22 @@ Copy-Item -LiteralPath $exe -Destination $stage
 $cfg = Join-Path $bin 'ClashGuard.exe.config'
 if (Test-Path -LiteralPath $cfg) { Copy-Item -LiteralPath $cfg -Destination $stage }
 
+# WebView2 shows the IPSuper / IPPure / ip.net.coffee pages in the main window: the two
+# managed wrappers next to the exe, and the native loader for each CPU where they look for it.
+foreach ($dll in 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll') {
+    Copy-Item -LiteralPath (Join-Path $bin $dll) -Destination $stage
+}
+foreach ($arch in 'win-x64', 'win-x86', 'win-arm64') {
+    $loader = Join-Path $bin "runtimes\$arch\native\WebView2Loader.dll"
+    if (-not (Test-Path -LiteralPath $loader)) { throw "missing $loader" }
+    $dst = Join-Path $stage "runtimes\$arch\native"
+    New-Item -ItemType Directory -Force -Path $dst | Out-Null
+    Copy-Item -LiteralPath $loader -Destination $dst
+}
+
 # The tray runs these scripts; keep the repo layout so paths in the docs still match.
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'scripts'), (Join-Path $stage 'config') | Out-Null
-Get-ChildItem (Join-Path $repo 'scripts') -File | Where-Object { $_.Extension -in '.ps1', '.py' } |
+Get-ChildItem (Join-Path $repo 'scripts') -File | Where-Object { $_.Extension -eq '.ps1' } |
     Copy-Item -Destination (Join-Path $stage 'scripts')
 Get-ChildItem (Join-Path $repo 'config') -File -Filter '*.example.yaml' | Copy-Item -Destination (Join-Path $stage 'config')
 Copy-Item -LiteralPath (Join-Path $repo 'docs') -Destination $stage -Recurse

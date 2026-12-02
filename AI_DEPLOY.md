@@ -11,7 +11,7 @@
 > 连接方式：链式代理 / 直连（不写的话 AI 会先问）
 > 跳板节点：`<分享链接或 host/port/密码>`（直连不用填）
 > 住宅 SOCKS5：`<host:port:user:pass>`
-> 部署完跑 acceptance.ps1（1-8）和 disruptive.ps1（9-11），把 11 项结果用表格给我。
+> 部署完跑 acceptance.ps1（1-8、12）和 disruptive.ps1（9-11），把 12 项结果用表格给我。
 
 ---
 
@@ -190,7 +190,7 @@ curl.exe --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 https://www.goo
 
 ## 第 6 步：一键部署（需要管理员）
 
-做的事（详见 `scripts/deploy.ps1`）：cutover（停 v2rayN/sing-box、清系统代理、修 Clash Verge 的 `config.yaml` 并重启）→ preflight → 备份 → Chrome WebRTC 策略 → 杀开关 → 验收 1-8。
+做的事（详见 `scripts/deploy.ps1`）：cutover（停 v2rayN/sing-box、清系统代理、修 Clash Verge 的 `config.yaml` 并重启）→ preflight → 备份 → Chrome WebRTC 策略 → 杀开关 → 验收 1-8、12。
 
 如果当前已是管理员，直接运行；否则用 UAC 提权，并**等它结束**：
 
@@ -205,7 +205,7 @@ Get-Content "$repo\scripts\acceptance.log" -Tail 15
 
 告诉用户“会弹出 UAC，请点是，窗口会自己关”。`-Mode` 让验收 2 核对 profile 确实是用户选的连接方式。
 
-- **成功判据**：`ExitCode` 是 0；`deploy.log` 结尾是 `ClashGuard deploy done`；`acceptance.log` 里 TEST 1-8 都是 PASS（9-11 显示 SKIP 正常）。
+- **成功判据**：`ExitCode` 是 0；`deploy.log` 结尾是 `ClashGuard deploy done`；`acceptance.log` 里 TEST 1-8 和 TEST 12 都是 PASS（9-11 显示 SKIP 正常）。
 - **失败时**：
   - `deploy.log` 里的 `FAIL:` 行就是原因。杀开关装到一半失败会**自动回滚**，网络保持可用。
   - 详细日志：`C:\Program Files\ClashGuard\killswitch-install.log`、`cutover.log`。

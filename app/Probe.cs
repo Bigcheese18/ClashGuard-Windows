@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -10,6 +11,7 @@ using System.Runtime.InteropServices;
 using System.ServiceProcess;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 namespace ClashGuard
 {
@@ -49,6 +51,98 @@ namespace ClashGuard
         public DateTime Time;
         public ExitInfo Domestic;
         public ExitInfo Overseas;
+        public UdpState Udp;    // null until the first slow check (STUN and Claude run less often than the exits)
+        public ExitInfo Claude; // what claude.ai's edge saw (its own rules, not MATCH); null like Udp
+        public IpType Type;     // ip-api.com on the overseas exit; looked up again when that IP changes
+        public IpPure Pure;     // IPPure on the overseas exit; same schedule as Type
+        public IpTrust Trust;   // ip.net.coffee's Claude trust score for the overseas exit; same schedule
+    }
+
+    /// <summary>What ip-api.com says about the IP a request came from (the overseas exit).</summary>
+    sealed class IpType
+    {
+        public DateTime Time;
+        public bool Ok;
+        public string Ip = "", Country = "", Isp = "", As = "", Error = "";
+        public bool Hosting, Proxy, Mobile;
+
+        /// <summary>A data center, or listed as a proxy/VPN: sites may treat it as one.</summary>
+        public bool Suspect { get { return Ok && (Hosting || Proxy); } }
+    }
+
+    /// <summary>
+    /// What IPPure's public API (my.ippure.com/v1/info) says about the IP a request came
+    /// from: its risk score, residential or data center, native or announced elsewhere.
+    /// </summary>
+    sealed class IpPure
+    {
+        public const int RiskyScore = 60;
+
+        public DateTime Time;
+        public bool Ok;
+        public string ForIp = "";  // the overseas exit when it was looked up (keys the schedule)
+        public string Ip = "", CountryCode = "", Country = "", Region = "", City = "", AsOrg = "", Error = "";
+        public int Asn;
+        public int Score = -1;     // 风险系数 0-100, larger is riskier; -1 when not given (IPPure skips IPv6)
+        public bool Residential, Broadcast;
+
+        public bool Risky { get { return Ok && Score >= RiskyScore; } }
+
+        /// <summary>纯净 / 一般 / 高风险 for the score; "" without one.</summary>
+        public string ScoreWord { get { return Score < 0 ? "" : Score < 30 ? "纯净" : Score < RiskyScore ? "一般" : "高风险"; } }
+
+        /// <summary>City, region (the country is shown as a code elsewhere).</summary>
+        public string Place
+        {
+            get
+            {
+                var parts = new List<string>();
+                if (City.Length > 0) parts.Add(City);
+                if (Region.Length > 0 && Region != City) parts.Add(Region);
+                return string.Join(", ", parts);
+            }
+        }
+    }
+
+    /// <summary>
+    /// What ip.net.coffee's Claude check (its /api/iprisk, the data behind ip.net.coffee/claude/)
+    /// says about an IP: a trust score for Claude, and VPN / proxy / Tor / abuse flags.
+    /// </summary>
+    sealed class IpTrust
+    {
+        public const int RiskyScore = 50;  // below this the site says 中性 / 可疑
+
+        public DateTime Time;
+        public bool Ok;
+        public string ForIp = "";          // the IP looked up (the overseas exit)
+        public string CountryCode = "", Country = "", Region = "", City = "", AsOrg = "", Company = "", CompanyType = "", Error = "";
+        public int Asn;
+        public int Score = -1;             // trust_score 0-100, larger is more trusted; -1 when not given
+        public bool? Residential;          // null when the site does not say
+        public bool Datacenter, Vpn, Proxy, Tor, Crawler, Abuser, Mobile;
+
+        public bool Risky { get { return Ok && Score >= 0 && Score < RiskyScore; } }
+
+        /// <summary>The site's own words for the score.</summary>
+        public string ScoreWord
+        {
+            get { return Score < 0 ? "" : Score >= 95 ? "极度纯净" : Score >= 80 ? "纯净" : Score >= 50 ? "良好" : Score >= 25 ? "中性" : "可疑"; }
+        }
+
+        /// <summary>VPN / 代理 / Tor / 爬虫 / 滥用记录: what the site flagged, or an empty list.</summary>
+        public List<string> Flags
+        {
+            get
+            {
+                var f = new List<string>();
+                if (Vpn) f.Add("VPN");
+                if (Proxy) f.Add("代理");
+                if (Tor) f.Add("Tor");
+                if (Crawler) f.Add("爬虫");
+                if (Abuser) f.Add("滥用记录");
+                return f;
+            }
+        }
     }
 
     enum Overall
@@ -272,10 +366,33 @@ namespace ClashGuard
         const string DomesticUrl = "https://myip.ipip.net";
         const string OverseasUrl = "https://1.1.1.1/cdn-cgi/trace";
         const string OverseasFallbackUrl = "https://cf.ipsuper.com/cdn-cgi/trace";
+        // Claude's own edge: these go through the Claude domain rules at the top, so this is
+        // the address Claude really sees. Checked with the slow checks only (every 5 minutes).
+        const string ClaudeUrl = "https://claude.ai/cdn-cgi/trace";
+        const string ClaudeFallbackUrl = "https://www.anthropic.com/cdn-cgi/trace";
+        // Residential or data center. Free, HTTP only; the request leaves through the overseas
+        // exit, so ip-api.com learns nothing but that exit's IP, which every site sees anyway.
+        const string IpTypeUrl = "http://ip-api.com/json/?fields=status,message,countryCode,isp,as,mobile,proxy,hosting,query";
+        // IPPure's documented public API: the score, residential and native of the calling IP.
+        // Like ip-api it learns only the overseas exit, which every site sees anyway.
+        const string IpPureUrl = "https://my.ippure.com/v1/info";
+        // ip.net.coffee's lookup behind its Claude check page; asked about the overseas exit only
+        // (its page would also send the domestic IP, which this never does).
+        const string IpTrustUrl = "https://ip.net.coffee/api/iprisk/";
 
-        public static ExitState Exits()
+        /// <param name="slow">also ask STUN servers and claude.ai (in parallel with the web checks)</param>
+        /// <param name="known">the last type lookup; reused while the overseas IP stays the same</param>
+        /// <param name="knownPure">the last IPPure lookup; reused the same way</param>
+        /// <param name="knownTrust">the last ip.net.coffee lookup; reused the same way</param>
+        public static ExitState Exits(bool slow = true, IpType known = null, IpPure knownPure = null, IpTrust knownTrust = null)
         {
             var st = new ExitState { Time = DateTime.Now };
+            Task<UdpState> stun = slow ? Task.Run(() => Stun.Check()) : null;
+            Task<ExitInfo> claude = slow ? Task.Run(() =>
+            {
+                ExitInfo c = CheckOverseas(ClaudeUrl);
+                return c.Ok ? c : CheckOverseas(ClaudeFallbackUrl);
+            }) : null;
             st.Domestic = CheckDomestic();
             st.Overseas = CheckOverseas(OverseasUrl);
             if (!st.Overseas.Ok)
@@ -283,7 +400,159 @@ namespace ClashGuard
                 ExitInfo fb = CheckOverseas(OverseasFallbackUrl);
                 if (fb.Ok) st.Overseas = fb;
             }
+            st.Type = known;
+            st.Pure = knownPure;
+            st.Trust = knownTrust;
+            if (st.Overseas.Ok && !IsLeak(st))
+            {
+                string ip = st.Overseas.Ip;
+                bool pureDue = knownPure == null || Due(knownPure.ForIp, knownPure.Time, knownPure.Ok, ip);
+                Task<IpPure> pure = pureDue ? Task.Run(() => CheckIpPure(ip)) : null;
+                bool trustDue = knownTrust == null || Due(knownTrust.ForIp, knownTrust.Time, knownTrust.Ok, ip);
+                Task<IpTrust> trust = trustDue ? Task.Run(() => CheckIpTrust(ip)) : null;
+                if (TypeDue(known, ip))
+                {
+                    // A failed lookup keeps the last good answer for the same IP.
+                    IpType t = CheckIpType();
+                    st.Type = t.Ok || known == null || known.Ip != ip ? t : known;
+                }
+                if (pure != null)
+                {
+                    try
+                    {
+                        IpPure p = pure.Result;
+                        st.Pure = p.Ok || knownPure == null || knownPure.ForIp != ip || !knownPure.Ok ? p : knownPure;
+                    }
+                    catch (Exception e) { App.Log("ippure: " + e.GetBaseException().Message); }
+                }
+                if (trust != null)
+                {
+                    try
+                    {
+                        IpTrust t = trust.Result;
+                        st.Trust = t.Ok || knownTrust == null || knownTrust.ForIp != ip || !knownTrust.Ok ? t : knownTrust;
+                    }
+                    catch (Exception e) { App.Log("ip.net.coffee: " + e.GetBaseException().Message); }
+                }
+            }
+            if (stun != null)
+            {
+                try { st.Udp = stun.Result; }
+                catch (Exception e) { App.Log("stun: " + e.GetBaseException().Message); }
+            }
+            if (claude != null)
+            {
+                try { st.Claude = claude.Result; }
+                catch (Exception e) { App.Log("claude trace: " + e.GetBaseException().Message); }
+            }
             return st;
+        }
+
+        /// <summary>Look the type up for a new IP, once a day for the same one, and retry failures after 10 minutes.</summary>
+        static bool TypeDue(IpType known, string ip)
+        {
+            return known == null || Due(known.Ip, known.Time, known.Ok, ip);
+        }
+
+        static bool Due(string lastIp, DateTime lastTime, bool lastOk, string ip)
+        {
+            if (lastIp != ip) return true;
+            double age = (DateTime.Now - lastTime).TotalMinutes;
+            return lastOk ? age >= 24 * 60 : age >= 10;
+        }
+
+        static IpPure CheckIpPure(string forIp)
+        {
+            var p = new IpPure { Time = DateTime.Now, ForIp = forIp };
+            try
+            {
+                string body = HttpGet(IpPureUrl, 8000);
+                p.Ip = JsonField(body, "ip");
+                if (p.Ip.Length == 0) { p.Error = "返回内容无法识别"; return p; }
+                p.Ok = true;
+                p.CountryCode = JsonField(body, "countryCode");
+                p.Country = JsonField(body, "country");
+                p.Region = JsonField(body, "region");
+                p.City = JsonField(body, "city");
+                p.AsOrg = JsonField(body, "asOrganization");
+                int n;
+                if (int.TryParse(JsonField(body, "asn"), out n)) p.Asn = n;
+                if (int.TryParse(JsonField(body, "fraudScore"), out n)) p.Score = Math.Max(0, Math.Min(100, n));
+                p.Residential = JsonField(body, "isResidential") == "true";
+                p.Broadcast = JsonField(body, "isBroadcast") == "true";
+            }
+            catch (Exception ex) { p.Error = Short(ex); }
+            return p;
+        }
+
+        static IpTrust CheckIpTrust(string ip)
+        {
+            var t = new IpTrust { Time = DateTime.Now, ForIp = ip };
+            try
+            {
+                string body = HttpGet(IpTrustUrl + Uri.EscapeDataString(ip), 10000);
+                int n;
+                if (!int.TryParse(JsonField(body, "trust_score"), out n) && JsonField(body, "cidr").Length == 0)
+                {
+                    t.Error = "返回内容无法识别";
+                    return t;
+                }
+                t.Ok = true;
+                if (int.TryParse(JsonField(body, "trust_score"), out n)) t.Score = Math.Max(0, Math.Min(100, n));
+                t.CountryCode = JsonField(body, "countryCode").ToUpperInvariant();
+                t.Country = JsonField(body, "country");
+                t.Region = JsonField(body, "region");
+                t.City = JsonField(body, "city");
+                t.AsOrg = JsonField(body, "asOrganization");
+                t.Company = JsonField(body, "company_name");
+                t.CompanyType = JsonField(body, "company_type");
+                if (int.TryParse(JsonField(body, "asn"), out n)) t.Asn = n;
+                string res = JsonField(body, "isResidential");
+                t.Residential = res == "true" ? true : res == "false" ? false : (bool?)null;
+                t.Datacenter = JsonField(body, "is_datacenter") == "true";
+                t.Vpn = JsonField(body, "is_vpn") == "true";
+                t.Proxy = JsonField(body, "is_proxy") == "true";
+                t.Tor = JsonField(body, "is_tor") == "true";
+                t.Crawler = JsonField(body, "is_crawler") == "true";
+                t.Abuser = JsonField(body, "is_abuser") == "true";
+                t.Mobile = JsonField(body, "is_mobile") == "true";
+            }
+            catch (Exception ex) { t.Error = Short(ex); }
+            return t;
+        }
+
+        static IpType CheckIpType()
+        {
+            var t = new IpType { Time = DateTime.Now };
+            try
+            {
+                string body = HttpGet(IpTypeUrl, 8000);
+                if (JsonField(body, "status") != "success")
+                {
+                    t.Error = JsonField(body, "message");
+                    if (t.Error.Length == 0) t.Error = "返回内容无法识别";
+                    return t;
+                }
+                t.Ok = true;
+                t.Ip = JsonField(body, "query");
+                t.Country = JsonField(body, "countryCode");
+                t.Isp = JsonField(body, "isp");
+                t.As = JsonField(body, "as");
+                t.Hosting = JsonField(body, "hosting") == "true";
+                t.Proxy = JsonField(body, "proxy") == "true";
+                t.Mobile = JsonField(body, "mobile") == "true";
+            }
+            catch (Exception ex) { t.Error = Short(ex); }
+            return t;
+        }
+
+        /// <summary>A string or literal field of a flat JSON object ("" when missing).</summary>
+        static string JsonField(string json, string name)
+        {
+            Match m = Regex.Match(json, "\"" + Regex.Escape(name) + "\"\\s*:\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([A-Za-z0-9.+-]+))");
+            if (!m.Success) return "";
+            if (m.Groups[2].Success) return m.Groups[2].Value;
+            return Regex.Unescape(m.Groups[1].Value);
         }
 
         static ExitInfo CheckDomestic()
@@ -371,6 +640,73 @@ namespace ClashGuard
             return x.Domestic != null && x.Domestic.Ok && x.Domestic.Ip == x.Overseas.Ip;
         }
 
+        /// <summary>
+        /// The overseas STUN server that saw the real IP (what a domestic STUN server or
+        /// myip sees), or an address other than the residential exit; null when none did.
+        /// No answer at all is fine: overseas UDP is refused (the residential is TCP only).
+        /// </summary>
+        public static StunReply UdpLeak(ExitState x)
+        {
+            if (x == null || x.Udp == null) return null;
+            var real = new HashSet<string>(x.Udp.Domestic.Where(d => d.Ok).Select(d => d.Mapped));
+            if (x.Domestic != null && x.Domestic.Ok) real.Add(x.Domestic.Ip);
+            string residential = x.Overseas != null && x.Overseas.Ok && x.Overseas.Country != "CN" ? x.Overseas.Ip : null;
+            return x.Udp.Overseas.FirstOrDefault(o => o.Ok && (real.Contains(o.Mapped) || (residential != null && o.Mapped != residential)));
+        }
+
+        /// <summary>
+        /// claude.ai saw a mainland address or the real IP: the Claude rules at the top of the
+        /// profile do not lead to the residential exit, even when everything else does.
+        /// </summary>
+        public static bool ClaudeLeak(ExitState x)
+        {
+            if (x == null || x.Claude == null || !x.Claude.Ok) return false;
+            if (x.Claude.Country == "CN") return true;
+            if (x.Domestic != null && x.Domestic.Ok && x.Domestic.Ip == x.Claude.Ip) return true;
+            return x.Udp != null && x.Udp.Domestic.Any(d => d.Ok && d.Mapped == x.Claude.Ip);
+        }
+
+        /// <summary>The type lookup is about the overseas exit in use now (not one from before a switch).</summary>
+        public static IpType CurrentType(ExitState x)
+        {
+            if (x == null || x.Type == null || x.Overseas == null || !x.Overseas.Ok) return null;
+            return x.Type.Ok && x.Type.Ip != x.Overseas.Ip ? null : x.Type;
+        }
+
+        /// <summary>The IPPure lookup made for the overseas exit in use now.</summary>
+        public static IpPure CurrentPure(ExitState x)
+        {
+            if (x == null || x.Pure == null || x.Overseas == null || !x.Overseas.Ok) return null;
+            return x.Pure.ForIp == x.Overseas.Ip ? x.Pure : null;
+        }
+
+        /// <summary>The ip.net.coffee lookup made for the overseas exit in use now.</summary>
+        public static IpTrust CurrentTrust(ExitState x)
+        {
+            if (x == null || x.Trust == null || x.Overseas == null || !x.Overseas.Ok) return null;
+            return x.Trust.ForIp == x.Overseas.Ip ? x.Trust : null;
+        }
+
+        /// <summary>
+        /// Why sites may not treat the exit as a home connection (ip-api.com, IPPure and
+        /// ip.net.coffee), as one clause; null when none says so.
+        /// </summary>
+        public static string QualityConcern(ExitState x)
+        {
+            var why = new List<string>();
+            IpType type = CurrentType(x);
+            if (type != null && type.Suspect) why.Add("ip-api.com 认作" + (type.Hosting ? "机房 IP" : "代理 / VPN"));
+            IpPure pure = CurrentPure(x);
+            if (pure != null && pure.Ok && pure.Ip == pure.ForIp)
+            {
+                if (!pure.Residential) why.Add("IPPure 认作机房 IP");
+                if (pure.Risky) why.Add("IPPure 风险系数 " + pure.Score + "（" + pure.ScoreWord + "）");
+            }
+            IpTrust trust = CurrentTrust(x);
+            if (trust != null && trust.Risky) why.Add("ip.net.coffee 的 Claude 信任评分只有 " + trust.Score + "（" + trust.ScoreWord + "）");
+            return why.Count == 0 ? null : string.Join("，", why);
+        }
+
         public static bool WatchdogStale(LocalState l)
         {
             return !l.WatchdogLast.HasValue ||
@@ -419,6 +755,25 @@ namespace ClashGuard
                 v.Advice = "先别登录重要账号。点「导出诊断包」，把诊断包发到 GitHub Issues。";
                 return v;
             }
+            if (ClaudeLeak(x))
+            {
+                v.State = Overall.Leak; v.Severity = Severity.Bad;
+                v.Headline = "检测到泄漏：Claude 看到的是国内 IP";
+                v.Advice = "Claude 的流量没有走住宅出口（其他海外网站正常）。先别登录 Claude。\n" +
+                           "打开「管理节点」点「保存并生效」重新写入规则；还这样就导出诊断包发到 GitHub Issues。";
+                return v;
+            }
+            StunReply udpLeak = UdpLeak(x);
+            if (udpLeak != null)
+            {
+                bool real = (x.Domestic != null && x.Domestic.Ok && x.Domestic.Ip == udpLeak.Mapped) ||
+                            x.Udp.Domestic.Any(d => d.Mapped == udpLeak.Mapped);
+                v.State = Overall.Leak; v.Severity = Severity.Bad;
+                v.Headline = "检测到泄漏：海外网站走 UDP 看到的是" + (real ? "真实 IP" : "非住宅 IP");
+                v.Advice = "QUIC（HTTP/3）、WebRTC 这类 UDP 流量绕过了住宅。先别登录重要账号。\n" +
+                           "打开「管理节点」：配置缺 UDP 防漏规则时会自动补上，点「保存并生效」。补过还这样，导出诊断包发到 GitHub Issues。";
+                return v;
+            }
             if (!l.ServiceRunning || !l.TunUp)
             {
                 v.State = Overall.TunDown; v.Severity = Severity.Warn;
@@ -449,6 +804,12 @@ namespace ClashGuard
             else if (!x.Overseas.Ok) v.Advice = "海外检测失败一次，正在复查…";
             else v.Advice = "海外出口 " + x.Overseas.Country + " " + x.Overseas.Ip;
 
+            string concern = QualityConcern(x);
+            if (concern != null)
+            {
+                v.Severity = Severity.Info;
+                v.Advice += "\n" + concern + "，网站可能也会这样看。问问住宅服务商，或在「管理节点」换一个住宅。";
+            }
             if (l.FirewallError != null)
             {
                 v.Severity = Severity.Info;
@@ -462,7 +823,7 @@ namespace ClashGuard
             else if (WatchdogStale(l))
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n自愈任务超过 " + WatchdogStaleMinutes + " 分钟没运行：先运行验收 1-8；要重新部署就把「断网保护」开关关掉再打开。";
+                v.Advice += "\n自愈任务超过 " + WatchdogStaleMinutes + " 分钟没运行：先运行验收 1-8、12；要重新部署就把「断网保护」开关关掉再打开。";
             }
             return v;
         }

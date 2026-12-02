@@ -123,6 +123,13 @@ if (Test-Path $chainYaml) {
     if ($t -notmatch 'type: url-test') { throw 'could not build the url-test fixture' }
     [IO.File]::WriteAllText($urlTestYaml, $t, (New-Object Text.UTF8Encoding($false)))
 }
+# A profile made before the templates had UDP rules: the generated chain profile without them.
+$noUdpYaml = Join-Path $work 'chain-no-udp-rules.yaml'
+if (Test-Path $chainYaml) {
+    $t = (Get-Content $chainYaml -Raw -Encoding UTF8) -replace '(?m)^  - (AND,\(\(NETWORK,UDP\),\((DST-PORT,123|GEOSITE,geolocation-!cn)\)\),(DIRECT|REJECT)|NETWORK,UDP,REJECT)\r?\n', ''
+    if ($t -match 'NETWORK,UDP') { throw 'could not build the no-UDP-rules fixture' }
+    [IO.File]::WriteAllText($noUdpYaml, $t, (New-Object Text.UTF8Encoding($false)))
+}
 # The layout an earlier dev build wrote for "use a jump directly": jump nodes listed in the exit group one by one.
 $legacyYaml = Join-Path $work 'chain-legacy-jump-members.yaml'
 if (Test-Path $chainYaml) {
@@ -185,6 +192,12 @@ $edits = [ordered]@{
     'edit-legacy-remove-jump' = @($legacyYaml, @('remove-jump=HY2 Tokyo'),
         @('exitMembers=ResidentialSOCKS5,VLESS-R jumpOnly=no legacy=VLESS-R$', 'jumps=VLESS-R\(vless\),Dead\(dead\)$'))
     'edit-legacy-to-direct' = @($legacyYaml, @('to-direct=1'), @('mode=direct', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$'))
+    # UDP rules: the templates have them; older profiles get them from the node manager.
+    'edit-template-has-udp-rules' = @($chainYaml, @('check'), @('udpGuard=ok$'))
+    'edit-direct-template-has-udp-rules' = @($directYaml, @('check'), @('udpGuard=ok$'))
+    'edit-cn-udp-missing' = @($cnYaml, @('check'), @('udpGuard=missing$', 'changes=0$'))
+    'edit-cn-udp-guard' = @($cnYaml, @('udp-guard=1'), @('udpGuard=ok$', 'changes=1$'))
+    'edit-udp-guard-then-to-direct' = @($noUdpYaml, @('udp-guard=1', 'to-direct=1'), @('mode=direct', 'udpGuard=ok$', 'changes=2$'))
 }
 $editMustFail = [ordered]@{
     'edit-last-jump' = @($chainYaml, @('remove-jump=VLESS-R', 'remove-jump=HY2 Tokyo'))
@@ -205,6 +218,7 @@ $editMustFail = [ordered]@{
     'edit-jump-only-url-test' = @($urlTestYaml, @('jump-only=1'))
     'edit-jump-only-off-none' = @($chainYaml, @('jump-only=0'))
     'edit-replace-jump-group' = @($chainYaml, @('jump-only=1', 'replace-exit=Jump | 203.0.113.71:3080:u4:p4'))
+    'edit-udp-guard-twice' = @($chainYaml, @('udp-guard=1'))
 }
 foreach ($k in $edits.Keys) {
     $c = $edits[$k]
@@ -227,6 +241,16 @@ $r = Invoke-Edit 'edit-jump-only-undo' $cnYaml @('jump-only=1', 'jump-only=0')
 if ($r.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($cnYaml))) {
     Write-Host 'FAIL edit-jump-only-undo : adding only-the-jump and taking it out changed the file'; $fail++
 } else { Write-Host 'PASS edit-jump-only-undo (byte-identical)' }
+# Adding the UDP rules to a profile without them gives exactly what the template generates.
+$r = Invoke-Edit 'edit-udp-guard-matches-template' $noUdpYaml @('udp-guard=1')
+if ($r.Code -ne 0 -or [Convert]::ToBase64String([IO.File]::ReadAllBytes($r.Out)) -ne [Convert]::ToBase64String([IO.File]::ReadAllBytes($chainYaml))) {
+    Write-Host 'FAIL edit-udp-guard-matches-template : the added UDP rules differ from the template''s'; $fail++
+} else { Write-Host 'PASS edit-udp-guard-matches-template (byte-identical to the generated profile)' }
+# A profile without a geolocation-!cn rule: NTP, then the UDP REJECT, right above MATCH.
+$r = Invoke-Edit 'edit-cn-udp-guard-order' $cnYaml @('udp-guard=1')
+if ($r.Code -ne 0 -or (Get-Content $r.Out -Raw -Encoding UTF8) -notmatch '(?m)^  - AND,\(\(NETWORK,UDP\),\(DST-PORT,123\)\),DIRECT\r?\n  - NETWORK,UDP,REJECT\r?\n  - MATCH,') {
+    Write-Host 'FAIL edit-cn-udp-guard-order : NTP and the UDP REJECT are not right above MATCH'; $fail++
+} else { Write-Host 'PASS edit-cn-udp-guard-order' }
 foreach ($k in $editMustFail.Keys) {
     $c = $editMustFail[$k]
     $r = Invoke-Edit $k $c[0] $c[1]
@@ -277,6 +301,32 @@ $want = 'Recorded|None|Unconfirmed|Reverted|Unconfirmed|Changed 203.0.113.1->203
         'Unconfirmed|Unconfirmed|Changed 203.0.113.3->203.0.113.5|last=203.0.113.5 JP'
 $got = if (Test-Path -LiteralPath $watchOut) { ((Get-Content -LiteralPath $watchOut -Encoding UTF8) | Where-Object { $_ }) -join '|' } else { '(no output)' }
 if ($got -eq $want) { Write-Host 'PASS exit-watch (record, confirm, revert, expected switch)' } else { Write-Host "FAIL exit-watch : $got"; $fail++ }
+
+# STUN parsers (UDP / WebRTC checks), the tray's and scripts\stun.ps1's, against the
+# sample responses of RFC 5769 (2.2 IPv4, 2.3 IPv6). No network.
+$stunOut = Join-Path $work 'stun-selftest.txt'
+$psi = New-Object System.Diagnostics.ProcessStartInfo($exe, ('--stun-selftest "' + $stunOut + '"'))
+$psi.UseShellExecute = $false
+$p = [System.Diagnostics.Process]::Start($psi)
+if (-not $p.WaitForExit(30000)) { $p.Kill() }
+$got = if (Test-Path -LiteralPath $stunOut) { (Get-Content -LiteralPath $stunOut -Raw -Encoding UTF8).Trim() } else { '(no output)' }
+if ($p.ExitCode -eq 0 -and $got -like 'PASS *') { Write-Host "PASS stun-selftest ($got)" } else { Write-Host "FAIL stun-selftest : $got"; $fail++ }
+. (Join-Path (Split-Path $app -Parent) 'scripts\stun.ps1')
+function ConvertFrom-Hex([string]$s) {
+    $b = New-Object byte[] ($s.Length / 2)
+    for ($i = 0; $i -lt $b.Length; $i++) { $b[$i] = [Convert]::ToByte($s.Substring($i * 2, 2), 16) }
+    return , $b
+}
+$txn = ConvertFrom-Hex 'b7e7a701bc34d686fa87dfae'
+$head = '2112a442b7e7a701bc34d686fa87dfae' + '8022000b' + '7465737420766563746f7220'
+$tail = '00080014' + ('0' * 40) + '80280004' + '00000000'
+$v4 = Read-StunMapped (ConvertFrom-Hex ('0101003c' + $head + '00200008' + '0001a147e112a643' + $tail)) $txn
+$v6 = Read-StunMapped (ConvertFrom-Hex ('01010048' + $head + '00200014' + '0002a1470113a9faa5d3f179bc25f4b5bed2b9d9' + $tail)) $txn
+$other = Read-StunMapped (ConvertFrom-Hex ('0101003c' + $head + '00200008' + '0001a147e112a643' + $tail)) (ConvertFrom-Hex ('00' * 12))
+$req = New-StunRequest $txn
+if ($v4 -eq '192.0.2.1' -and $v6 -eq '2001:db8:1234:5678:11:2233:4455:6677' -and $other -eq '' -and $req.Length -eq 20 -and $req[1] -eq 1) {
+    Write-Host "PASS stun.ps1 parser (v4=$v4 v6=$v6)"
+} else { Write-Host "FAIL stun.ps1 parser : v4=$v4 v6=$v6 otherTxn=$other reqLen=$($req.Length)"; $fail++ }
 
 if ($fail -gt 0) { Write-Host "$fail failed"; exit 1 }
 Write-Host 'all passed'

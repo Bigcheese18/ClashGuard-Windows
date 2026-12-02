@@ -33,7 +33,7 @@ The diagram shows the default **chained** mode (residential reached through a ju
 - [What each file does](#what-each-file-does)
 - [What ends up on the machine](#what-ends-up-on-the-machine)
 - [Daily use: check, turn off, roll back](#daily-use-check-turn-off-roll-back)
-- [11 acceptance tests](#11-acceptance-tests)
+- [12 acceptance tests](#12-acceptance-tests)
 - [Pitfalls (tested)](#pitfalls-tested)
 - [Disclaimer](#disclaimer)
 
@@ -49,7 +49,7 @@ Install any AI coding agent that can run PowerShell (Claude Code / Codex / Curso
 > Connection mode: chained / direct (if omitted, the AI asks first)
 > Jump node: `<share link such as hysteria2://... or vless://..., or host/port/password>` (not needed for direct)
 > Residential SOCKS5: `<host:port:user:pass>`
-> When done, run acceptance.ps1 (1-8) and disruptive.ps1 (9-11) and give me the 11 results as a table.
+> When done, run acceptance.ps1 (1-8, 12) and disruptive.ps1 (9-11) and give me the 12 results as a table.
 
 The AI follows [`AI_DEPLOY.en.md`](AI_DEPLOY.en.md) step by step: check environment → ask chained or direct → install Clash Verge → build and install the profile → wait for your two clicks → install the kill switch → run acceptance → report. You only need to:
 
@@ -88,9 +88,9 @@ Direct is simpler, but SOCKS5 itself is not encrypted: the username/password and
 | 2 | AI + you | Install Clash Verge Rev (you click installer/UAC), open once, quit | — |
 | 3 | AI | Ask chained or direct, fill the matching template → `%TEMP%\guard.yaml`, install as the current Clash Verge profile | `config/guard.example.yaml` or `config/guard.direct.example.yaml`, `scripts/install_profile.ps1` |
 | 4 | **You** | Clash Verge → Settings → Virtual NIC mode → Install Service → enable TUN | screenshots below |
-| 5 | AI (admin) | One-shot deploy: cutover → backup → WebRTC policy → kill switch → tests 1-8 | `scripts/deploy.ps1` |
+| 5 | AI (admin) | One-shot deploy: cutover → backup → WebRTC policy → kill switch → tests 1-8 and 12 | `scripts/deploy.ps1` |
 | 6 | AI (admin) | Disruptive tests 9-11 (brief outages, auto-restored after each) | `scripts/disruptive.ps1` |
-| 7 | AI | Report 11 results plus off/rollback commands | — |
+| 7 | AI | Report 12 results plus off/rollback commands | — |
 
 Step 4:
 
@@ -102,13 +102,14 @@ To do it by hand and understand every command, see [`docs/INSTALL.en.md`](docs/I
 
 ## How it works (short version)
 
-A plain TUN only **points the default route at the virtual adapter**. It says nothing about what happens when that fails. Three leaks we reproduced:
+A plain TUN only **points the default route at the virtual adapter**. It says nothing about what happens when that fails. Four leaks we reproduced:
 
 | Leak | What happens | How ClashGuard closes it |
 |---|---|---|
 | Proxy / TUN dies | Windows falls back to the WLAN default route; apps use the real IP | Firewall **default outbound Block**; only TUN adapter, proxy core, loopback, LAN, DHCP allowed |
 | Existing Allow rules | An explicit Allow beats the default Block; ToDesk, svchost, Store apps etc. bypass it | Back up and **disable every existing outbound Allow** (144 on our test box); stop services that create dynamic Allow rules (SharedAccess/SSDP/UPnP/fdPHost) |
 | Chrome WebRTC | WebRTC binds UDP to the WLAN IP, bypassing the TUN | Chrome policy `WebRtcIPHandling=disable_non_proxied_udp`; the kill switch blocks those packets as well |
+| Overseas UDP sent DIRECT by the core | The residential SOCKS5 is TCP only (`udp: false`). When a rule's proxy cannot carry UDP, mihomo skips that rule, and past the last one it uses `DIRECT`: QUIC (HTTP/3), WebRTC and game UDP leave with the real IP, and the core itself is allowed through the firewall | The templates `REJECT` all UDP bound overseas (browsers fall back to TCP through the residential); only NTP goes direct. Test 12 measures it with STUN; the tray checks every 5 minutes |
 
 Plus:
 
@@ -126,7 +127,9 @@ ClashGuard-Windows/
 ├─ app/                         Tray app ClashGuard.exe (C#, .NET Framework 4.8, built into Win10/11)
 │  ├─ build.ps1                 Build and package into dist\ClashGuard\ plus a zip
 │  ├─ test.ps1                  Regression test: fake links → profile / node-manager edits → validated by the mihomo core
-│  ├─ StatusForm.cs             Main window: state, kill-switch toggle, exit IPs, one button per feature
+│  ├─ StatusForm.cs             Main window (resizable): the side bar switches pages; the overview has state, the three sites' scores, what each site sees, the kill switch (toggle, runtime, last test run)
+│  ├─ Dashboard.cs              The main window's own controls: side bar items, status banner, score cards, exit check rows
+│  ├─ Pages.cs                  Pages on the right of the main window: embedded web pages (WebView2: IPSuper, IPPure, ip.net.coffee), the tool windows set inside, settings and other card pages
 │  ├─ Theme.cs / Widgets.cs     Colours, fonts and owner-drawn controls (cards, buttons, toggle, lists, route view)
 │  ├─ Preview.cs                Screenshot previews (--preview-status / -run / -wizard / -nodes; sample data, nothing runs)
 │  ├─ screenshots.ps1           Regenerates the README screenshots (docs\images\ui-*.png) from the previews
@@ -136,8 +139,9 @@ ClashGuard-Windows/
 │  ├─ ProfileEditor.cs          Edits the nodes and residential rules of the current profile in place; every other line is kept
 │  ├─ LinkParser.cs             Parses share links (hysteria2 / vless+REALITY / trojan / ss / vmess) and residential SOCKS5
 │  ├─ ProfileBuilder.cs         Fills the config/ template (rules, DNS, TUN kept as is)
-│  ├─ Probe.cs                  Reads state: firewall, TUN, service, watchdog, CN/overseas exit IP
-│  ├─ Runner.cs                 Runner window: calls the scripts below (UAC when needed), live log + test results
+│  ├─ Probe.cs                  Reads state: firewall, TUN, service, watchdog, CN/overseas exit IP, Claude's exit, IPPure, ip.net.coffee and ip-api.com verdicts on the IP
+│  ├─ Stun.cs                   Overseas UDP check: STUN requests through the TUN the way WebRTC / QUIC go; CN servers as the control, overseas ones must see the residential IP or nothing
+│  ├─ Runner.cs                 Runner page (on the right of the main window): calls the scripts below (UAC when needed), live log + test results
 │  └─ Diagnostics.cs            Diagnostics zip (passwords, node addresses, user name removed; public IPs cut to two octets)
 ├─ config/
 │  ├─ guard.example.yaml        Sanitized profile template (chained): jump + residential, rules, DNS, TUN
@@ -151,10 +155,10 @@ ClashGuard-Windows/
 │  ├─ killswitch_watchdog.ps1  The watchdog (installed as C:\Program Files\ClashGuard\watchdog.ps1)
 │  ├─ killswitch_off.ps1     [admin] Turn off the kill switch (installed as ...\ClashGuard\off.ps1)
 │  ├─ restore.ps1            [admin] Return to the pre-deploy state (installed as ...\ClashGuard\restore.ps1)
-│  ├─ acceptance.ps1         Tests 1-8 (normal user is fine)
+│  ├─ acceptance.ps1         Tests 1-8 and 12 (normal user is fine)
+│  ├─ stun.ps1               STUN probe for test 12 (loaded by acceptance.ps1)
 │  ├─ disruptive.ps1         [admin] Tests 9-11: dead node / stop service / quit GUI, auto-restore
-│  ├─ harden_paths.ps1       [optional] Tighten Clash Verge folder ACLs so normal processes cannot swap allowed exes
-│  └─ webrtc_leak_probe.py   [optional] STUN probe: can UDP bypass the TUN?
+│  └─ harden_paths.ps1       [optional] Tighten Clash Verge folder ACLs so normal processes cannot swap allowed exes
 └─ docs/
    ├─ architecture.md        Design deep-dive (start here if you are a developer)
    ├─ INSTALL.en.md          Semi-automatic install
@@ -184,18 +188,21 @@ ClashGuard-Windows/
 **Easiest: the tray app `ClashGuard.exe`.** Day-to-day status and on/off live here; on first use it opens a **deploy wizard**, so no AI agent is needed.
 
 <p>
-  <img src="docs/images/ui-main.png" alt="Main window: state, kill-switch toggle, exit IPs, feature buttons" width="300">
+  <img src="docs/images/ui-main.png" alt="Main window: side bar (IP check sites, node manager), state, IPSuper safety score / IPPure purity / Claude trust score, what each site sees, kill switch and runtime" width="760">
+</p>
+<p>
   <img src="docs/images/ui-nodes.png" alt="Node manager: route in use, route after saving, latency test" width="440">
+  <img src="docs/images/ui-runner.png" alt="Runner page: test results" width="350">
 </p>
 <p>
   <img src="docs/images/ui-wizard.png" alt="Deploy wizard" width="440">
-  <img src="docs/images/ui-runner.png" alt="Runner window: test results" width="350">
 </p>
 
 (Sample data; regenerate with `powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1`. The interface is in Chinese.)
 
 - Get it: download `ClashGuard-v*.zip` from [GitHub Releases](https://github.com/Bigcheese18/ClashGuard-Windows/releases/latest), extract it somewhere off the Desktop (e.g. `D:\ClashGuard`; Kingsoft and similar antivirus box in unknown programs on the Desktop), and run `ClashGuard.exe`. The exe is not code-signed; if SmartScreen warns, click "More info → Run anyway". Or build it yourself: `powershell -NoProfile -ExecutionPolicy Bypass -File app\build.ps1` (needs the .NET SDK); output in `dist\ClashGuard\`.
-- Deploy wizard ("部署向导" in the main window; opens by itself on a fresh machine): checks (installs Clash Verge via winget if missing) → chained or direct → paste jump share links and the residential `host:port:user:pass` → builds the profile and validates it with Clash Verge's core → writes it into Clash Verge → walks you through service + TUN (auto-checks five readiness items) → turns the kill switch on (tests 1-8) → optional disruptive tests 9-11. Every step runs the same repo scripts, so the result matches an AI deploy.
+- The IP check pages in the main window are shown with WebView2 (the Edge engine; Windows 10/11 usually have the WebView2 Runtime). `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll` and the `runtimes\` folder next to the exe (about 1.3 MB in all) are what it needs; keep them with the exe. Without the runtime those pages say how to install it; nothing else is affected. WebRTC in these pages gathers relay (TURN) candidates only, never local or STUN addresses, like the `WebRtcIPHandling` policy the deployment sets for Chrome. WebView2 does not read that policy. Without this restriction, a STUN server in China (DIRECT by the rules) would see the real IP, and IPPure's WebRTC leak check would report it.
+- Deploy wizard ("部署向导": in the main window's side bar until deployed, then under "设置" → "部署"; opens by itself on a fresh machine): checks (installs Clash Verge via winget if missing) → chained or direct → paste jump share links and the residential `host:port:user:pass` → builds the profile and validates it with Clash Verge's core → writes it into Clash Verge → walks you through service + TUN (auto-checks five readiness items) → turns the kill switch on (tests 1-8 and 12) → optional disruptive tests 9-11. Every step runs the same repo scripts, so the result matches an AI deploy.
 - Node manager ("管理节点" in the main window or the tray menu): the top draws the route in use (this machine → jump → residential → site) and, when a switch is waiting for "保存并生效", the route after saving. Paste a share link to add a jump, remove jumps, paste `host:port:user:pass` to replace the residential exit or add more of them (one is in use at a time: select one, click "用这个", then "保存并生效"; the IP never changes by itself), and add other residential addresses that anti-detect browsers such as AdsPower connect to (so those connections go through the jump), and pick the jump in use ("用这个" in the jump list). Both lists have "测速" (latency test): it only measures, nothing is switched, and each row shows its latency or "不通" (unreachable), so you can test before you switch. "出口方式" at the top picks the route: "经过住宅" is this machine → jump → residential → site, "只用跳板" is this machine → jump → site (no residential; sites see the jump's IP). Both use the same jump, and the jumps and residentials all stay, with no link to paste again to go back. Like adding or removing nodes, picking a route, jump or residential takes effect on "保存并生效" (a switch alone does not touch the profile file or restart Clash Verge; the first time "只用跳板" is picked the jump group is added to the exit group). A profile deployed in direct mode goes chained by pasting one jump link. No file editing and no need to turn protection off: on save it validates with the core, backs up the profile, restarts Clash Verge to load it, then checks egress and the new jumps' latency; if egress fails for 90 seconds it offers a one-click rollback. Only the nodes, the residential and those residential rules change; every other line stays as it was.
 - **Do not run it from the Desktop.** Kingsoft Antivirus (金山毒霸) and similar products box in programs on the Desktop and every script they start (no firewall API, no Clash core pipe). Put the whole folder somewhere like `D:\ClashGuard`; the app warns when it detects this.
 - The shield colour is the status:
@@ -205,13 +212,34 @@ ClashGuard-Windows/
 | Green ✓ | Protected, overseas exit working |
 | Amber ! | Needs attention: node/residential down, TUN off, core stuck. **No IP leak** in this state, you are just offline |
 | Amber — | Kill switch turned off |
-| Red ! | Leak detected (overseas site sees a CN IP), or the firewall is not in block mode |
+| Red ! | Leak detected (an overseas site, Claude or overseas UDP sees a CN IP), or the firewall is not in block mode |
 | Grey — | Not deployed |
 
-- Click the icon for the main window: the state and what to do at the top, then the kill-switch toggle ("断网保护"), the exit IPs and what keeps protection running (TUN, Clash Verge service, watchdog), then one labelled button per feature: manage nodes, run tests 1-8, deploy wizard, open Clash Verge, export diagnostics, offline help. "更多" (bottom left) holds roll back to pre-deploy, autostart, the recovery shortcut and quit. The right-click menu has the same features. Windows 11 hides new tray icons under "^"; if you cannot find it, run `ClashGuard.exe` again to open the main window. On a screen shorter than the window (e.g. 1080p at 150% scaling) the main window scrolls.
-- Exit IP change alert: the tray checks the overseas IP every minute; when it changes (confirmed by a second check 15 s later) it shows a notification and keeps a notice at the top of the main window until you click "知道了". Switches you make in the node manager do not alert. Turn it off under "更多" → "海外出口 IP 变了就提醒".
-- The tray itself never runs as admin; off/on/roll back each ask for UAC, and a runner window shows the script log live and a verdict at the end.
-- Problems: "Export diagnostics" puts a zip on the Desktop; attach it to a GitHub issue. It contains no profile; passwords, node addresses and the user name are replaced, public IPs keep only the first two octets.
+- Click the icon for the main window. It is an ordinary window: resize it, maximize it, and it opens where and as large as you left it.
+  - The side bar on the left switches the page on the right; every feature opens inside the main window, with no extra windows:
+    - "概览" (overview): the state and the checks (below). Until deployed, "部署向导" (deploy wizard) sits under it.
+    - "IP 检测" (IP checks): the check pages of IPSuper, IPPure and ip.net.coffee, shown right in the window (through Clash, the same exit as other overseas sites). Above each page: "重新检测" (check again) and "在浏览器打开" (open in the browser); links out of the page open in the default browser.
+    - "代理" (proxy): the node manager ("管理节点"), and "Clash Verge" (opens its own window for node latency, connections and logs).
+    - At the bottom: "遇到问题" (problems: what to do when offline, the steps in order, each with its button; and the diagnostics export) and settings ("设置": autostart, the exit IP change alert, the recovery shortcut, deploy wizard, roll back to pre-deploy, about, quit).
+
+    Script runs (tests, deploy) show their progress on the right too, with an extra side bar item for the run; "返回" goes back when done. Hovering over a side bar item shows what it does.
+  - At the top of the overview: the state and what to do, with "隐藏 IP" (hide IPs), "立即检查" (check now) and the time of the last check on the right.
+  - Below it, three scores: IPSuper's safety score (higher is better), IPPure purity (its risk score, lower is cleaner), Claude trust score (ip.net.coffee, higher is better, with any VPN, proxy or abuse flags under it). Each opens its site's page.
+  - "各网站看到的出口" (what each site sees): overseas sites (Cloudflare, with IPPure's location and network under it), Claude (claude.ai), IP type (residential or data center, native or announced, by IPPure and ip-api.com), overseas UDP (STUN servers) and CN sites (ipip.net).
+  - "断网保护" (kill switch): the toggle, what keeps protection running (TUN, Clash Verge service, watchdog), and the last test run (failed tests listed one by one). "运行验收" runs tests 1-8 and 12 (no outage, about a minute); "看日志" opens the full log.
+
+  Dragged narrow, the side bar shrinks to icons and the page becomes one column; content longer than the window scrolls. Maximized, the overview fits on one screen. The right-click menu has the same features. Windows 11 hides new tray icons under "^"; if you cannot find it, run `ClashGuard.exe` again to open the main window.
+- How the checks work:
+  - "Claude" (what Claude sees): every 5 minutes the tray asks `https://claude.ai/cdn-cgi/trace` (Cloudflare answers with the IP and region it sees; no login, no cookies). Claude traffic goes through the Claude domain rules at the top of the profile, not the same rule as other overseas sites, so it is checked on its own; a CN IP there counts as a leak.
+  - "IPPure 纯净度" (purity) and "IP 类型" (IP type): looked up when the overseas exit IP changes (once a day for the same IP). Purity asks IPPure's public API `https://my.ippure.com/v1/info` for its risk score (0-100, higher means more likely to be flagged; under 30 counts as clean, 60 and up as high risk), whether the IP is residential, and whether it is announced from elsewhere rather than native. IP type asks `http://ip-api.com/json/` whether it takes the exit for residential, a data center, mobile, or a proxy/VPN. Both requests leave through the residential exit, so these services only see the residential IP that every site sees. A data center or proxy verdict, or a risk score of 60 or more, is shown as a note, since sites may judge it the same way; these are third-party opinions, nothing more.
+  - "IPSuper 安全分" (safety score): IPSuper combines IPQualityScore, Scamalytics, AbuseIPDB, IP2Location and other databases into one safety score (0-100, higher is better; 80 and up is safe, under 50 dangerous). Its lookup API is guarded against bots, so the app does not call it: "IPSuper" in the side bar (or the score in the overview) opens the site's own link `https://ipsuper.com/?ip=<current exit>` on the right and the page looks the exit up itself; once it is done the app reads the score, rating and threat count off the page into the overview. Only the current exit's result is kept (other IPs looked up in the page are not); after the exit changes the overview asks you to open it again.
+  - "Claude 信任评分" (Claude trust score, ip.net.coffee): looked up when the overseas exit IP changes (once a day for the same IP) from its public `https://ip.net.coffee/api/iprisk/<exit IP>`: a Claude trust score (0-100, higher is more trusted; 95 and up very clean, 80 clean, 50 good, 25 neutral, lower suspicious) and VPN, proxy, Tor, crawler, abuse, data center / residential flags. Under 50 is shown as a note. Its Claude check page sends the IPs it found (your CN IP too) back to the site; opened in the main window, the app blocks that request and the page shows as usual.
+  - "国内网站" (CN sites): the IP ipip.net sees (ip.net redirects there); it should be your local broadband IP.
+  - "隐藏 IP" (hide IPs): before a screenshot, click it and the main window shows only the first two octets of each IP; "显示 IP" brings them back. The setting is remembered.
+  - After the PC wakes from sleep the tray checks everything at once (overseas UDP and Claude too); a clock or time-zone change also triggers a check, and the watchdog's "last run" is computed in the new zone.
+- Exit IP change alert: the tray checks the overseas IP every minute; when it changes (confirmed by a second check 15 s later) it shows a notification and keeps a notice at the top of the main window until you click "知道了". Switches you make in the node manager do not alert. Turn it off under "设置" → "海外出口 IP 变了就提醒".
+- The tray itself never runs as admin; off/on/roll back each ask for UAC, and the main window shows the script log live and a verdict at the end.
+- Problems: "导出到桌面" under "遇到问题" puts a diagnostics zip on the Desktop; attach it to a GitHub issue. It contains no profile; passwords, node addresses and the user name are replaced, public IPs keep only the first two octets.
 - After a successful deploy, `deploy.ps1` puts a `ClashGuard 恢复网络` shortcut on the Desktop. Offline and the tray won't open: double-click it and choose Yes in UAC.
 
 **Checking for leaks by hand.** Rules are "CN direct, everything else overseas", so different sites seeing different IPs is expected:
@@ -243,9 +271,9 @@ Offline and scripts won't run: [`docs/emergency.md`](docs/emergency.md). Photogr
 
 Adding jump nodes or another residential IP: [`docs/manual.md`](docs/manual.md) section 8.
 
-## 11 acceptance tests
+## 12 acceptance tests
 
-`acceptance.ps1` runs 1-8 (non-disruptive); `disruptive.ps1` runs 9-11 (brief outages, auto-restored). Results on the author's machine:
+`acceptance.ps1` runs 1-8 and 12 (non-disruptive); `disruptive.ps1` runs 9-11 (brief outages, auto-restored). Results on the author's machine:
 
 | # | What is verified | Result |
 |---|---|---|
@@ -257,6 +285,7 @@ Adding jump nodes or another residential IP: [`docs/manual.md`](docs/manual.md) 
 | 6 | A bare `curl 1.1.1.1` also leaves via the residential exit | PASS |
 | 7 | Kill switch install log has no FAIL; `off.flag` absent | PASS |
 | 8 | All 3 firewall profiles Enabled+Block, rules enabled, watchdog running, pre-existing Allow = 0 | PASS |
+| 12 | Overseas UDP (WebRTC, QUIC) does not leak the real IP: CN STUN servers as the control; overseas STUN (by name, by IP, socket pinned to the physical adapter, IPv6) gets no answer or sees only the residential IP; Chrome's WebRTC policy is set | FAIL before the UDP rules (overseas STUN saw the home IP, see [pitfall](#pitfalls-tested) 12); the rules were verified on a separate mihomo instance |
 | 9 | Exit killed (chained: jump switched to a dead node; direct: residential blocked by a temporary firewall rule): overseas fails, CN works, no DIRECT fallback | PASS |
 | 10 | Proxy service stopped (TUN gone): normal-user curl is blocked (exit 7/28) | PASS |
 | 11 | Clash Verge GUI quit: in service mode core/TUN stay up, traffic still proxied — not a leak | PASS (no leak) |
@@ -276,10 +305,12 @@ Details: [`docs/acceptance.md`](docs/acceptance.md).
 9. If a local app connects to the residential SOCKS5 directly (AdsPower-style anti-detect browsers), the residential server address itself must go via the jump (`DIRECT` in direct mode); otherwise `MATCH` sends it back into the residential proxy, and the SOCKS5 handshake is closed right after TCP connects.
 10. PowerShell variable names are case-insensitive: `$mode = ...` in a script overwrites the parameter `$Mode`, and with `ValidateSet` on the parameter the script dies. `acceptance.ps1` stopped at test 1 because of this (fixed: renamed to `$ruleMode`).
 11. Kingsoft Antivirus (金山毒霸, "铠甲防御") boxes in **unknown programs on the Desktop and every child process they start**: no writes to AppData/Temp/Documents, `HNetCfg.FwPolicy2` returns `E_ACCESSDENIED`, and the Clash core named pipe is refused. The same exe under `D:\` or `%LOCALAPPDATA%\Programs` works. The tray falls back to reading the local firewall policy from the registry and tells the user to move the folder off the Desktop.
+12. **The core sends overseas UDP DIRECT, with the real IP.** When a rule points to a proxy that cannot carry UDP (the residential SOCKS5 has `udp: false`), mihomo skips the rule and keeps looking; past the last rule it uses `DIRECT` (`match()` in `tunnel.go`). So on a machine where all TCP goes through the residential and tests 1-8 pass, QUIC (HTTP/3) and WebRTC still reach overseas sites from the home IP, and the kill switch cannot stop it because the core is allowed. Measured: Google and Cloudflare STUN servers saw the home IP. The fix is three template rules: `AND,((NETWORK,UDP),(DST-PORT,123)),DIRECT` (time sync), `AND,((NETWORK,UDP),(GEOSITE,geolocation-!cn)),REJECT`, and `NETWORK,UDP,REJECT` right above `MATCH`. For an older profile, the node manager ("管理节点") adds them; click "保存并生效" to write them.
 
 ## Disclaimer
 
 - Only for networks and devices you own or are authorized to use.
 - No nodes, subscriptions or residential proxies provided; the example config contains no real credentials.
 - The kill switch blocks direct connections of normal apps; UDP-direct apps such as ToDesk or Steam may stop working until you turn it off.
+- The residential proxy is TCP only, so all UDP bound overseas is refused: overseas games and voice/video calls that need UDP will not work (browsers fall back to TCP). UDP within China goes direct as before.
 - Try it on a test machine or after a backup; the author is not responsible for outages, data or account issues.
