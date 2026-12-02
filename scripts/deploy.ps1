@@ -12,7 +12,7 @@
 #>
 param(
     # The connection mode the user chose: chain (jump -> residential), direct
-    # (residential only) or jump (只用跳板: jump only, no residential yet). Passed to
+    # (residential only) or jump (jump only, no residential yet). Passed to
     # acceptance test 2; auto accepts any.
     [ValidateSet('auto', 'chain', 'direct', 'jump')][string]$Mode = 'auto',
     [string]$V2rayNDir = 'C:\Program Files\v2rayN',

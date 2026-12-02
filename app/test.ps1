@@ -224,8 +224,8 @@ $edits = [ordered]@{
         @('mode=chain', 'exitMembers=ResidentialSOCKS5 jumpOnly=no$'))
     'edit-jumpdeploy-jumps-routes' = @($jumpYaml, @('add-jump=trojan://pass@tj.example.com:443?sni=tj.example.com#TJ', 'remove-jump=HY2 Tokyo', 'add-route=203.0.113.9'),
         @('mode=jump', 'jumps=VLESS-R\(vless\),TJ\(trojan\),Dead\(dead\)$', 'routes=203\.x\.x\.9$'))
-    'edit-cn-jumpdeploy-via-remove-exit' = @($cnYaml, @('jump-only=1', ('remove-exit=' + [regex]::Unescape('住宅SOCKS5')), 'add-exit=203.0.113.80:7000:a:b'),
-        @('mode=chain', 'exits=住宅\(203\.x\.x\.80:7000\)$', 'exitMembers=住宅,跳板 jumpOnly=yes$', 'routes=192\.x\.x\.77,203\.x\.x\.80\(exit\)$'))
+    'edit-cn-jumpdeploy-via-remove-exit' = @($cnYaml, @('jump-only=1', ('remove-exit=' + [regex]::Unescape('\u4F4F\u5B85SOCKS5')), 'add-exit=203.0.113.80:7000:a:b'),
+        @('mode=chain', 'exits=\u4F4F\u5B85\(203\.x\.x\.80:7000\)$', 'exitMembers=\u4F4F\u5B85,\u8DF3\u677F jumpOnly=yes$', 'routes=192\.x\.x\.77,203\.x\.x\.80\(exit\)$'))
     'edit-jump-only-remove-last-exit' = @($chainYaml, @('jump-only=1', 'remove-exit=ResidentialSOCKS5'), @('mode=jump', 'exitMembers=Jump jumpOnly=yes$'))
     # The earlier dev build's layout: still read, converted by jump-only=1, cleaned up by to-direct.
     'edit-legacy-read' = @($legacyYaml, @('check'), @('exitMembers=ResidentialSOCKS5,HY2 Tokyo,VLESS-R jumpOnly=no legacy=HY2 Tokyo,VLESS-R$'))
