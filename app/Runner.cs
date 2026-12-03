@@ -75,9 +75,9 @@ namespace ClashGuard
             return new ScriptAction
             {
                 Key = "off", Title = "关闭断网保护", Script = Paths.OffScript, Elevated = true, MustNotInterrupt = true,
-                Running = "正在关闭断网保护，恢复原来的防火墙设置…",
-                Success = "已关闭。网络恢复成部署前的防火墙设置，Clash Verge 照常可用。\n注意：现在代理一挂，程序会直接用真实 IP 上网。点错了的话，点下面的「重新开启保护」。",
-                Failure = "关闭没有完成。脚本出错时会自动把出站放开，先试试能不能上网。",
+                Running = "正在关闭断网保护，删除 ClashGuard 的过滤规则…",
+                Success = "已关闭。ClashGuard 的过滤规则已删除，Clash Verge 照常可用。\n注意：现在代理一挂，程序会直接用真实 IP 上网。点错了的话，点下面的「重新开启保护」。",
+                Failure = "关闭没有完成，看日志里的 FAIL 行。还是断网的话，按「断网了怎么办」处理。",
             };
         }
 
@@ -89,7 +89,7 @@ namespace ClashGuard
                 Key = "on", Title = "开启断网保护",
                 Script = RepoScript("deploy.ps1"),
                 Args = "-Mode " + mode, Elevated = true, MustNotInterrupt = true, ParseTests = true,
-                Running = "正在开启断网保护（备份 → 装杀开关 → 验收 1-8、12），大约 1-2 分钟…",
+                Running = "正在开启断网保护（备份 → 写入过滤规则 → 验收 1-8、12），大约 1-2 分钟…",
                 Success = "断网保护已开启，验收全部通过。",
                 Failure = "没有全部成功。看下面标红的项和日志里的 FAIL 行。\n如果只是验收没过，保护本身可能已经开着。",
             };
@@ -101,7 +101,7 @@ namespace ClashGuard
             {
                 Key = "restore", Title = "恢复到部署前", Script = Paths.RestoreScript, Elevated = true, MustNotInterrupt = true,
                 Running = "正在恢复到部署前的状态…",
-                Success = "已恢复到部署前。ClashGuard 的防火墙规则和自愈任务都已移除。",
+                Success = "已恢复到部署前。ClashGuard 的过滤规则和自愈任务都已移除。",
                 Failure = "恢复没有完成。看日志里的 FAIL 行；断网的话按「断网了怎么办」处理。",
             };
         }
@@ -142,8 +142,8 @@ namespace ClashGuard
             { 4, "多个海外查询源看到同一个海外 IP" },
             { 5, "DNS 不泄漏（fake-ip、无 AAAA、DoH 走海外）" },
             { 6, "直接访问 1.1.1.1 也走海外出口" },
-            { 7, "杀开关安装日志没有失败" },
-            { 8, "防火墙阻断、放行规则、自愈任务都在" },
+            { 7, "断网保护安装日志没有失败" },
+            { 8, "WFP 过滤规则都在、绕过 TUN 的连接被拦、自愈任务都在" },
             { 9, "出口挂掉时海外失败、不会绕过代理" },
             { 10, "停掉代理服务后普通程序被拦" },
             { 11, "退出 Clash Verge 界面不泄漏" },
@@ -333,7 +333,7 @@ namespace ClashGuard
             if (_running && _action.MustNotInterrupt)
             {
                 e.Cancel = true;
-                Dialog.Show(this, "脚本还在改防火墙，中途停下可能导致断网。请等它跑完。", "ClashGuard",
+                Dialog.Show(this, "脚本还在改断网保护的规则，中途停下可能导致断网。请等它跑完。", "ClashGuard",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -557,40 +557,53 @@ namespace ClashGuard
         public string LogPath;
         public DateTime Time;
         public List<TestResult> Tests;
-        public bool Finished;  // the log has acceptance.ps1's SUMMARY line
+        public bool Finished;  // the log has the script's last lines (acceptance.ps1's SUMMARY, disruptive.ps1's RESULT)
         public bool Running;   // no SUMMARY yet and written to in the last 15 minutes
 
-        static string _cacheKey;
-        static LastRun _cache;
+        static string _cacheKey, _disruptiveKey;
+        static LastRun _cache, _disruptive;
 
-        /// <summary>For previews: <see cref="Override"/> (sample results, or none) instead of this machine's logs.</summary>
+        /// <summary>For previews: <see cref="Override"/> and <see cref="OverrideDisruptive"/> (sample results, or none) instead of this machine's logs.</summary>
         public static bool Preview;
-        public static LastRun Override;
+        public static LastRun Override, OverrideDisruptive;
 
+        /// <summary>The newest run with results of tests 1-8 and 12 (运行验收, or the acceptance inside 开启保护).</summary>
         public static LastRun Read()
         {
             if (Preview) return Override;
+            return Find(n => n.StartsWith("run-acceptance-", StringComparison.Ordinal) || n.StartsWith("run-on-", StringComparison.Ordinal),
+                "SUMMARY pass=", ref _cacheKey, ref _cache);
+        }
+
+        /// <summary>The newest run of the disruptive tests 9-11 (disruptive.ps1 ends with RESULT lines).</summary>
+        public static LastRun ReadDisruptive()
+        {
+            if (Preview) return OverrideDisruptive;
+            return Find(n => n.StartsWith("run-disruptive-", StringComparison.Ordinal), "RESULT ", ref _disruptiveKey, ref _disruptive);
+        }
+
+        static LastRun Find(Func<string, bool> name, string done, ref string cacheKey, ref LastRun cache)
+        {
             try
             {
                 var dir = new DirectoryInfo(Paths.RunsDir);
                 if (!dir.Exists) return null;
-                FileInfo[] logs = dir.GetFiles("run-*.log")
-                    .Where(f => f.Name.StartsWith("run-acceptance-", StringComparison.Ordinal) || f.Name.StartsWith("run-on-", StringComparison.Ordinal))
+                FileInfo[] logs = dir.GetFiles("run-*.log").Where(f => name(f.Name))
                     .OrderByDescending(f => f.LastWriteTimeUtc).Take(5).ToArray();
                 string key = string.Join("|", logs.Select(f => f.Name + ":" + f.Length + ":" + f.LastWriteTimeUtc.Ticks));
-                if (key == _cacheKey) return _cache;
+                if (key == cacheKey) return cache;
                 LastRun found = null;
                 foreach (FileInfo f in logs)
                 {
                     string text = Probe.ReadTail(f.FullName, 256 * 1024) ?? "";
                     var r = new LastRun { LogPath = f.FullName, Time = f.LastWriteTime, Tests = RunnerForm.ParseTests(text) };
-                    r.Finished = text.Contains("SUMMARY pass=");
+                    r.Finished = text.Contains(done);
                     r.Running = !r.Finished && (DateTime.Now - f.LastWriteTime).TotalMinutes < 15;
                     // A run that failed before the tests (UAC declined, deploy error) says nothing about them.
                     if (r.Tests.Count > 0 || r.Running) { found = r; break; }
                 }
-                _cacheKey = key;
-                _cache = found;
+                cacheKey = key;
+                cache = found;
                 return found;
             }
             catch (Exception e)

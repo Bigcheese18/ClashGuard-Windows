@@ -238,13 +238,14 @@ namespace ClashGuard
                 IpType known = _exits != null ? _exits.Type : null;
                 IpPure knownPure = _exits != null ? _exits.Pure : null;
                 IpTrust knownTrust = _exits != null ? _exits.Trust : null;
+                DnsState knownDns = _exits != null ? _exits.Dns : null;
                 if (_form != null && _form.Visible) Render();
                 ThreadPool.QueueUserWorkItem(_ =>
                 {
                     ExitState x = null;
                     try
                     {
-                        x = Probe.Exits(slow, known, knownPure, knownTrust);
+                        x = Probe.Exits(slow, known, knownPure, knownTrust, knownDns);
                         try { x.Route = Probe.Route(); }
                         catch (Exception e) { App.Log("route: " + e.Message); }
                     }
@@ -487,7 +488,7 @@ namespace ClashGuard
         {
             LocalState l = _local;
             bool deployed = l != null && l.Deployed;
-            bool on = deployed && !l.OffFlag && l.FirewallBlock;
+            bool on = deployed && !l.OffFlag && l.KillSwitchOn;
             _miHeadline.Text = _verdict.Headline;
             Image old = _miHeadline.Image;
             _miHeadline.Image = BitmapFor(_verdict, Ui.Px(16));
@@ -510,6 +511,20 @@ namespace ClashGuard
             RunAction(ScriptAction.Acceptance(), owner);
         }
 
+        /// <summary>The disruptive tests 9-11 (briefly offline), after a confirmation.</summary>
+        public void RunDisruptive(IWin32Window owner)
+        {
+            DialogResult r = Dialog.Show(owner,
+                "这三项会故意制造故障，看程序会不会绕过代理、用真实 IP 上网：\n\n" +
+                "• 9：把出口临时切到一个不通的节点（只用住宅时临时挡住住宅），再切回原来的。\n" +
+                "• 10：停掉 Clash Verge 服务，再启动。\n" +
+                "• 11：退出 Clash Verge 界面，再打开。\n\n" +
+                "大约 2-5 分钟，期间会短暂断网，每一步都会自动恢复。会弹管理员确认（UAC），开始后中途不能停。",
+                "ClashGuard · 运行破坏性验收 9-11？", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
+                "开始验收", "先不跑");
+            if (r == DialogResult.Yes) RunAction(ScriptAction.Disruptive(), owner);
+        }
+
         public void ShowStatus()
         {
             if (_form == null || _form.IsDisposed)
@@ -529,7 +544,7 @@ namespace ClashGuard
         public void ToggleProtection(IWin32Window owner)
         {
             LocalState l = _local;
-            bool on = l != null && l.Deployed && !l.OffFlag && l.FirewallBlock;
+            bool on = l != null && l.Deployed && !l.OffFlag && l.KillSwitchOn;
             if (on) TurnOff(owner);
             else TurnOn(owner);
         }
@@ -581,7 +596,7 @@ namespace ClashGuard
         {
             DialogResult r = Dialog.Show(owner,
                 "恢复到部署 ClashGuard 之前的状态：\n\n" +
-                "• 防火墙恢复原样，删除 ClashGuard 的规则和自愈任务\n" +
+                "• 删除 ClashGuard 的过滤规则和自愈任务（旧版改过的防火墙也恢复原样）\n" +
                 "• Clash Verge 配置恢复成部署前的备份\n" +
                 "• 原来用 v2rayN 的，会切回 v2rayN\n\n" +
                 "只是想临时关掉保护的话，用「关闭断网保护」就够了。",

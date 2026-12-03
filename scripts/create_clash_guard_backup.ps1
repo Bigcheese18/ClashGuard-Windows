@@ -85,6 +85,17 @@ Get-Process clash-verge, verge-mihomo -ErrorAction SilentlyContinue | Stop-Proce
 Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 2
 
+# 1b. Remove the WFP kill switch (ClashGuard 0.5 and later). wfp.cs is taken only from the
+#     admin-only guard dir: this backup folder is user-writable and this script runs elevated.
+$wfpSrc = Join-Path $guardDir 'wfp.cs'
+if (Test-Path -LiteralPath $wfpSrc) {
+    try {
+        if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path $wfpSrc }
+        $n = [ClashGuardWfp.Guard]::Remove()
+        Log ('WFP filters removed: ' + $n + '; now ' + [ClashGuardWfp.Guard]::Read())
+    } catch { Log ('FAIL: could not remove the WFP filters: ' + $_); exit 1 }
+}
+
 # 2. Restore firewall profiles BEFORE removing guard rules, so egress is never
 #    blocked by an ordering mistake. NotConfigured (Enabled=2, action=0) is GPO-only:
 #    write what Windows enforces for it instead (on, inbound Block, outbound Allow).

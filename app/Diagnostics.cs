@@ -157,7 +157,9 @@ namespace ClashGuard
             {
                 sb.AppendLine("== 本机状态 (" + l.Time.ToString("HH:mm:ss") + ") ==");
                 sb.AppendLine("已部署(off.ps1): " + l.Deployed + "   restore.ps1: " + l.RestoreAvailable + "   off.flag: " + l.OffFlag);
-                sb.AppendLine("防火墙: " + l.FirewallDetail + "   全部阻断: " + l.FirewallBlock);
+                sb.AppendLine("断网保护: " + (l.KillSwitchOn ? "开着" : "没开") + "   " + l.KillSwitchDetail);
+                sb.AppendLine("WFP: " + l.Wfp);
+                sb.AppendLine("防火墙: " + l.FirewallDetail + "   全部阻断: " + l.FirewallBlock + "   旧版防火墙方案: " + l.LegacyFirewall);
                 sb.AppendLine("ClashGuard 规则数: " + l.GuardRules + "   其他启用的出站放行规则(持久存储): " + l.OtherOutboundAllow +
                               "   读取来源: " + l.FirewallSource + (l.FirewallError != null ? "   错误: " + l.FirewallError : ""));
                 sb.AppendLine("TUN(Meta) Up: " + l.TunUp + "   服务已装: " + l.ServiceInstalled + "   服务运行: " + l.ServiceRunning + "   客户端运行: " + l.ClientRunning);
@@ -195,6 +197,16 @@ namespace ClashGuard
                         sb.AppendLine("  " + r.Server + "  " + (r.Ok ? r.Mapped : "无回应: " + r.Error));
                     StunReply leak = Probe.UdpLeak(x);
                     sb.AppendLine("UDP 泄漏判定: " + (leak != null ? "是（" + leak.Server + "）" : "否") + "（海外 STUN 看到真实 IP、或看到的不是住宅出口，即判为泄漏）");
+                }
+                if (x.Dns != null)
+                {
+                    DnsState d = x.Dns;
+                    sb.AppendLine("DNS 泄漏测试 (bash.ws, " + d.Time.ToString("MM-dd HH:mm") + "): " +
+                                  (d.Ok ? "服务器 " + (d.Servers.Count == 0 ? "无" : string.Join("; ", d.Servers.Select(sv => sv.Ip + " " + sv.Country + " " + sv.Org))) +
+                                          "   看到的出口 " + d.SeenIp
+                                        : "没做成: " + d.Error) +
+                                  "   本机 fake-ip: " + (d.FakeIp == null ? "无应答" : d.FakeIp.Value ? "是" : "否") + " (" + d.FakeIpAnswer + ")" +
+                                  "   泄漏判定: " + (d.Leak ? "是" : "否") + "（国内的 DNS 服务器参与解析即判为泄漏）");
                 }
                 sb.AppendLine();
             }

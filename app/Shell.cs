@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
 using Microsoft.Win32;
 
 namespace ClashGuard
@@ -66,22 +68,20 @@ namespace ClashGuard
         public static void CreateEmergencyShortcut()
         {
             string lnk = EmergencyShortcutPath;
-            Type t = Type.GetTypeFromProgID("WScript.Shell");
-            dynamic ws = Activator.CreateInstance(t);
+            IShellLinkW s = (IShellLinkW)new ShellLinkObject();
             try
             {
-                dynamic s = ws.CreateShortcut(lnk);
-                s.TargetPath = Paths.PowerShellExe;
-                s.Arguments = "-NoProfile -ExecutionPolicy Bypass -NoExit -File \"" + Paths.OffScript + "\"";
-                s.WorkingDirectory = Paths.GuardDir;
-                s.Description = "ClashGuard：关闭断网保护，恢复网络";
+                s.SetPath(Paths.PowerShellExe);
+                s.SetArguments("-NoProfile -ExecutionPolicy Bypass -NoExit -File \"" + Paths.OffScript + "\"");
+                s.SetWorkingDirectory(Paths.GuardDir);
+                s.SetDescription("ClashGuard：关闭断网保护，恢复网络");
                 string icon = RestoreIcon();
-                if (icon != null) s.IconLocation = icon + ",0";
-                s.Save();
+                if (icon != null) s.SetIconLocation(icon, 0);
+                ((IPersistFile)s).Save(lnk, true);
             }
             finally
             {
-                Marshal.ReleaseComObject(ws);
+                Marshal.ReleaseComObject(s);
             }
             // Byte 0x15 bit 0x20 = SLDF_RUNAS_USER ("Run as administrator").
             byte[] b = File.ReadAllBytes(lnk);
@@ -122,35 +122,74 @@ namespace ClashGuard
                 string desk = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                 if (!Directory.Exists(desk)) return;
                 string me = ExePath;
-                Type t = Type.GetTypeFromProgID("WScript.Shell");
-                dynamic ws = Activator.CreateInstance(t);
-                try
+                foreach (string lnk in Directory.GetFiles(desk, "*.lnk"))
                 {
-                    foreach (string lnk in Directory.GetFiles(desk, "*.lnk"))
+                    bool emergency = string.Equals(Path.GetFileName(lnk), EmergencyShortcutName, StringComparison.OrdinalIgnoreCase);
+                    string target, icon;
+                    if (!ReadShortcut(lnk, out target, out icon)) continue;
+                    if (!emergency && !string.Equals(target, me, StringComparison.OrdinalIgnoreCase)) continue;
+                    // An emergency shortcut from before it had an icon (or made by deploy.ps1): make it again.
+                    if (emergency && icon.IndexOf("restore-network.ico", StringComparison.OrdinalIgnoreCase) < 0 && File.Exists(Paths.OffScript))
                     {
-                        bool emergency = string.Equals(Path.GetFileName(lnk), EmergencyShortcutName, StringComparison.OrdinalIgnoreCase);
-                        string target, icon;
-                        try
-                        {
-                            dynamic s = ws.CreateShortcut(lnk);
-                            target = (string)s.TargetPath ?? "";
-                            icon = (string)s.IconLocation ?? "";
-                        }
-                        catch { continue; }
-                        if (!emergency && !string.Equals(target, me, StringComparison.OrdinalIgnoreCase)) continue;
-                        // An emergency shortcut from before it had an icon (or made by deploy.ps1): make it again.
-                        if (emergency && icon.IndexOf("restore-network.ico", StringComparison.OrdinalIgnoreCase) < 0 && File.Exists(Paths.OffScript))
-                        {
-                            try { CreateEmergencyShortcut(); App.Log("shortcut: emergency shortcut given its icon"); }
-                            catch (Exception e) { App.Log("shortcut icon: " + e.Message); }
-                            continue;
-                        }
-                        ShowShortcutIcon(lnk);
+                        try { CreateEmergencyShortcut(); App.Log("shortcut: emergency shortcut given its icon"); }
+                        catch (Exception e) { App.Log("shortcut icon: " + e.Message); }
+                        continue;
                     }
+                    ShowShortcutIcon(lnk);
                 }
-                finally { Marshal.ReleaseComObject(ws); }
             }
             catch (Exception e) { App.Log("repair shortcuts: " + e.Message); }
+        }
+
+        /// <summary>A shortcut's target and icon file; false when it cannot be read.</summary>
+        static bool ReadShortcut(string lnk, out string target, out string icon)
+        {
+            target = "";
+            icon = "";
+            IShellLinkW s = (IShellLinkW)new ShellLinkObject();
+            try
+            {
+                ((IPersistFile)s).Load(lnk, 0 /* STGM_READ */);
+                var sb = new StringBuilder(1024);
+                s.GetPath(sb, sb.Capacity, IntPtr.Zero, 0);
+                target = sb.ToString();
+                sb = new StringBuilder(1024);
+                int index;
+                s.GetIconLocation(sb, sb.Capacity, out index);
+                icon = sb.ToString();
+                return true;
+            }
+            catch { return false; }
+            finally { Marshal.ReleaseComObject(s); }
+        }
+
+        // Shortcuts through the shell's own Unicode interface. WScript.Shell is not used: it saves
+        // through the system's non-Unicode code page, so where that page has no Chinese characters
+        // 「ClashGuard 恢复网络.lnk」 became "ClashGuard ????.lnk" and could not be saved.
+        [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+        class ShellLinkObject { }
+
+        [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+        interface IShellLinkW
+        {
+            void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int cch, IntPtr findData, uint flags);
+            void GetIDList(out IntPtr pidl);
+            void SetIDList(IntPtr pidl);
+            void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name, int cch);
+            void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+            void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir, int cch);
+            void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+            void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int cch);
+            void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+            void GetHotkey(out short hotkey);
+            void SetHotkey(short hotkey);
+            void GetShowCmd(out int showCmd);
+            void SetShowCmd(int showCmd);
+            void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path, int cch, out int index);
+            void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
+            void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string rel, uint reserved);
+            void Resolve(IntPtr hwnd, uint flags);
+            void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
         }
 
         /// <summary>

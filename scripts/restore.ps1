@@ -112,66 +112,87 @@ Get-Process clash-verge, verge-mihomo -ErrorAction SilentlyContinue | Stop-Proce
 Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 3
 
-# 3. Restore the firewall from the recorded snapshot (or the known baseline).
-$orig = $null
-if (Test-Path -LiteralPath $origFile) {
-    try { $orig = Get-Content -LiteralPath $origFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $orig = $null }
+# 3. Remove the WFP kill switch (ClashGuard 0.5 and later). wfp.cs is taken only from the
+#    admin-only guard dir: this script runs elevated.
+$wfpSrc = Join-Path $guardDir 'wfp.cs'
+if (Test-Path -LiteralPath $wfpSrc) {
+    try {
+        if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path $wfpSrc }
+        $n = [ClashGuardWfp.Guard]::Remove()
+        $ws = [ClashGuardWfp.Guard]::Read()
+        Log ('WFP filters removed: ' + $n + '; now ' + $ws)
+    } catch { Fail ('could not remove the WFP filters: ' + $_) }
+    if (-not $ws.Known -or $ws.SubLayer -or $ws.Filters -gt 0 -or $ws.BootFilters -gt 0) { Fail ('WFP filters still present: ' + $ws) }
 }
-if ($orig) {
-    $want = @($orig | ForEach-Object { Resolve-FwProfile $_ })
-    foreach ($w in $want) {
-        Set-NetFirewallProfile -Profile $w.Name -Enabled $w.Enabled -DefaultOutboundAction $w.Out -DefaultInboundAction $w.In -ErrorAction Stop
+
+# 3a. The old Windows Firewall kill switch (ClashGuard 0.4 and earlier), if this machine still
+#     has it: restore the firewall from the recorded snapshot (or the known baseline). A WFP
+#     install never changed Windows Firewall, so it is left alone.
+$legacy = (Test-Path -LiteralPath $origFile) -or (Test-Path -LiteralPath $allowFile) -or
+    (@(Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue).Count -gt 0)
+if ($legacy) {
+    $orig = $null
+    if (Test-Path -LiteralPath $origFile) {
+        try { $orig = Get-Content -LiteralPath $origFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $orig = $null }
+    }
+    if ($orig) {
+        $want = @($orig | ForEach-Object { Resolve-FwProfile $_ })
+        foreach ($w in $want) {
+            Set-NetFirewallProfile -Profile $w.Name -Enabled $w.Enabled -DefaultOutboundAction $w.Out -DefaultInboundAction $w.In -ErrorAction Stop
+        }
+    } else {
+        Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -ErrorAction Stop
+    }
+    $allowNames = @()
+    if (Test-Path -LiteralPath $allowFile) {
+        try { $allowNames = @(Get-Content -LiteralPath $allowFile -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $allowNames = @() }
+    }
+    foreach ($n in $allowNames) { if ($n) { Set-NetFirewallRule -Name $n -Enabled True -ErrorAction SilentlyContinue } }
+    $svcFile = Join-Path $guardDir 'firewall-services-original.json'
+    if (Test-Path -LiteralPath $svcFile) {
+        try {
+            # Assign first: in PS 5.1, @(... | ConvertFrom-Json) wraps the whole array as ONE item.
+            $svcs = Get-Content -LiteralPath $svcFile -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($s in @($svcs)) {
+                if (([int]$s.Status -eq 4 -or [string]$s.Status -eq 'Running') -and (Get-Service -Name $s.Name -ErrorAction SilentlyContinue)) {
+                    Start-Service -Name $s.Name -ErrorAction SilentlyContinue
+                }
+            }
+            Log 'dynamic-allow services restored'
+        } catch { Log 'WARN: could not restore dynamic-allow services' }
+    }
+    foreach ($p in Get-NetFirewallProfile) {
+        if ($orig) {
+            $w = $want | Where-Object { $_.Name -eq $p.Name }
+            if ($w) {
+                $a = Resolve-FwProfile $p
+                if ($a.Enabled -ne $w.Enabled -or $a.Out -ne $w.Out -or $a.In -ne $w.In) {
+                    Fail ("firewall profile " + $p.Name + " did not restore: is " + (Format-FwProfile $a) + ", want " + (Format-FwProfile $w) + " (Enabled/Outbound/Inbound)")
+                }
+            }
+        } elseif ([string]$p.Enabled -ne 'False' -or [string]$p.DefaultOutboundAction -ne 'Allow') {
+            Fail ("firewall profile " + $p.Name + " baseline not applied")
+        }
+    }
+    Log 'firewall restored'
+
+    # 3b. Verify egress while the guard rules are still present (they are inert once Allow).
+    $probe = if ($hasV2) { 'https://www.google.com/generate_204' } else { 'https://www.baidu.com' }
+    $early = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 $probe
+    Log "early_egress=$early"
+    $earlyOk = if ($hasV2) { $early -match '^(204|200)$' } else { $early -match '^(200|204|301|302)$' }
+    if (-not $earlyOk) {
+        Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -ErrorAction SilentlyContinue
+        Log 'FAIL: egress failed; opening baseline and keeping guard rules'
+        exit 1
     }
 } else {
-    Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -ErrorAction Stop
-}
-$allowNames = @()
-if (Test-Path -LiteralPath $allowFile) {
-    try { $allowNames = @(Get-Content -LiteralPath $allowFile -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $allowNames = @() }
-}
-foreach ($n in $allowNames) { if ($n) { Set-NetFirewallRule -Name $n -Enabled True -ErrorAction SilentlyContinue } }
-$svcFile = Join-Path $guardDir 'firewall-services-original.json'
-if (Test-Path -LiteralPath $svcFile) {
-    try {
-        # Assign first: in PS 5.1, @(... | ConvertFrom-Json) wraps the whole array as ONE item.
-        $svcs = Get-Content -LiteralPath $svcFile -Raw -Encoding UTF8 | ConvertFrom-Json
-        foreach ($s in @($svcs)) {
-            if (([int]$s.Status -eq 4 -or [string]$s.Status -eq 'Running') -and (Get-Service -Name $s.Name -ErrorAction SilentlyContinue)) {
-                Start-Service -Name $s.Name -ErrorAction SilentlyContinue
-            }
-        }
-        Log 'dynamic-allow services restored'
-    } catch { Log 'WARN: could not restore dynamic-allow services' }
-}
-foreach ($p in Get-NetFirewallProfile) {
-    if ($orig) {
-        $w = $want | Where-Object { $_.Name -eq $p.Name }
-        if ($w) {
-            $a = Resolve-FwProfile $p
-            if ($a.Enabled -ne $w.Enabled -or $a.Out -ne $w.Out -or $a.In -ne $w.In) {
-                Fail ("firewall profile " + $p.Name + " did not restore: is " + (Format-FwProfile $a) + ", want " + (Format-FwProfile $w) + " (Enabled/Outbound/Inbound)")
-            }
-        }
-    } elseif ([string]$p.Enabled -ne 'False' -or [string]$p.DefaultOutboundAction -ne 'Allow') {
-        Fail ("firewall profile " + $p.Name + " baseline not applied")
-    }
-}
-Log 'firewall restored'
-
-# 3b. Verify egress while the guard rules are still present (they are inert once Allow).
-$probe = if ($hasV2) { 'https://www.google.com/generate_204' } else { 'https://www.baidu.com' }
-$early = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 20 $probe
-Log "early_egress=$early"
-$earlyOk = if ($hasV2) { $early -match '^(204|200)$' } else { $early -match '^(200|204|301|302)$' }
-if (-not $earlyOk) {
-    Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled False -DefaultOutboundAction Allow -ErrorAction SilentlyContinue
-    Log 'FAIL: egress failed; opening baseline and keeping guard rules'
-    exit 1
+    Log 'Windows Firewall left alone (no old firewall kill switch here)'
 }
 
 # 3c. Only now remove the guard rules and helper scripts.
 Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1') {
+foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1', 'wfp.cs') {
     $p = Join-Path $guardDir $f
     if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
 }

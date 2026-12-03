@@ -406,6 +406,25 @@ if ($v4 -eq '192.0.2.1' -and $v6 -eq '2001:db8:1234:5678:11:2233:4455:6677' -and
     Write-Host "PASS stun.ps1 parser (v4=$v4 v6=$v6)"
 } else { Write-Host "FAIL stun.ps1 parser : v4=$v4 v6=$v6 otherTxn=$other reqLen=$($req.Length)"; $fail++ }
 
+# The kill switch (scripts\wfp.cs) as the scripts see it: Windows PowerShell 5.1 compiles it
+# with Add-Type, whose compiler knows C# 5 only (the app builds the same file as C# 7.3, so a
+# newer construct would pass the build and break every script). The keys are pinned: installed
+# filters are found by them, so a changed key would strand them on an upgrade. Changes nothing.
+$wfpCheck = Join-Path $work 'wfp-check.ps1'
+Set-Content -LiteralPath $wfpCheck -Encoding ASCII -Value @'
+param([string]$Src)
+$ErrorActionPreference = 'Stop'
+Add-Type -Path $Src
+'sublayer=' + [ClashGuardWfp.Guard]::SubLayerKey
+'block/out4=' + [ClashGuardWfp.Guard]::KeyOf('block/out4')
+'block/in6#boot=' + [ClashGuardWfp.Guard]::KeyOf('block/in6#boot')
+'slots=' + [ClashGuardWfp.Guard]::AllSlots.Length
+'@
+$ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$got = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $wfpCheck -Src (Join-Path (Split-Path $app -Parent) 'scripts\wfp.cs') 2>&1 | Out-String).Trim() -replace '\s+', ' '
+$want = 'sublayer=be495091-5a5e-3c7f-bb22-55f8a9bf1a1a block/out4=27e48b5b-c1df-3810-909f-d78073c43569 block/in6#boot=34f48f0d-109e-3839-b783-8885c2e7a540 slots=22'
+if ($got -eq $want) { Write-Host 'PASS wfp.cs compiles as C# 5, keys unchanged' } else { Write-Host "FAIL wfp.cs : $got"; $fail++ }
+
 if ($fail -gt 0) { Write-Host "$fail failed"; exit 1 }
 Write-Host 'all passed'
 exit 0

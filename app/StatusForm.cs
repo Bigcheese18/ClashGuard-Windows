@@ -13,10 +13,11 @@ namespace ClashGuard
     /// The main window (tray icon click): an ordinary window that can be resized and
     /// maximized and remembers where it was. The side bar on the left switches what the
     /// right shows, all in this one window: the overview (verdict, the three sites' scores,
-    /// what each site sees, the protection switch with what keeps it running and the last
-    /// test run), the three sites' own pages, 管理节点, 遇到问题 (offline steps and the
-    /// diagnostics zip) and settings (部署向导 and 恢复到部署前 among them). Narrow, the side
-    /// bar shrinks to icons and the overview stacks.
+    /// what each site sees, the protection switch with what keeps it running and the DNS and
+    /// WebRTC leak checks), 验收 (the last runs of the tests, each test by name), the three
+    /// sites' own pages, 管理节点, 遇到问题 (offline steps and the diagnostics zip) and
+    /// settings (部署向导 and 恢复到部署前 among them). Narrow, the side bar shrinks to icons
+    /// and the overview stacks.
     /// </summary>
     sealed class StatusForm : Form
     {
@@ -42,7 +43,7 @@ namespace ClashGuard
         Section _histCard;
         HistoryView _history;
         Release _previewUpdate; // preview only: as if a check had found one
-        NavItem _navHome, _navTask, _navWizard, _navNodes, _navVerge, _navHelp, _navSettings;
+        NavItem _navHome, _navAccept, _navTask, _navWizard, _navNodes, _navVerge, _navHelp, _navSettings;
         readonly List<NavItem> _navSites = new List<NavItem>();
         readonly Dictionary<NavItem, string> _navTips = new Dictionary<NavItem, string>();
         bool _collapsed, _sideDone;
@@ -53,7 +54,7 @@ namespace ClashGuard
         readonly Dictionary<string, WebPage> _webPages = new Dictionary<string, WebPage>();
         FormHost _nodesHost, _wizardHost, _runnerHost;
         Control _runnerBack;              // what was shown when the run started; shown again when it closes
-        CardPage _nodesError, _helpPage, _settingsPage;
+        CardPage _nodesError, _helpPage, _settingsPage, _acceptPage;
         string _diagZip, _diagError;
 
         // the overview, built for the current width (see Build)
@@ -66,7 +67,7 @@ namespace ClashGuard
         Label _headline, _advice, _checked;
         FlatButton _refresh, _hide;
         StatTile _kSuper, _kPure, _kTrust;
-        SourceRow _rOverseas, _rClaude, _rType, _rUdp, _rDomestic;
+        SourceRow _rOverseas, _rClaude, _rType, _rDomestic;
         Section _exitCard, _protCard;     // side by side when wide: kept the same height
         bool _sideBySide;
         Panel _protRow;
@@ -74,9 +75,8 @@ namespace ClashGuard
         ToggleSwitch _toggle;
         FlatButton _deploy;
         StatusLine[] _states;
-        FlowLayoutPanel _runBox;
-        FlatButton _runTest, _runLog;
-        string _runShown;
+        StatusLine _dnsLine, _rtcLine;    // 防泄漏: DNS and WebRTC
+        string _runShown;                 // the test runs the 验收 page shows (rebuilt when they change)
         int _w;
 
         // The last Render arguments, drawn again after a rebuild.
@@ -183,8 +183,9 @@ namespace ClashGuard
             _side.Controls.Add(_brand);
             _side.Controls.Add(_ver);
 
-            _navHome = Nav(Theme.GlyphDashboard, "概览", "状态、三个网站的评分、各网站看到的出口、断网保护", ShowOverview);
+            _navHome = Nav(Theme.GlyphDashboard, "概览", "状态、三个网站的评分、各网站看到的出口、断网保护和防泄漏", ShowOverview);
             _navHome.Selected = true;
+            _navAccept = Nav(Theme.GlyphTasks, "验收", "逐项检查保护是否到位：最近一次的结果，运行验收 1-8、12（不断网）和 9-11（会短暂断网）", OpenAcceptancePage);
             // shown while a script run is open (运行验收, 关闭 / 开启保护, 恢复, 部署)
             _navTask = Nav(Theme.GlyphPlay, "执行中", "正在执行或刚执行完的操作", () => { if (_runnerHost != null) Show(_runnerHost); });
             _navTask.Visible = false;
@@ -264,6 +265,7 @@ namespace ClashGuard
             _navWizard.Visible = _wizardOn;
             _navTask.Visible = _taskOn;
             if (_wizardOn) Place(_navWizard, x, ref y, w);
+            Place(_navAccept, x, ref y, w);
             if (_taskOn) Place(_navTask, x, ref y, w);
             Group(_sitesLabel, x, ref y);
             foreach (NavItem n in _navSites) Place(n, x, ref y, w);
@@ -337,6 +339,7 @@ namespace ClashGuard
             if (page == _wizardHost) return _navWizard;
             if (page == _runnerHost) return _navTask;
             if (page == _helpPage) return _navHelp;
+            if (page == _acceptPage) return _navAccept;
             if (page == _settingsPage) return _navSettings;
             return null;
         }
@@ -484,6 +487,122 @@ namespace ClashGuard
             if (_app != null) _app.RunAcceptance(this);
         }
 
+        // ------------------------------------------------------------ 验收
+
+        public void OpenAcceptancePage()
+        {
+            if (_acceptPage == null)
+                _acceptPage = new CardPage("验收", "逐项检查断网保护和防泄漏是否到位。结果和完整日志都只留在这台电脑上。") { Fill = FillAcceptance };
+            else _acceptPage.Rebuild();
+            Show(_acceptPage);
+        }
+
+        /// <summary>A run of the given key is open and not finished.</summary>
+        bool RunBusy(string key)
+        {
+            var r = _runnerHost != null && !_runnerHost.IsDisposed ? _runnerHost.Form as RunnerForm : null;
+            return r != null && r.Action.Key == key && r.Busy;
+        }
+
+        static readonly int[] QuietTests = { 1, 2, 3, 4, 5, 6, 7, 8, 12 };
+        static readonly int[] DisruptiveTests = { 9, 10, 11 };
+
+        void FillAcceptance(FlowLayoutPanel col, int w)
+        {
+            bool scripts = Paths.ScriptsDir != null;
+
+            LastRun r = LastRun.Read();
+            var right = new List<Control>();
+            if (r != null)
+            {
+                string log = r.LogPath;
+                right.Add(Btn("看日志", ButtonKind.Ghost, Theme.GlyphLog, () => Shell.Open(log)));
+            }
+            bool busy = RunBusy("acceptance");
+            FlatButton run = Btn(busy ? "查看进度" : "运行验收", ButtonKind.Primary, Theme.GlyphTasks, OpenAcceptance);
+            run.Enabled = scripts;
+            right.Add(run);
+            var quiet = new Section(w, "验收 1-8、12", null, right.ToArray());
+            int cw = quiet.ContentWidth;
+            quiet.Add(Ui.Text("不会断网，约 1 分钟，普通权限就能跑。检查 Clash Verge 的设置和分流规则、国内外各自的出口、DNS、断网保护的过滤规则和自愈任务，以及海外 UDP（WebRTC、QUIC）。",
+                cw, Theme.Muted, Ui.Pad(0, 0, 0, 10)));
+            FillRun(quiet, cw, r, QuietTests, "还没跑过：点右上角的「运行验收」。");
+            col.Controls.Add(quiet);
+
+            LastRun d = LastRun.ReadDisruptive();
+            right.Clear();
+            if (d != null)
+            {
+                string log = d.LogPath;
+                right.Add(Btn("看日志", ButtonKind.Ghost, Theme.GlyphLog, () => Shell.Open(log)));
+            }
+            bool dBusy = RunBusy("disruptive");
+            FlatButton dRun = Btn(dBusy ? "查看进度" : "运行 9-11…", ButtonKind.Secondary, Theme.GlyphTasks, () =>
+            {
+                if (RunBusy("disruptive")) Show(_runnerHost);
+                else if (_app != null) _app.RunDisruptive(this);
+            });
+            dRun.Enabled = scripts;
+            right.Add(dRun);
+            var hard = new Section(w, "破坏性验收 9-11", null, right.ToArray()) { Margin = Padding.Empty };
+            hard.Add(Ui.Text("故意制造故障：出口挂掉、代理服务停掉、Clash Verge 界面退出，看程序会不会绕过代理、用真实 IP 上网。大约 2-5 分钟，期间会短暂断网，每一步都会自动恢复；要管理员确认。",
+                cw, Theme.Muted, Ui.Pad(0, 0, 0, 10)));
+            FillRun(hard, cw, d, DisruptiveTests, "还没跑过。部署向导的最后一步也可以跑。");
+            col.Controls.Add(hard);
+        }
+
+        /// <summary>The summary of one run (only the given tests), then each of those tests by name.</summary>
+        void FillRun(Section s, int w, LastRun r, int[] numbers, string none)
+        {
+            List<TestResult> tests = r == null ? new List<TestResult>() : r.Tests.Where(t => numbers.Contains(t.Number)).ToList();
+            if (r == null) s.Add(Line(w, Mark.None, none));
+            else
+            {
+                int pass = tests.Count(t => t.State == "PASS"), fail = tests.Count(t => t.State == "FAIL");
+                string[] skipped = tests.Where(t => t.State == "SKIP").Select(t => t.Number.ToString()).ToArray();
+                string when = When(r.Time);
+                if (r.Running) s.Add(Line(w, Mark.Wait, "正在运行…（" + when + " 开始）"));
+                else
+                    s.Add(Line(w, fail > 0 ? Mark.Fail : r.Finished ? Mark.Ok : Mark.Warn,
+                        when + " · " + (fail > 0 ? "失败 " + fail + " 项，通过 " + pass + " 项" : "通过 " + pass + " 项") +
+                        (skipped.Length > 0 ? "，跳过 " + string.Join("、", skipped) : "") + (r.Finished ? "" : "（没跑完）")));
+            }
+            s.Add(Divider(w));
+            foreach (int n in numbers)
+            {
+                TestResult t = tests.FirstOrDefault(v => v.Number == n);
+                string name = RunnerForm.TestName(n);
+                string text = n + ". " + (name.Length > 0 ? name : "测试 " + n);
+                Mark m;
+                if (t == null) { m = Mark.None; if (r != null && !r.Running) text += "\n这次没有结果"; }
+                else if (t.State == "PASS") m = Mark.Ok;
+                else if (t.State == "FAIL") { m = Mark.Fail; if (t.Detail.Length > 0) text += "\n" + M(t.Detail); }
+                else { m = Mark.Warn; text += "\n跳过" + (t.Detail.Length > 0 ? "：" + M(t.Detail) : ""); }
+                StatusLine line = Line(w, m, text);
+                line.Margin = Ui.Pad(0, 2, 0, 4);
+                s.Add(line);
+            }
+        }
+
+        /// <summary>The side bar's 验收 turns red while a run failed; the page follows new results.</summary>
+        void DrawAcceptance()
+        {
+            LastRun r = LastRun.Read(), d = LastRun.ReadDisruptive();
+            bool failed = (r != null && !r.Running && r.Tests.Any(t => t.State == "FAIL" && QuietTests.Contains(t.Number))) ||
+                          (d != null && !d.Running && d.Tests.Any(t => t.State == "FAIL"));
+            Color tint = failed ? Theme.Bad : Theme.Muted;
+            if (_navAccept.Tint != tint) { _navAccept.Tint = tint; _navAccept.Invalidate(); }
+            string key = RunKey(r) + "#" + RunKey(d) + "#" + _hideIps + RunBusy("acceptance") + RunBusy("disruptive") + (Paths.ScriptsDir != null);
+            if (key == _runShown) return;
+            _runShown = key;
+            if (_acceptPage != null && _current == _acceptPage) _acceptPage.Rebuild();
+        }
+
+        static string RunKey(LastRun r)
+        {
+            return r == null ? "none" : r.LogPath + "|" + r.Finished + "|" + r.Running + "|" + string.Join(",", r.Tests.Select(t => t.Number + t.State));
+        }
+
         // ------------------------------------------------------------ 遇到问题: 断网了怎么办, 导出诊断包
 
         public void OpenHelp()
@@ -529,7 +648,7 @@ namespace ClashGuard
         {
             var what = new Section(w, "导出诊断包") { Margin = Padding.Empty };
             int cw = what.ContentWidth;
-            what.Add(Ui.Text("出问题时把它发给帮你看的人，或者附在 GitHub Issues 里。包里有防火墙、TUN、Clash Verge 服务和自愈任务的状态，出口检测的结果，最近几次验收和执行的日志。",
+            what.Add(Ui.Text("出问题时把它发给帮你看的人，或者附在 GitHub Issues 里。包里有断网保护规则、防火墙、TUN、Clash Verge 服务和自愈任务的状态，出口检测的结果，最近几次验收和执行的日志。",
                 cw, Theme.Text, Ui.Pad(0, 0, 0, 6)));
             what.Add(Ui.Text("不含节点配置；密码、节点地址、用户名已替换，公网 IP 只保留前两段。发出去前可以先解压看一眼。",
                 cw, Theme.Muted, Ui.Pad(0, 0, 0, 12)));
@@ -561,7 +680,7 @@ namespace ClashGuard
             Step(col, w, "1", "打开 Clash Verge，等 1 分钟", "代理恢复以后，网络会自己回来。",
                 Btn("打开 Clash Verge", ButtonKind.Primary, Theme.GlyphOpen, () => { if (_app != null) _app.OpenClashVerge(); }));
             Step(col, w, "2", "还不行：关闭断网保护",
-                canOff ? "会弹管理员确认（UAC），点「是」。防火墙恢复成部署前的样子，代理断开时程序会直接用真实 IP 上网。"
+                canOff ? "会弹管理员确认（UAC），点「是」。ClashGuard 的过滤规则会删掉，代理断开时程序会直接用真实 IP 上网。"
                        : l == null ? "正在检查保护状态…" : !l.Deployed ? "还没部署，断网不是 ClashGuard 造成的。" : "断网保护已经关了。",
                 canOff ? Btn("关闭断网保护…", ButtonKind.Danger, Theme.GlyphPower, () => { if (_app != null) _app.TurnOff(this); }) : null);
             bool shortcut = File.Exists(Shell.EmergencyShortcutPath);
@@ -647,7 +766,7 @@ namespace ClashGuard
             FlatButton restoreBtn = Btn("恢复到部署前…", ButtonKind.Danger, Theme.GlyphUndo, () => { if (_app != null) _app.ConfirmRestore(this); });
             restoreBtn.Enabled = canRestore;
             deploy.Add(Setting(dw, "恢复到部署前",
-                "防火墙恢复原样，删除 ClashGuard 的规则和自愈任务，Clash Verge 配置换回部署前的备份（原来用 v2rayN 的会切回去）。只想临时关掉保护，用概览里的开关就够了。" +
+                "删除 ClashGuard 的过滤规则和自愈任务（旧版改过的防火墙也恢复原样），Clash Verge 配置换回部署前的备份（原来用 v2rayN 的会切回去）。只想临时关掉保护，用概览里的开关就够了。" +
                 (canRestore ? "" : "\n没有找到部署前的备份。"), restoreBtn, true));
             col.Controls.Add(deploy);
 
@@ -849,19 +968,17 @@ namespace ClashGuard
             _main.Controls.Add(figures);
 
             // what each site sees
-            int lw = LabelWidth(new[] { "海外网站", "国内网站", "海外 UDP" }, Theme.Body, new[] { "IPPure · ip-api", "Cloudflare" }, Theme.Small);
+            int lw = LabelWidth(new[] { "海外网站", "国内网站", "IP 类型" }, Theme.Body, new[] { "IPPure · ip-api", "Cloudflare" }, Theme.Small);
             _exitCard = new Section(colW, "各网站看到的出口") { Margin = Padding.Empty };
             int cw = _exitCard.ContentWidth;
             _rOverseas = Row(_exitCard, cw, lw, "海外网站", "Cloudflare");
             _rClaude = Row(_exitCard, cw, lw, "Claude", "claude.ai");
             _rType = Row(_exitCard, cw, lw, "IP 类型", "IPPure · ip-api");
-            _rUdp = Row(_exitCard, cw, lw, "海外 UDP", "STUN");
             _rDomestic = Row(_exitCard, cw, lw, "国内网站", "ipip.net");
             _rDomestic.Last = true;
             _pageTips.SetToolTip(_rType, "住宅还是机房：IPPure 和 ip-api.com 各查一次。原生 IP = 注册地和所在国家一致；广播 IP = 从别的地区宣告过来的");
-            _pageTips.SetToolTip(_rUdp, "海外 STUN 服务器看到的地址：WebRTC、QUIC 走的就是 UDP");
 
-            // the protection switch, what keeps it running, the last test run
+            // the protection switch, what keeps it running, the DNS and WebRTC leak checks
             _protCard = new Section(colW) { Margin = Padding.Empty };
             int pw = _protCard.ContentWidth;
             _protRow = new Panel { Width = pw, Margin = Padding.Empty };
@@ -878,27 +995,25 @@ namespace ClashGuard
             _protCard.Add(_protRow);
             _protCard.Add(Divider(pw));
             _states = new StatusLine[StateRows.Length];
-            int slw = LabelWidth(StateRows, Theme.Body, new string[0], Theme.Small);
+            int slw = LabelWidth(StateRows.Concat(new[] { "DNS", "WebRTC" }), Theme.Body, new string[0], Theme.Small);
             for (int i = 0; i < StateRows.Length; i++) _states[i] = AddRow(_protCard, StateRows[i], slw);
             _protCard.Add(Divider(pw));
 
-            var runHead = new Panel { Width = pw, Height = Ui.Px(32), Margin = Ui.Pad(0, 0, 0, 6) };
-            runHead.Controls.Add(new Label { Text = "最近一次验收", AutoSize = true, Font = Theme.Strong, Location = new Point(0, Ui.Px(7)) });
-            _runTest = new FlatButton("运行验收", ButtonKind.Secondary, Theme.GlyphTasks) { Margin = Padding.Empty };
-            _runTest.Click += (s, e) => OpenAcceptance();
-            _pageTips.SetToolTip(_runTest, "检查保护是否到位（1-8、12 项）：不断网，约 1 分钟");
-            _runLog = new FlatButton("看日志", ButtonKind.Ghost, Theme.GlyphLog) { Margin = Padding.Empty, Visible = false };
-            _runLog.Click += (s, e) =>
-            {
-                LastRun r = LastRun.Read();
-                if (r != null) Shell.Open(r.LogPath);
-            };
-            _runTest.Location = new Point(pw - _runTest.Width, (runHead.Height - _runTest.Height) / 2);
-            _runLog.Location = new Point(_runTest.Left - Ui.Px(4) - _runLog.Width, _runTest.Top);
-            runHead.Controls.Add(_runTest);
-            runHead.Controls.Add(_runLog);
-            _runBox = Column();
-            _protCard.Add(runHead, _runBox);
+            var leakHead = new Panel { Width = pw, Height = Ui.Px(32), Margin = Ui.Pad(0, 0, 0, 2) };
+            leakHead.Controls.Add(new Label { Text = "防泄漏", AutoSize = true, Font = Theme.Strong, Location = new Point(0, Ui.Px(7)) });
+            var recheck = new FlatButton("网页复查", ButtonKind.Ghost, Theme.GlyphGlobe) { Margin = Padding.Empty };
+            recheck.Click += (s, e) => OpenSite(SiteCoffee.Key);
+            _pageTips.SetToolTip(recheck, "在右边打开 ip.net.coffee 的检测页，它也查 DNS 和 WebRTC 泄漏");
+            recheck.Location = new Point(pw - recheck.Width, (leakHead.Height - recheck.Height) / 2);
+            leakHead.Controls.Add(recheck);
+            _protCard.Add(leakHead);
+            _dnsLine = AddRow(_protCard, "DNS", slw);
+            _rtcLine = AddRow(_protCard, "WebRTC", slw);
+            _dnsLine.QuietTail = _rtcLine.QuietTail = true;
+            _pageTips.SetToolTip(_dnsLine, "DNS 泄漏测试（bash.ws，每 30 分钟一次）：经代理访问几个一次性域名，看是哪些 DNS 服务器去解析了它们，国内的 DNS 服务器出现就是泄漏。" +
+                                           "另外用一个随机域名确认本机 DNS 由 Clash 接管（fake-ip），查询不会直接发给运营商。");
+            _pageTips.SetToolTip(_rtcLine, "每 5 分钟经虚拟网卡向海外 STUN 服务器发请求（浏览器的 WebRTC、QUIC 就这样走 UDP），国内 STUN 作对照：海外只该看到住宅出口，或者没有响应。" +
+                                           "另外检查部署时给 Chrome 设的 WebRTC 策略。");
 
             _sideBySide = wide;
             if (wide)
@@ -1177,7 +1292,6 @@ namespace ClashGuard
             SetOverseasRow(x, busy);
             SetClaudeRow(x, busy);
             SetTypeRow(x, busy);
-            SetUdpRow(x, busy);
             SetExit(_rDomestic, x == null ? null : x.Domestic, busy, false);
 
             DrawProtection(l);
@@ -1194,8 +1308,9 @@ namespace ClashGuard
                 string wt = Watchdog(l, out wm);
                 _states[2].Set(wm, wt);
             }
-            _runTest.Enabled = Paths.ScriptsDir != null;
-            DrawLastRun();
+            SetDnsRow(x, busy);
+            SetWebRtcRow(x, l, busy);
+            DrawAcceptance();
             _scroll.ResumeLayout(true);
             Balance();
             Arrange();
@@ -1271,7 +1386,7 @@ namespace ClashGuard
         {
             bool deployed = l != null && l.Deployed;
             bool tun = l != null && l.TunUp;
-            bool guard = deployed && !l.OffFlag && l.FirewallBlock;
+            bool guard = deployed && !l.OffFlag && l.KillSwitchOn;
             ExitInfo dom = x == null ? null : x.Domestic, ovs = x == null ? null : x.Overseas;
             bool leak = x != null && Probe.IsLeak(x);
             bool exitOk = ovs != null && ovs.Ok && !leak;
@@ -1339,13 +1454,14 @@ namespace ClashGuard
         void DrawProtection(LocalState l)
         {
             bool deployed = l != null && l.Deployed;
-            bool on = deployed && !l.OffFlag && l.FirewallBlock;
+            bool on = deployed && !l.OffFlag && l.KillSwitchOn;
             _protText.Text = l == null ? "正在检查…" :
                 !l.Deployed ? "还没部署。部署后，代理一断开就自动断网，不会漏出真实 IP。" :
                 l.OffFlag ? "已关闭：代理断开时，程序会直接用真实 IP 上网。\n打开开关重新保护。" :
-                l.FirewallBlock ? "已开启：代理断开时自动断网。\n出站默认阻断 · 放行规则 " + l.GuardRules + " 条" :
-                "异常：" + l.FirewallDetail + "。\n打开开关重新开启保护。";
-            _protText.ForeColor = l != null && l.Deployed && !l.OffFlag && !l.FirewallBlock ? Theme.BadText : Theme.Muted;
+                l.KillSwitchOn ? "已开启：代理断开时自动断网。\n" + l.KillSwitchDetail :
+                l.KillSwitchReadError != null ? "读不到断网保护规则的状态（" + l.KillSwitchReadError + "）。" :
+                "异常：" + l.KillSwitchDetail + "。\n打开开关重新开启保护。";
+            _protText.ForeColor = l != null && l.Deployed && !l.OffFlag && l.KillSwitchMissing ? Theme.BadText : Theme.Muted;
             // (Visible reads false until the window is shown, so decide from the state.)
             bool showDeploy = l != null && !deployed;
             _toggle.Visible = !showDeploy;
@@ -1498,74 +1614,64 @@ namespace ClashGuard
         }
 
         /// <summary>
-        /// What overseas STUN servers saw (WebRTC and QUIC go this way): nothing (refused, the
-        /// residential is TCP only), the residential exit, or the real IP.
+        /// The DNS leak test: which DNS servers looked up names visited through the proxy (none
+        /// may be in China), and whether this PC's resolver is answered by Clash (fake-ip).
         /// </summary>
-        void SetUdpRow(ExitState x, bool busy)
+        void SetDnsRow(ExitState x, bool busy)
         {
-            if (x == null || x.Udp == null) { _rUdp.Set(Mark.Wait, busy ? "检查中…" : "每 5 分钟查一次"); return; }
+            DnsState d = Probe.CurrentDns(x);
+            if (d == null) { _dnsLine.Set(Mark.Wait, Pending(x, busy)); return; }
+            string local = d.FakeIp == true ? "本机 DNS 由 Clash 接管（fake-ip）" :
+                           d.FakeIp == false ? "本机 DNS 没经过 Clash（解析出 " + M(d.FakeIpAnswer) + "）" :
+                           "本机 DNS 没有应答（" + d.FakeIpAnswer + "）";
+            if (!d.Ok)
+            {
+                _dnsLine.Set(d.FakeIp == true ? Mark.Ok : Mark.Warn, (d.FakeIp == true ? "不经运营商 DNS" : "无法确认") + "\n" + local + "\n泄漏测试没做成（" + d.Error + "），稍后再试");
+                return;
+            }
+            // one line per country and network, the domestic ones first
+            string[] seen = d.Servers.GroupBy(v => v.Country + "|" + v.Org).OrderBy(g => g.First().Country == "CN" ? 0 : 1).Select(g =>
+            {
+                DnsServer v = g.First();
+                return (v.Country.Length > 0 ? v.Country : "?") + (v.Org.Length > 0 ? " · " + v.Org : "") + (g.Count() > 1 ? "（" + g.Count() + " 个）" : "");
+            }).ToArray();
+            string who = seen.Length > 1 ? "\n" + string.Join("\n", seen) : string.Join("", seen);
+            if (d.Leak) { _dnsLine.Set(Mark.Fail, "泄漏：国内 DNS 服务器参与了解析\n解析服务器：" + who); return; }
+            if (d.Servers.Count == 0) { _dnsLine.Set(Mark.Warn, "无法确认：测试没看到任何 DNS 服务器\n" + local); return; }
+            string cc = x.Overseas.Country;
+            bool elsewhere = cc.Length > 0 && d.Servers.Any(v => v.Country.Length > 0 && v.Country != cc);
+            _dnsLine.Set(d.FakeIp != true || elsewhere ? Mark.Warn : Mark.Ok,
+                (elsewhere ? "不泄漏，但 DNS 服务器和出口不在同一个国家" : "不泄漏：网站域名在出口一侧解析") +
+                "\n解析服务器：" + who + "\n" + local);
+        }
+
+        /// <summary>
+        /// WebRTC: what overseas STUN servers saw (WebRTC and QUIC go this way): nothing (refused,
+        /// the residential is TCP only), the residential exit, or the real IP; and Chrome's policy.
+        /// </summary>
+        void SetWebRtcRow(ExitState x, LocalState l, bool busy)
+        {
+            bool policyOk = l == null || l.ChromeWebRtc == "disable_non_proxied_udp";
+            string policy = l == null ? "" :
+                            policyOk ? "Chrome 策略：WebRTC 只走代理" :
+                            l.ChromeWebRtc == null ? "Chrome 的 WebRTC 策略没设置" + (l.Deployed ? "（重新部署会设上）" : "（部署时会设）") :
+                            "Chrome 的 WebRTC 策略是 " + l.ChromeWebRtc + "，应为 disable_non_proxied_udp";
+            string tail = policy.Length > 0 ? "\n" + policy : "";
+            bool warnPolicy = !policyOk && l.Deployed;
+            if (x == null || x.Udp == null) { _rtcLine.Set(Mark.Wait, (busy ? "检查中…" : "每 5 分钟查一次") + tail); return; }
             StunReply leak = Probe.UdpLeak(x);
             if (leak != null)
             {
                 int i = leak.Server.LastIndexOf(':');
-                _rUdp.Set(Mark.Fail, "漏了：" + (i > 0 ? leak.Server.Substring(0, i) : leak.Server) + " 看到 " + M(leak.Mapped));
+                _rtcLine.Set(Mark.Fail, "泄漏：" + (i > 0 ? leak.Server.Substring(0, i) : leak.Server) + " 看到 " + M(leak.Mapped) + tail);
                 return;
             }
             StunReply via = Array.Find(x.Udp.Overseas, o => o.Ok);
-            if (via != null) _rUdp.Set(Mark.Ok, "走住宅出口（" + M(via.Mapped) + "）");
-            else if (Array.Exists(x.Udp.Domestic, d => d.Ok)) _rUdp.Set(Mark.Ok, "已拦截：WebRTC、QUIC 不会漏");
-            else _rUdp.Set(Mark.Warn, "无法确认（国内的 STUN 也没响应）");
-        }
-
-        /// <summary>The newest acceptance log: a summary line, then each failed test by name.</summary>
-        void DrawLastRun()
-        {
-            LastRun r = LastRun.Read();
-            string key = r == null ? "none" : r.LogPath + "|" + r.Finished + "|" + r.Running + "|" + r.Tests.Count + "|" +
-                         string.Join(",", r.Tests.Select(t => t.State)) + "|" + _hideIps;
-            if (key == _runShown) return;
-            _runShown = key;
-
-            FlowLayoutPanel body = _runBox;
-            body.SuspendLayout();
-            foreach (Control c in body.Controls.Cast<Control>().ToArray()) c.Dispose();
-            int w = _protCard.ContentWidth;
-            _runLog.Visible = r != null;
-            if (r == null)
-            {
-                body.Controls.Add(Line(w, Mark.None, "还没跑过：点右边的「运行验收」检查一遍保护是否到位（不断网，约 1 分钟）。"));
-                body.ResumeLayout(true);
-                return;
-            }
-            int pass = r.Tests.Count(t => t.State == "PASS"), fail = r.Tests.Count(t => t.State == "FAIL");
-            string[] skipped = r.Tests.Where(t => t.State == "SKIP").Select(t => t.Number.ToString()).ToArray();
-            string when = (r.Time.Date == DateTime.Today ? "今天 " : r.Time.ToString("MM-dd ")) + r.Time.ToString("HH:mm");
-            if (r.Running)
-                body.Controls.Add(Line(w, Mark.Wait, "正在运行…（" + when + " 开始写日志）"));
-            else
-            {
-                string summary = when + " · " + (fail > 0 ? "失败 " + fail + " 项，通过 " + pass + " 项" : "通过 " + pass + " 项") +
-                                 (skipped.Length > 0 ? "，跳过 " + string.Join("、", skipped) : "") +
-                                 (r.Finished ? "" : "（没跑完）");
-                body.Controls.Add(Line(w, fail > 0 ? Mark.Fail : r.Finished ? Mark.Ok : Mark.Warn, summary));
-            }
-            foreach (TestResult t in r.Tests.Where(t => t.State == "FAIL"))
-            {
-                string name = RunnerForm.TestName(t.Number);
-                var line = Line(w, Mark.Fail, t.Number + ". " + (name.Length > 0 ? name : "测试 " + t.Number) +
-                                              (t.Detail.Length > 0 ? "\n" + M(t.Detail) : ""));
-                line.Margin = Ui.Pad(0, 2, 0, 2);
-                body.Controls.Add(line);
-            }
-            if (skipped.Length > 0 && !r.Running)
-            {
-                var note = new StatusLine(w, Theme.Small) { AutoHide = false, Margin = Ui.Pad(0, 2, 0, 0) };
-                note.Set(Mark.None, skipped.All(n => n == "9" || n == "10" || n == "11")
-                    ? "9-11 会短暂断网，要单独跑（部署向导的最后一步）。"
-                    : "跳过的项目说明没法判断，详情看日志。");
-                body.Controls.Add(note);
-            }
-            body.ResumeLayout(true);
+            if (via != null)
+                _rtcLine.Set(warnPolicy ? Mark.Warn : Mark.Ok, "不泄漏：海外 UDP 走住宅出口\n海外 STUN 看到的是住宅出口（" + M(via.Mapped) + "）" + tail);
+            else if (Array.Exists(x.Udp.Domestic, d => d.Ok))
+                _rtcLine.Set(warnPolicy ? Mark.Warn : Mark.Ok, "不泄漏：海外 UDP 已拦截\n海外 STUN 没有响应，浏览器会改走 TCP" + tail);
+            else _rtcLine.Set(Mark.Warn, "无法确认：国内的 STUN 也没响应" + tail);
         }
 
         static StatusLine Line(int width, Mark mark, string text)

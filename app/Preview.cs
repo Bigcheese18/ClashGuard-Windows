@@ -106,20 +106,21 @@ namespace ClashGuard
         }
 
         /// <summary>
-        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky]
+        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy]
         /// [WxH] [page] [arg]: the window at that client size in 96-DPI pixels (default 1140x800; narrower than 940
         /// shrinks the side bar to icons, and a narrow overview stacks in one column), showing page:
         /// overview (default), ipsuper|ippure|netcoffee (loads the real site; arg = milliseconds to wait,
         /// default 20000; what the IPSuper page showed goes to &lt;png&gt;.probe.txt), nodes (arg = a profile.yaml),
-        /// run, wizard, help (遇到问题), diag (遇到问题 scrolled to 导出诊断包) or settings.
+        /// run, wizard, accept (验收), help (遇到问题), diag (遇到问题 scrolled to 导出诊断包) or settings.
         /// </summary>
         public static int Status(string png, string state, string size = null, string page = null, string arg = null)
         {
             var l = new LocalState
             {
-                Time = DateTime.Now, Deployed = true, RestoreAvailable = true, FirewallBlock = true, GuardRules = 12,
-                FirewallDetail = "Block", TunUp = true, ServiceInstalled = true, ServiceRunning = true, ClientRunning = true,
-                WatchdogLast = DateTime.Now.AddSeconds(-40), OtherOutboundAllow = 0,
+                Time = DateTime.Now, Deployed = true, RestoreAvailable = true, FirewallBlock = false, GuardRules = 0,
+                FirewallDetail = "域放行，专用放行，公用放行", TunUp = true,
+                Wfp = new ClashGuardWfp.State { Known = true, SubLayer = true, Filters = 22, BootFilters = 22, Slots = 22, BlockAll = true }, ServiceInstalled = true, ServiceRunning = true, ClientRunning = true,
+                WatchdogLast = DateTime.Now.AddSeconds(-40), OtherOutboundAllow = 0, ChromeWebRtc = "disable_non_proxied_udp",
             };
             var x = new ExitState
             {
@@ -144,6 +145,11 @@ namespace ClashGuard
                     Domestic = new[] { new StunReply { Server = "stun.miwifi.com:3478", Mapped = "198.51.100.23" } },
                     Overseas = new[] { new StunReply { Server = "stun.l.google.com:19302", Error = "无响应" }, new StunReply { Server = "stun.cloudflare.com:3478", Error = "无响应" } },
                 },
+                Dns = new DnsState
+                {
+                    Time = DateTime.Now.AddMinutes(-8), ForIp = "203.0.113.45", FakeIp = true, FakeIpAnswer = "198.18.0.77", Ok = true, SeenIp = "203.0.113.45",
+                    Servers = new System.Collections.Generic.List<DnsServer> { new DnsServer { Ip = "203.0.113.45", Country = "US", CountryName = "USA", Org = "Example Cable Communications" } },
+                },
             };
             x.Route = state == "jumponly" ? new RouteInfo { Jump = "HY2-Tokyo", JumpType = "hysteria2" }
                                           : new RouteInfo { Jump = "HY2-Tokyo", JumpType = "hysteria2", Residential = "US-Residential-NJ" };
@@ -151,8 +157,8 @@ namespace ClashGuard
             int streak = 0;
             switch (state)
             {
-                case "off": l.OffFlag = true; l.FirewallBlock = false; break;
-                case "new": l.Deployed = false; l.RestoreAvailable = false; l.FirewallBlock = false; l.WatchdogLast = null; break;
+                case "off": l.OffFlag = true; l.Wfp = new ClashGuardWfp.State { Known = true, Slots = 22 }; break;
+                case "new": l.Deployed = false; l.RestoreAvailable = false; l.Wfp = new ClashGuardWfp.State { Known = true, Slots = 22 }; l.WatchdogLast = null; break;
                 case "bad": x.Overseas = new ExitInfo { Ok = false, Error = "超时" }; streak = 2; l.TunUp = false; break;
                 case "leak": x.Overseas = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "中国 上海 电信", Country = "CN" }; break;
                 case "udpleak": x.Udp.Overseas[0] = new StunReply { Server = "stun.l.google.com:19302", Mapped = "198.51.100.23" }; break;
@@ -163,14 +169,20 @@ namespace ClashGuard
                     break;
                 case "mixed": x.Pure.Score = 41; x.Pure.Broadcast = true; x.Type.Hosting = true; x.Trust.Score = 58; break;
                 case "risky": x.Trust.Score = 18; x.Trust.Vpn = true; x.Trust.Abuser = true; x.Trust.Residential = false; x.Trust.Datacenter = true; break;
-                case "checking": x.Udp = null; x.Claude = null; x.Pure = null; x.Type = null; x.Trust = null; break;
+                case "checking": x.Udp = null; x.Claude = null; x.Pure = null; x.Type = null; x.Trust = null; x.Dns = null; break;
+                case "dnsleak": x.Dns.Servers.Add(new DnsServer { Ip = "198.51.100.53", Country = "CN", CountryName = "China", Org = "Example Telecom" }); break;
+                case "nopolicy": l.ChromeWebRtc = null; x.Dns.FakeIp = false; x.Dns.FakeIpAnswer = "93.184.215.14"; break;
             }
             Verdict v = Probe.Evaluate(l, x, streak);
             var run = new LastRun { LogPath = "run-acceptance.log", Time = DateTime.Now.AddMinutes(-42), Finished = true, Tests = new System.Collections.Generic.List<TestResult>() };
             foreach (int n in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 12 })
                 run.Tests.Add(new TestResult { Number = n, State = state == "failrun" && n == 4 ? "FAIL" : "PASS", Detail = state == "failrun" && n == 4 ? "ipify=timeout ipinfo=203.0.113.45 httpbin=203.0.113.45" : "" });
             foreach (int n in new[] { 9, 10, 11 }) run.Tests.Add(new TestResult { Number = n, State = "SKIP", Detail = "not run" });
+            var hard = new LastRun { LogPath = "run-disruptive.log", Time = DateTime.Now.AddDays(-1).AddMinutes(-20), Finished = true, Tests = new System.Collections.Generic.List<TestResult>() };
+            foreach (int n in new[] { 11, 9, 10 })
+                hard.Tests.Add(new TestResult { Number = n, State = state == "failrun" && n == 9 ? "FAIL" : "PASS", Detail = state == "failrun" && n == 9 ? "claude=000/28 ipify=000/28 baidu=000/28 baiduTries=3" : "" });
             LastRun.Preview = true;
+            LastRun.OverrideDisruptive = state == "norun" ? null : hard;
             RouteMap.Still = true; // one still frame of the moving dots
             LastRun.Override = state == "norun" ? null : run;
             IpSuperResult.PreviewOut = png + ".probe.txt";
@@ -202,6 +214,7 @@ namespace ClashGuard
                 case "diag": open = () => f.OpenDiagnostics(false); break;
                 case "help": open = () => f.OpenHelp(); break;
                 case "settings": open = () => f.OpenSettings(); break;
+                case "accept": open = () => f.OpenAcceptancePage(); break;
                 case "end": open = f.PreviewScrollToEnd; break;
             }
             if (web)

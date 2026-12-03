@@ -1365,7 +1365,7 @@ namespace ClashGuard
             if (!found || string.IsNullOrEmpty(foundFile)) { error = "在 profiles.yaml 里找不到当前配置「" + current + "」。"; return null; }
             if (foundType != "local")
             {
-                error = "Clash Verge 当前用的是订阅配置「" + current + "」，更新订阅时会把改动覆盖掉。这里只改本地配置（部署向导或 AI 部署装的那个）。";
+                error = "Clash Verge 当前用的是订阅配置「" + current + "」，更新订阅时会把改动覆盖掉。这里只改本地配置（部署向导装的那个）。";
                 return null;
             }
             string path = Path.Combine(Paths.VergeDataDir, "profiles", foundFile);

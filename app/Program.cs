@@ -12,7 +12,7 @@ namespace ClashGuard
         static int Main(string[] args)
         {
             // ClashGuard.exe --selftest <file>: write one status check to a file and exit.
-            // No UI; used by maintainers and AI agents to read what the tray would show.
+            // No UI; used by maintainers and scripts to read what the tray would show.
             if (args.Length >= 2 && args[0] == "--selftest") return SelfTest(args[1]);
 
             // ClashGuard.exe --stun-selftest <out.txt>: the STUN parser against RFC 5769's samples
@@ -126,6 +126,11 @@ namespace ClashGuard
                 Application.Run(form);
                 return form.ExitCode ?? 1223;
             }
+
+            // ClashGuard.exe --wfp-remove: the last resort when off.ps1 cannot run (PowerShell or its
+            // C# compiler blocked): stops the watchdog and removes the WFP kill switch filters with
+            // the code compiled into this exe. Asks for admin rights (UAC) itself.
+            if (args.Length >= 1 && args[0] == "--wfp-remove") return WfpRemove();
 
             // An unknown or malformed switch must never fall through to tray mode
             // (first run would set autostart and create the desktop shortcut).
@@ -308,6 +313,52 @@ namespace ClashGuard
             return Previews.Shot(f, args[2], () => { if (args.Length >= 4) f.PreviewEdits(File.ReadAllLines(args[3])); });
         }
 
+        static int WfpRemove()
+        {
+            var me = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent());
+            if (!me.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
+            {
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath, "--wfp-remove")
+                    { UseShellExecute = true, Verb = "runas" });
+                    return 0;
+                }
+                catch (Exception e)
+                {
+                    MessageBox.Show("需要管理员权限才能删除断网保护规则（" + e.Message + "）。", "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return 1;
+                }
+            }
+            string msg;
+            int code = 0;
+            try
+            {
+                // The watchdog would put the filters back within a minute: stand it down first.
+                Directory.CreateDirectory(Paths.GuardDir);
+                File.WriteAllText(Paths.OffFlag, "");
+                foreach (string task in new[] { "ClashGuard", "ClashGuardRepair" })
+                {
+                    using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("schtasks.exe", "/Delete /TN " + task + " /F")
+                    { UseShellExecute = false, CreateNoWindow = true }))
+                        p.WaitForExit(15000);
+                }
+                int n = ClashGuardWfp.Guard.Remove();
+                ClashGuardWfp.State s = ClashGuardWfp.Guard.Read();
+                bool gone = s.Known && !s.SubLayer && s.Filters == 0 && s.BootFilters == 0;
+                if (!gone) code = 1;
+                msg = gone ? "断网保护已关闭：删除了 " + n + " 条 WFP 过滤规则，自愈任务也已停掉。\n要重新开启，在 ClashGuard 里打开「断网保护」开关。"
+                           : "删除了 " + n + " 条，但还有残留：" + s;
+            }
+            catch (Exception e)
+            {
+                code = 1;
+                msg = "删除断网保护规则失败：" + e.Message;
+            }
+            MessageBox.Show(msg, "ClashGuard", MessageBoxButtons.OK, code == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+            return code;
+        }
+
         static int SelfTest(string outFile)
         {
             var sb = new System.Text.StringBuilder();
@@ -321,6 +372,7 @@ namespace ClashGuard
                 sb.AppendLine("version=" + App.Version + " scripts=" + (Paths.ScriptsDir ?? "none"));
                 sb.AppendLine("local_ms=" + localMs + " total_ms=" + sw.ElapsedMilliseconds);
                 sb.AppendLine("deployed=" + l.Deployed + " restore=" + l.RestoreAvailable + " offflag=" + l.OffFlag);
+                sb.AppendLine("killswitch_on=" + l.KillSwitchOn + " wfp=" + l.Wfp + " legacy_firewall=" + l.LegacyFirewall);
                 sb.AppendLine("firewall_block=" + l.FirewallBlock + " detail=" + l.FirewallDetail + " guard_rules=" + l.GuardRules + " other_allow=" + l.OtherOutboundAllow +
                               " source=" + l.FirewallSource + (l.FirewallError != null ? " error=" + l.FirewallError : ""));
                 sb.AppendLine("tun=" + l.TunUp + " svc_installed=" + l.ServiceInstalled + " svc_running=" + l.ServiceRunning + " client=" + l.ClientRunning);

@@ -12,7 +12,7 @@
     <LangVersion>7.3</LangVersion>
     <AssemblyName>ClashGuard</AssemblyName>
     <RootNamespace>ClashGuard</RootNamespace>
-    <Version>0.4.5</Version>
+    <Version>0.5.0</Version>
     <Product>ClashGuard</Product>
     <Company>ClashGuard</Company>
     <Description>ClashGuard tray: kill switch status, on/off, restore, diagnostics</Description>
@@ -23,6 +23,14 @@
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
   </PropertyGroup>
+
+  <!--
+    The kill switch (WFP filters) is scripts\wfp.cs, compiled by the PowerShell scripts with
+    Add-Type. The tray reads its state with the same code.
+  -->
+  <ItemGroup>
+    <Compile Include="..\scripts\wfp.cs" Link="wfp.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <Reference Include="Microsoft.CSharp" />

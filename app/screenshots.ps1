@@ -2,7 +2,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1
 # It builds a release folder under %TEMP% first (antivirus may box in programs run from the
 # Desktop), then runs ClashGuard.exe --preview-* there. The previews use example nodes and
-# documentation IP ranges; nothing talks to Clash, the firewall or the network.
+# documentation IP ranges; nothing talks to Clash, the kill switch or the network.
 param([string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'docs\images'))
 $ErrorActionPreference = 'Stop'
 
@@ -42,9 +42,9 @@ Set-Content -LiteralPath $ops -Encoding UTF8 -Value @(
 )
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir 'ui-main.png')), 'good', '1140x1270')
+Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir 'ui-main.png')), 'good', '1140x1130')
 Invoke-Preview @('--preview-nodes', (Q $sampleYaml), (Q (Join-Path $OutDir 'ui-nodes.png')), (Q $ops))
 Invoke-Preview @('--preview-wizard', '2', (Q (Join-Path $OutDir 'ui-wizard.png')))
-Invoke-Preview @('--preview-run', (Q (Join-Path $OutDir 'ui-runner.png')), 'pass')
+Invoke-Preview @('--preview-status', (Q (Join-Path $OutDir 'ui-accept.png')), 'good', '1140x760', 'accept')
 Remove-Item -LiteralPath $work -Recurse -Force
 Get-ChildItem -LiteralPath $OutDir -Filter 'ui-*.png' | ForEach-Object { Write-Host ($_.Name + '  ' + $_.Length) }

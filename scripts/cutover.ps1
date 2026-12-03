@@ -151,23 +151,45 @@ Set-ItemProperty $is -Name ProxyServer -Value ''
 Set-ItemProperty $is -Name AutoConfigURL -Value ''
 netsh winhttp reset proxy | Out-Null
 
-# Stop Clash Verge (it may be running sidecar) and v2rayN, wait for the old TUN to disappear.
-Get-Process clash-verge, verge-mihomo -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# Stop Clash Verge (sidecar or service core) and v2rayN, then wait until no TUN carries a
+# default route: v2rayN's singbox_tun and Clash Verge's own Meta. The network adapter left
+# can have any name (WLAN, Ethernet in any language, PPPoE...).
+function Get-TunIndexes {
+    @(Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object {
+        ($_.Name -eq 'Meta') -or ($_.Name -eq 'singbox_tun') -or
+        ($_.InterfaceDescription -match 'Meta Tunnel|Mihomo|sing-box|singbox')
+    } | ForEach-Object { $_.ifIndex })
+}
+function Get-DefaultRoutes([bool]$tun) {
+    $idx = Get-TunIndexes
+    @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Where-Object { ($idx -contains $_.InterfaceIndex) -eq $tun })
+}
+Get-Process clash-verge, verge-mihomo, verge-mihomo-alpha -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 3
-Get-Process v2rayN -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-for ($i = 0; $i -lt 60; $i++) {
+Get-Process v2rayN, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Seconds 1
-    if (-not (Get-NetAdapter -Name 'singbox_tun' -ErrorAction SilentlyContinue)) { break }
+    if (@(Get-DefaultRoutes $true).Count -eq 0) { break }
+    # The Clash Verge service may have started its core again: Clash Verge restarts it below.
+    Get-Process verge-mihomo, verge-mihomo-alpha, sing-box -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 $stale = Get-NetAdapter -Name 'singbox_tun' -ErrorAction SilentlyContinue
 if ($stale) {
     Disable-NetAdapter -Name 'singbox_tun' -Confirm:$false -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
 }
-$defaults = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue
-$nonWlan = $defaults | Where-Object { $_.InterfaceAlias -ne 'WLAN' }
-if ($nonWlan) { RestoreV2rayN; Fail ('default route still via ' + ($nonWlan.InterfaceAlias -join ',')) }
-Log 'v2rayN stopped; default route only WLAN'
+$metaLeft = $false
+$left = @(Get-DefaultRoutes $true)
+if ($left.Count -gt 0) {
+    $other = @($left | Where-Object { $_.InterfaceAlias -ne 'Meta' })
+    if ($other.Count -gt 0) { RestoreV2rayN; Fail ('default route still via ' + (($other | ForEach-Object { $_.InterfaceAlias }) -join ',')) }
+    # Only Clash Verge's own TUN is left; Clash Verge restarts it with the hardened config below.
+    $metaLeft = $true
+    Log 'Clash Verge TUN Meta still has a default route after 30 s; it is restarted below'
+}
+$net = @(Get-DefaultRoutes $false)
+if ($net.Count -eq 0) { RestoreV2rayN; Fail 'no default route through a network adapter; is the network connected?' }
+Log ('clients stopped; default route via ' + ((@($net | ForEach-Object { $_.InterfaceAlias }) | Select-Object -Unique) -join ','))
 
 # Enable TUN, fix the Clash Verge control-plane config, and start Clash Verge
 # non-elevated (explorer) so it does not become an admin task.
@@ -213,12 +235,19 @@ for ($i = 0; $i -lt 60; $i++) {
     if ($tun -and $tun.Status -eq 'Up') { $tunOk = $true; break }
 }
 if (-not $tunOk) { RestoreV2rayN; Fail 'TUN Meta not Up' }
+# A TUN that never went away is up at once: give Clash Verge time to restart its core.
+if ($metaLeft) { Start-Sleep -Seconds 15 }
 
 $defaults = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -eq 'Meta' }
 if (-not $defaults) { RestoreV2rayN; Fail 'default route not via Meta' }
 
-$code = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 25 https://www.google.com/generate_204
-Log "noproxy_http=$code"
+# The core may still be selecting a node right after it starts: try a few times.
+for ($i = 0; $i -lt 3; $i++) {
+    if ($i -gt 0) { Start-Sleep -Seconds 5 }
+    $code = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 25 https://www.google.com/generate_204
+    Log "noproxy_http=$code"
+    if ($code -match '^(204|200)$') { break }
+}
 if ($code -notmatch '^(204|200)$') { RestoreV2rayN; Fail "TUN egress test failed code=$code" }
 
 Log 'CUTOVER OK'

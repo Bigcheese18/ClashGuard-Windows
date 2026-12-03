@@ -12,7 +12,7 @@ using Timer = System.Windows.Forms.Timer;
 namespace ClashGuard
 {
     /// <summary>
-    /// First-time deploy, the same steps as AI_DEPLOY.md but clicked through:
+    /// First-time deploy, the same scripts as a deploy by hand (docs/INSTALL.md), clicked through:
     /// welcome + checks → connection mode → nodes → write profile → service + TUN → kill
     /// switch → done. Every system change goes through the repo's scripts via the runner
     /// window. Until protection is on, ClashGuard opens it on every start; when an earlier
@@ -543,7 +543,7 @@ namespace ClashGuard
 
             LocalState l = Local;
             bool deployed = l != null && l.Deployed;
-            bool on = deployed && !l.OffFlag && l.FirewallBlock;
+            bool on = deployed && !l.OffFlag && l.KillSwitchOn;
             SetCheck(_p0Protect, l == null ? (bool?)null : !on,
                 l == null ? "正在检查断网保护状态…" :
                 on ? "断网保护正在运行。要重新部署，先关闭保护（向导最后会重新开启）。只是加跳板、换住宅、换连接方式的话，用「管理节点」，不用关保护" :
@@ -970,7 +970,7 @@ namespace ClashGuard
         {
             FlowLayoutPanel p = Page();
             Section what = Card("开启断网保护", "会弹一次管理员确认（UAC），大约 1-2 分钟。");
-            what.Add(Para("会做这些：停掉 v2rayN / sing-box、清掉系统代理 → 备份防火墙和客户端配置 → Chrome WebRTC 策略 → 杀开关（出站默认阻断，只放行 TUN 和代理内核）→ 自愈任务 → 验收 1-8、12。", true, false, what.ContentWidth));
+            what.Add(Para("会做这些：停掉 v2rayN / sing-box、清掉系统代理 → 备份客户端配置 → Chrome WebRTC 策略 → 断网保护（WFP 过滤规则：只放行 TUN、代理内核和局域网，其余一律拦截，开机时就生效；不改 Windows 防火墙）→ 自愈任务 → 验收 1-8、12。", true, false, what.ContentWidth));
             var safe = new StatusLine(what.ContentWidth) { AutoHide = false };
             safe.Set(Mark.Ok, "任何一步失败都会自动回滚，网络保持可用。");
             what.Add(safe);

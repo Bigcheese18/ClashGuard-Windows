@@ -1,6 +1,6 @@
 # 手动操作版
 
-按顺序，别跳步（防火墙顺序错会断网）。
+不使用托盘程序、逐步手动部署时参考。按顺序做，别跳步；第 5 步会开始拦截代理以外的流量，开始前先确认第 4 步经 TUN 能拿到 204。
 
 ## 0. 备份
 
@@ -10,9 +10,6 @@ New-Item -ItemType Directory -Path $b -Force | Out-Null
 Copy-Item '<V2RAYN_DIR>\guiConfigs' "$b\v2rayN-guiConfigs" -Recurse -Force
 Copy-Item '<V2RAYN_DIR>\binConfigs' "$b\v2rayN-binConfigs" -Recurse -Force
 Copy-Item "$env:APPDATA\io.github.clash-verge-rev.clash-verge-rev" "$b\clash-verge" -Recurse -Force
-Get-NetFirewallProfile | Select Name,Enabled,DefaultInboundAction,DefaultOutboundAction | Export-Csv "$b\firewall-profiles.csv" -NoTypeInformation
-Get-NetFirewallRule -Direction Outbound -Action Allow -Enabled True -PolicyStore ActiveStore | Select Name,DisplayName,Enabled,Action | Export-Csv "$b\outbound-allow.csv" -NoTypeInformation
-Get-Service SharedAccess,SSDPSRV,upnphost,fdPHost | Select Name,Status,StartType | Export-Csv "$b\services.csv" -NoTypeInformation
 ```
 
 ## 1. 修 WebRTC
@@ -66,108 +63,63 @@ netsh winhttp reset proxy
 curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/generate_204
 ```
 
-## 5. 杀开关（重点，顺序别错）
+## 5. 断网保护
 
-### 5.1 先加 allow 规则（还没封，安全）
+断网保护是 Windows 筛选平台（WFP）里的一组过滤规则（设计见 `docs/architecture.md` 第 6 节）。Windows 没有现成的命令能写这类规则，所以这一步用仓库里的脚本完成：它把 `scripts/wfp.cs` 当场编译，在一个事务里写入全部规则，再验证代理仍然可用、绕过 TUN 的连接被拒绝，任何一步失败都会把规则全部撤掉。
 
-```powershell
-$core = 'C:\ProgramData\clash-verge-service\cores\verge-mihomo.exe'
-New-NetFirewallRule -DisplayName 'ClashGuard TUN Meta' -Group 'ClashGuard' -Direction Outbound -Action Allow -InterfaceAlias 'Meta' -Profile Any
-New-NetFirewallRule -DisplayName 'ClashGuard Core' -Group 'ClashGuard' -Direction Outbound -Action Allow -Program $core -Profile Any
-New-NetFirewallRule -DisplayName 'ClashGuard Loopback' -Group 'ClashGuard' -Direction Outbound -Action Allow -RemoteAddress '127.0.0.0/8' -Profile Any
-New-NetFirewallRule -DisplayName 'ClashGuard LAN' -Group 'ClashGuard' -Direction Outbound -Action Allow -RemoteAddress '10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','169.254.0.0/16','100.64.0.0/10' -Profile Any
-New-NetFirewallRule -DisplayName 'ClashGuard DHCP' -Group 'ClashGuard' -Direction Outbound -Action Allow -Program "$env:SystemRoot\System32\svchost.exe" -Protocol UDP -LocalPort 68 -RemotePort 67 -Profile Any
-```
+### 5.1 安装
 
-### 5.2 记录并禁用已有的出站 Allow
+管理员 PowerShell，在仓库根目录：
 
 ```powershell
-$names = Get-NetFirewallRule -Direction Outbound -Action Allow -Enabled True -PolicyStore ActiveStore |
-  Where-Object { $_.Group -notin @('ClashGuard','ClashGuardRepair') } |
-  Select-Object -ExpandProperty Name
-$names | Set-Content '<BACKUP_DIR>\outbound-allow-names.txt'
-$names | ForEach-Object {
-  Set-NetFirewallRule -Name $_ -Enabled False
-  Set-NetFirewallRule -Name $_ -Enabled False -PolicyStore ActiveStore
-}
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\killswitch_install.ps1
 ```
 
-### 5.3 停掉动态规则的服务
+它要求 `Meta` 是 Up、默认路由经过 `Meta`、`clash_verge_service` 在运行、7897 在监听、经 TUN 能拿到 204。日志在 `C:\Program Files\ClashGuard\killswitch-install.log`，最后一行应为 `killswitch install OK`。安装同时会把 `watchdog.ps1`、`off.ps1`、`restore.ps1`、`acceptance.ps1` 和 `wfp.cs` 复制到 `C:\Program Files\ClashGuard\`，并注册两个自愈任务。
 
-```powershell
-Get-Service SharedAccess,SSDPSRV,upnphost,fdPHost -ErrorAction SilentlyContinue |
-  Where-Object Status -eq 'Running' | Stop-Service -Force
-```
+Clash Verge 不在 `C:\Program Files\Clash Verge` 时，加 `-ClashVergeDir <安装目录>`。
 
-### 5.4 默认 Block
-
-```powershell
-Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled True -DefaultOutboundAction Block -DefaultInboundAction Block
-```
-
-### 5.5 验证
+### 5.2 验证
 
 ```powershell
 curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/generate_204
 curl.exe -x http://127.0.0.1:7897 -s -o NUL -w "%{http_code}\n" https://www.google.com/generate_204
+
+# 规则状态（普通权限即可）：On=True，Filters 和 BootFilters 都等于 Slots
+Add-Type -Path 'C:\Program Files\ClashGuard\wfp.cs'
+[ClashGuardWfp.Guard]::Read()
 ```
 
-两个都应该是 204。
+前两个都应该是 204。
 
-### 5.6 关闭杀开关（顺序：先恢复 profile，再验网，最后删规则）
+### 5.3 自愈任务（两个，SYSTEM）
+
+安装脚本会注册它们，这里列出来便于核对：
+
+| 任务 | 触发 | 作用 |
+|---|---|---|
+| `ClashGuard` | 开机、每 1 分钟 | 运行 `C:\Program Files\ClashGuard\watchdog.ps1`：规则缺失、被禁用或与本机不符时整体重写，另一个任务被删时重建 |
+| `ClashGuardRepair` | 开机、每 5 分钟 | 同一个脚本，作为备份 |
+
+`C:\Program Files\ClashGuard\off.flag` 存在时，两个任务什么都不做。
+
+### 5.4 关闭
 
 ```powershell
-# 1) 先写 off.flag 并停 watchdog（如果有）
-New-Item -ItemType File -Path 'C:\Program Files\ClashGuard\off.flag' -Force | Out-Null
-Get-ScheduledTask | Where-Object TaskName -match '^ClashGuard' | ForEach-Object {
-  Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue
-  Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue
-}
-
-# 2) 恢复 profile；NotConfigured 只适用于 GPO，本地 profile 按 Windows 实际生效值写回
-#    （Enabled=True、入站 Block、出站 Allow）
-$orig = Import-Csv '<BACKUP_DIR>\firewall-profiles.csv'
-foreach ($p in $orig) {
-  $en  = if ($p.Enabled -eq 'NotConfigured') { 'True' } else { $p.Enabled }
-  $in  = if ($p.DefaultInboundAction -eq 'NotConfigured') { 'Block' } else { $p.DefaultInboundAction }
-  $out = if ($p.DefaultOutboundAction -eq 'NotConfigured') { 'Allow' } else { $p.DefaultOutboundAction }
-  Set-NetFirewallProfile -Profile $p.Name -Enabled $en -DefaultOutboundAction $out -DefaultInboundAction $in
-}
-
-# 3) 恢复已有 Allow，并确认能上网
-Get-Content '<BACKUP_DIR>\outbound-allow-names.txt' | ForEach-Object {
-  Set-NetFirewallRule -Name $_ -Enabled True
-  Set-NetFirewallRule -Name $_ -Enabled True -PolicyStore ActiveStore
-}
-curl.exe --noproxy '*' -s -o NUL -w "%{http_code}`n" https://www.google.com/generate_204
-
-# 4) 只有上一步是 204，才删 ClashGuard 规则
-Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\off.ps1"
 ```
 
-### 5.7 watchdog（两个任务，SYSTEM）
-
-```powershell
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\watchdog.ps1"'
-$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-$t1 = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)))
-$t2 = @((New-ScheduledTaskTrigger -AtStartup), (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(5) -RepetitionInterval (New-TimeSpan -Minutes 5)))
-Register-ScheduledTask -TaskName 'ClashGuard' -Action $action -Trigger $t1 -Principal $principal -Settings $settings -Force
-Register-ScheduledTask -TaskName 'ClashGuardRepair' -Action $action -Trigger $t2 -Principal $principal -Settings $settings -Force
-```
-
-关闭时两个任务都要停/删（`-match '^ClashGuard'`）；只删 `ClashGuard` 会留下 `ClashGuardRepair` 继续每分钟把防火墙封回去。
+它先写 `off.flag`、结束并删除两个自愈任务，再删除全部过滤规则。脚本无法运行时的办法见 `docs/emergency.md`。
 
 ## 6. 验收
 
-跑 `scripts/acceptance.ps1`；9-11 可以用 `scripts/disruptive.ps1` 自动跑（9/10 会短暂断网，脚本每步自动恢复）。
+跑 `scripts/acceptance.ps1`；9-11 可以用 `scripts/disruptive.ps1` 自动跑（9/10 会短暂断网，脚本每步自动恢复）。判定方法见 `docs/acceptance.md`。
 
-## 7. 三个最容易踩的坑
+## 7. 最容易踩的坑
 
-1. `Set-NetFirewallProfile -Enabled` 在 PowerShell 5.1 里必须写裸 `True`/`False`；传 `[bool]$x` 会抛 GpoBoolean 转换错误，而且是在删完规则之后抛——直接断网。
-2. 关闭时一定**先恢复 profile，再删规则**；反过来会在“默认 Block + 零放行规则”的状态下断网。
-3. `NotConfigured`（Enabled=2、Action=0）只适用于 GPO，直接写回本地 profile 可能让整条 `Set-NetFirewallProfile` 失败，防火墙仍停在 Block。要按 Windows 实际生效值写回（Enabled=True、入站 Block、出站 Allow），恢复后校验也按这个等价值比较；否则原来是 NotConfigured 的入站读回来是 Block，会把正常的恢复误判成失败。
+1. Clash Verge 的 `config.yaml`、`dns_config.yaml` 和「DNS 覆写」开关会覆盖 profile 里的 IPv6、TUN、DNS 设置。手动部署后务必按第 2 节核对，否则 IPv6 或 DNS 可能绕过代理。
+2. 关闭断网保护要用 `off.ps1`（或托盘的开关）：只删计划任务不删规则会一直断网；只删规则不写 `off.flag`、不删任务，一分钟内又会被自愈任务补回来。
+3. 含中文的 PowerShell 脚本在 5.1 里必须存成 UTF-8 BOM，否则按 ANSI 读取，`中国`、`跳板` 等会变成乱码，规则匹配全部失效。
 
 ## 8. 加跳板 / 换住宅 IP
 

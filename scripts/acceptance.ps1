@@ -271,8 +271,9 @@ if (Test-Path -LiteralPath $klog) {
 $t7 = $t7 -and (-not (Test-Path -LiteralPath (Join-Path $guard 'off.flag')))
 Add-Result 7 $t7 'latest install segment OK, no FAIL, off.flag absent'
 
-# Test 8: profiles enabled+block, required rules enabled, task Ready, no pre-existing Allow leaks.
-$rules = @(Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue)
+# Test 8: every WFP filter is in place (read without admin: each has a fixed key), a connection
+# bound to the physical adapter (getting around the TUN) is refused by a filter, and both
+# watchdog tasks are Ready. Leftover rules of the old Windows Firewall kill switch are listed.
 $task = Get-ScheduledTask -TaskName 'ClashGuard' -ErrorAction SilentlyContinue
 $repair = Get-ScheduledTask -TaskName 'ClashGuardRepair' -ErrorAction SilentlyContinue
 $watchdogLog = Join-Path $guard 'watchdog.log'
@@ -283,22 +284,23 @@ if (Test-Path -LiteralPath $watchdogLog) {
         try { $watchdogRecent = ((Get-Date) - [datetime]::ParseExact($Matches[0], 'yyyy-MM-dd HH:mm:ss', $null)).TotalMinutes -lt 5 } catch { $watchdogRecent = $false }
     }
 }
-$profiles = @(Get-NetFirewallProfile)
-$profilesOk = @($profiles | Where-Object { [string]$_.Enabled -ne 'True' -or [string]$_.DefaultOutboundAction -ne 'Block' }).Count -eq 0
-$need = @('ClashGuard TUN Meta', 'ClashGuard Loopback', 'ClashGuard LAN', 'ClashGuard DHCP')
-$rulesOk = $true
-foreach ($dn in $need) {
-    $r = @($rules | Where-Object { $_.DisplayName -eq $dn -and [string]$_.Enabled -eq 'True' -and [string]$_.Action -eq 'Allow' })
-    if ($r.Count -eq 0) { $rulesOk = $false }
-}
-$coreRule = @($rules | Where-Object { $_.DisplayName -like 'ClashGuard Core*verge-mihomo.exe' -and [string]$_.Enabled -eq 'True' -and [string]$_.Action -eq 'Allow' })
-if ($coreRule.Count -eq 0) { $rulesOk = $false }
+$wfp = 'unknown'
+$wfpOk = $false
+$bypass = 'not run'
+$bypassOk = $false
+try {
+    if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'wfp.cs') }
+    $ws = [ClashGuardWfp.Guard]::Read()
+    $wfp = $ws.ToString()
+    $wfpOk = $ws.On -and $ws.Filters -eq $ws.Slots -and $ws.BootFilters -eq $ws.Slots
+    $bypass = [ClashGuardWfp.Guard]::ProbeBypass(5000)
+    $bypassOk = $bypass.StartsWith('blocked')
+} catch { $wfp = 'error: ' + $_.Exception.Message }
 $taskOk = ($task -and ($task.State -in @('Ready', 'Running')) -and (-not [bool]$task.Settings.DisallowStartIfOnBatteries) -and (-not [bool]$task.Settings.StopIfGoingOnBatteries)) -or $watchdogRecent
 $repairOk = ($repair -and ($repair.State -in @('Ready', 'Running'))) -or $watchdogRecent
-$pre = @(Get-NetFirewallRule -Direction Outbound -Action Allow -Enabled True -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object { $_.Group -ne 'ClashGuard' -and $_.Group -ne 'ClashGuardRepair' })
-$preOk = $pre.Count -eq 0
-$t8 = $profilesOk -and $rulesOk -and $taskOk -and $repairOk -and $preOk
-Add-Result 8 $t8 ("profiles=$profilesOk rules=$rulesOk task=$taskOk repair=$repairOk preExistingAllow=" + $pre.Count)
+$oldRules = @(Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue).Count
+$t8 = $wfpOk -and $bypassOk -and $taskOk -and $repairOk
+Add-Result 8 $t8 ("wfp=[" + $wfp + "] bypass=[" + $bypass + "] task=$taskOk repair=$repairOk oldFirewallRules=$oldRules")
 
 # Test 12 (runs here, before the disruptive 9-11): UDP never leaves with the real IP.
 # The residential SOCKS5 is TCP only. The core skips a rule whose proxy cannot carry UDP

@@ -1,93 +1,82 @@
-﻿ClashGuard 断网急救（Windows 11 / 2026-11-29 修订版）
+﻿# 断网急救
 
-备份目录：
-<BACKUP_DIR>
+适用于 ClashGuard 0.5 及以后的版本（WFP 断网保护）。建议部署完成后把这一页拍照存在手机上。
 
-还原脚本（优先用 admin-only 副本）：
-C:\Program Files\ClashGuard\restore.ps1
+## 先判断原因
 
-备份副本（如果上面的文件不存在，用这个）：
-<BACKUP_DIR>\restore.ps1
+断网保护的作用就是：代理不通时，整台电脑断网，任何程序都不能绕过代理、用真实 IP 上网。所以「开着 ClashGuard 上不了网」，多数情况是代理本身出了问题（Clash Verge、跳板节点或住宅代理），保护在正常工作。
 
-`restore.ps1` 默认使用 `C:\Program Files\ClashGuard\backup-path.txt` 里记录的首次部署备份；如果仍提示找不到备份文件，给它加上实际备份目录（`%USERPROFILE%\clash-guard-backup\deploy-<时间>`）：
+请按下面的顺序处理，前一步能解决就不必做后一步。重启电脑**不会**解除断网保护：过滤规则在开机时就生效，这是有意的设计。
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\restore.ps1" -BackupRoot "<BACKUP_DIR>"
+## 1. 打开 Clash Verge，等 1 分钟
 
-Clash Verge：
-<CLASH_VERGE_DIR>\clash-verge.exe
+Clash Verge 的内核和虚拟网卡（TUN）恢复后，网络会自动恢复。也可以在 ClashGuard 的「管理节点」里测速并换一个跳板或住宅出口。
 
-原客户端 v2rayN：
-<V2RAYN_DIR>\v2rayN.exe
+## 2. 在 ClashGuard 里关闭断网保护
 
-断网开关：
-C:\Program Files\ClashGuard\off.ps1
+主界面「概览」里关掉「断网保护」开关，或左栏「遇到问题」→「关闭断网保护…」，在管理员确认（UAC）中点「是」。
 
-计划任务：ClashGuard / ClashGuardRepair
-防火墙规则组：ClashGuard
+关闭后，代理断开时程序会直接用真实 IP 上网。问题解决后重新打开开关即可恢复保护。
 
-────────────────────────────────
-1) 先打开 Clash Verge，等 1 分钟。
+## 3. ClashGuard 打不开时：桌面快捷方式
 
-2) 还不通：右键“终端(管理员)”或“PowerShell(管理员)”，依次运行：
+双击桌面上的「ClashGuard 恢复网络」，在 UAC 中点「是」。它以管理员身份运行 `C:\Program Files\ClashGuard\off.ps1`，不依赖托盘程序。
 
+快捷方式不在时，以管理员身份打开「终端」或「Windows PowerShell」，运行同一个脚本：
+
+```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\off.ps1"
+```
 
+## 4. 脚本无法运行时：程序自带的紧急开关
+
+如果 PowerShell 被安全软件拦截，或 `off.ps1` 报错，运行 ClashGuard 程序文件夹里的（会自己请求管理员权限）：
+
+```
+D:\ClashGuard\ClashGuard.exe --wfp-remove
+```
+
+把 `D:\ClashGuard` 换成你存放 ClashGuard 的文件夹。它会让自愈任务停止工作、删除自愈任务，然后删除全部过滤规则。
+
+## 5. 程序文件也找不到时：手动删除
+
+以管理员身份打开「Windows PowerShell」，逐行运行：
+
+```powershell
+# 让自愈任务停手，再结束并删除它们
+New-Item -ItemType File -Path 'C:\Program Files\ClashGuard\off.flag' -Force | Out-Null
+schtasks /end /tn ClashGuard; schtasks /delete /tn ClashGuard /f
+schtasks /end /tn ClashGuardRepair; schtasks /delete /tn ClashGuardRepair /f
+
+# 用安装时留下的 wfp.cs 删除过滤规则（返回删除的条数）
+Add-Type -Path 'C:\Program Files\ClashGuard\wfp.cs'
+[ClashGuardWfp.Guard]::Remove()
+```
+
+## 6. 彻底回到部署前
+
+主界面「设置」→「恢复到部署前…」，或在管理员 PowerShell 中运行：
+
+```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\restore.ps1"
+```
 
-如果提示找不到文件，改跑备份副本：
+它会删除过滤规则和自愈任务，把 Clash Verge 的配置换回部署前的备份（原来用 v2rayN 的会切回 v2rayN）。默认使用 `C:\Program Files\ClashGuard\backup-path.txt` 记录的首次部署备份；如果提示找不到备份，指定备份目录：
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "<BACKUP_DIR>\restore.ps1"
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard\restore.ps1" -BackupRoot "$env:USERPROFILE\clash-guard-backup\deploy-<时间>"
+```
 
-如果 restore.ps1 成功，就停在这里，不要再手动关系统代理；它会自己恢复 127.0.0.1:10808。
+## 7. 仍然无法上网
 
-3) 如果 restore.ps1 不存在或失败，才做兜底（管理员）：
+- 用手机热点查找资料。
+- 网络恢复后，在 ClashGuard「遇到问题」里导出诊断包，附在 [GitHub Issues](https://github.com/Bigcheese18/ClashGuard-Windows/issues) 中。诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段。
 
-# 3.1 先停 watchdog 并写 off.flag，再删任务/规则
-powershell -NoProfile -Command "New-Item -ItemType File -Path 'C:\Program Files\ClashGuard\off.flag' -Force | Out-Null; Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'ClashGuard\\watchdog\.ps1' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+## 附：从 0.4 及更早版本升级的电脑
 
-schtasks /end /tn ClashGuard 2>nul
+0.4 及更早的版本用 Windows 防火墙实现断网保护（三个配置文件出站默认阻断，加规则组 `ClashGuard`）。第 2、3、6 步会一并恢复这些设置。如果只剩防火墙还在阻断，在管理员 PowerShell 中**按顺序**运行（先放行再删规则，顺序反过来会彻底断网）：
 
-schtasks /delete /tn ClashGuard /f 2>nul
-
-schtasks /end /tn ClashGuardRepair 2>nul
-
-schtasks /delete /tn ClashGuardRepair /f 2>nul
-
-# 3.2 先把出站恢复成 Allow（不要带 DefaultInboundAction=NotConfigured，它只适用于 GPO）
-powershell -NoProfile -Command "Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled False -DefaultOutboundAction Allow"
-
-# 3.3 确认能上网后，再删规则
-powershell -NoProfile -Command "Remove-NetFirewallRule -Group ClashGuard -ErrorAction SilentlyContinue; Remove-NetFirewallRule -Group ClashGuardRepair -ErrorAction SilentlyContinue"
-
-# 如果上面 Set-NetFirewallProfile 仍失败，直接关防火墙（应急，之后记得开回来）
-netsh advfirewall set allprofiles state off
-
-powershell -NoProfile -Command "Get-Process clash-verge,verge-mihomo -ErrorAction SilentlyContinue | Stop-Process -Force; Get-Service clash_verge_service -ErrorAction SilentlyContinue | Stop-Service -Force; Get-NetAdapter | Where-Object { $_.Name -match 'Mihomo|Meta|singbox_tun' -or $_.InterfaceDescription -match 'wintun|sing-tun' } | Disable-NetAdapter -Confirm:$false"
-
-# 3.4 关掉 Clash Verge 的 TUN 自启，避免重启复现
-powershell -NoProfile -Command "$vp = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev\verge.yaml'; if (Test-Path $vp) { $t = [IO.File]::ReadAllText($vp); $t = $t -replace 'enable_tun_mode:\s*true', 'enable_tun_mode: false'; [IO.File]::WriteAllText($vp, $t, (New-Object Text.UTF8Encoding($false))) }"
-
-ipconfig /flushdns
-
-powershell -NoProfile -Command "Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -Name ProxyEnable -Value 0; Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -Name ProxyServer -Value ''; Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -Name AutoConfigURL -Value ''"
-
-netsh winhttp reset proxy
-
-# 3.3 先把 v2rayN 监听改回 127.0.0.1，再启动
-powershell -NoProfile -Command "$g = '<V2RAYN_DIR>\guiConfigs\guiNConfig.json'; if (Test-Path $g) { $j = Get-Content $g -Raw | ConvertFrom-Json; if ($j.Inbound -and $j.Inbound.Count -gt 0) { $j.Inbound[0].AllowLANConn = $false; [IO.File]::WriteAllText($g, ($j | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding($false))) } }; $b = '<V2RAYN_DIR>\binConfigs\config.json'; if (Test-Path $b) { $k = Get-Content $b -Raw | ConvertFrom-Json; foreach ($i in @($k.inbounds)) { if ($null -ne $i.listen) { $i.listen = '127.0.0.1' } }; [IO.File]::WriteAllText($b, ($k | ConvertTo-Json -Depth 100), (New-Object Text.UTF8Encoding($false))) }"
-
-powershell -NoProfile -Command "Start-Process '<V2RAYN_DIR>\v2rayN.exe'"
-
-等 30–60 秒，先检查 10808 是否只在 127.0.0.1：
-
-powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort 10808 -State Listen -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort"
-
-只有 127.0.0.1 才设置系统代理；如果出现 0.0.0.0 或 ::，先停 v2rayN 并保持 ProxyEnable=0：
-
-powershell -NoProfile -Command "Get-Process v2rayN,sing-box -ErrorAction SilentlyContinue | Stop-Process -Force; Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -Name ProxyEnable -Value 0"
-
-powershell -NoProfile -Command "Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -Name ProxyEnable -Value 1; Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -Name ProxyServer -Value '127.0.0.1:10808'"
-
-curl.exe -x http://127.0.0.1:10808 -s -o NUL -w "%{http_code}\n" --max-time 25 https://www.google.com/generate_204
-
-4) 如果还不行：保持系统代理关闭，用手机热点/手机查；回到对话说：“网断过，先查现状再继续”，不要新开对话。
+```powershell
+Set-NetFirewallProfile -Profile Domain,Private,Public -DefaultOutboundAction Allow
+Remove-NetFirewallRule -Group ClashGuard -ErrorAction SilentlyContinue
+```

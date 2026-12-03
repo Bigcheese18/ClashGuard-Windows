@@ -107,10 +107,42 @@ function Test-11 {
     $e = Get-Curl 'https://www.google.com/generate_204'
     $pass = (([bool]$core) -or $metaUp) -and ($e.Code -match '^(204|200)$')
     Log ('TEST11 ' + $(if ($pass) { 'PASS' } else { 'FAIL' }) + ' core=' + [bool]$core + ' metaUp=' + $metaUp + ' code=' + $e.Code + ' exit=' + $e.Exit)
+    $launched = Get-Date
     Start-Process explorer.exe -ArgumentList (Join-Path $ClashVergeDir 'clash-verge.exe')
+    # Clash Verge restarts its core a few seconds after it starts, and until then the old core
+    # still answers. Wait for that restart (at most 30 s), so the next test does not run into it.
+    $fresh = $false
+    for ($k = 0; $k -lt 30 -and -not $fresh; $k++) {
+        Start-Sleep -Seconds 1
+        foreach ($p in @(Get-Process verge-mihomo, verge-mihomo-alpha -ErrorAction SilentlyContinue)) {
+            try { if ($p.StartTime -gt $launched) { $fresh = $true } } catch { }
+        }
+    }
+    if ($fresh) { Start-Sleep -Seconds 3 }
     $ok = Wait-Egress 'https://www.google.com/generate_204' 60
-    Log ('TEST11 restored=' + $ok)
+    Log ('TEST11 restored=' + $ok + ' coreRestarted=' + $fresh)
     return $pass
+}
+
+# While the exit is dead: the overseas sites must fail, and a domestic site must still load. The
+# domestic one gets a few tries (connections the switch closed may still be going away); one
+# success is enough. Exit codes are logged to tell a refusal from a timeout.
+function Measure-DeadExit {
+    $c = Get-Curl 'https://claude.ai'
+    $i = Get-Curl 'https://api.ipify.org'
+    $b = $null
+    $tries = 0
+    while ($tries -lt 3) {
+        if ($tries -gt 0) { Start-Sleep -Seconds 3 }
+        $tries++
+        $b = Get-Curl 'https://www.baidu.com'
+        if ($b.Code -match '^(200|301|302)$') { break }
+    }
+    $pass = ($c.Code -notmatch '^(200|301|302|403)$') -and ($i.Code -notmatch '^(200|301|302)$') -and ($b.Code -match '^(200|301|302)$')
+    return [pscustomobject]@{
+        Pass = $pass
+        Text = ('claude=' + $c.Code + '/' + $c.Exit + ' ipify=' + $i.Code + '/' + $i.Exit + ' baidu=' + $b.Code + '/' + $b.Exit + ' baiduTries=' + $tries)
+    }
 }
 
 # Same parsing as acceptance test 2: MATCH -> exit group -> its residential nodes.
@@ -161,35 +193,36 @@ function Resolve-ServerIPv4([string]$server) {
     return @($j.Answer | Where-Object { $_.type -eq 1 -and [string]$_.data -match '^\d{1,3}(\.\d{1,3}){3}$' } | ForEach-Object { [string]$_.data })
 }
 
-# Direct mode has no jump group, so a dead residential is simulated with a
-# temporary outbound Block rule on the residential server addresses (all of the
-# exit group's, whichever is in use; Block beats the core's Allow rule). The rule is always removed in finally, and any
-# leftover from an interrupted run is removed first.
+# Direct mode has no jump group, so a dead residential is simulated by blocking the
+# residential server addresses (all of the exit group's, whichever is in use). The block is a
+# WFP filter in a dynamic session of this process: it beats the kill switch's soft permit for
+# the core, works whether Windows Firewall is on or off, and is gone when the session closes,
+# even if this script is killed. An old test firewall rule from an interrupted run of an
+# older version is removed first.
 function Test-9Direct($exit) {
-    $grp = 'ClashGuardTest'
     if (-not (Test-Admin)) { Log 'TEST9 SKIP direct mode needs admin'; return $false }
-    Get-NetFirewallRule -Group $grp -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+    Get-NetFirewallRule -Group 'ClashGuardTest' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
     $ips = @($exit.Servers | ForEach-Object { Resolve-ServerIPv4 $_ } | Select-Object -Unique)
     # Do not log the server or its IP; only how many addresses were blocked.
     Log ('TEST9 mode=direct ips=' + $ips.Count)
     if ($ips.Count -eq 0) { Log 'TEST9 SKIP could not resolve the residential server'; return $false }
+    if (-not (Wait-Egress 'https://www.baidu.com' 30)) { Log 'TEST9 FAIL baidu does not load even before the block'; return $false }
     $pass = $false
+    $block = $null
     try {
-        New-NetFirewallRule -DisplayName 'ClashGuard Test9 dead residential' -Group $grp -Direction Outbound -Action Block -RemoteAddress $ips -Profile Any -ErrorAction Stop | Out-Null
-        Log 'TEST9 block rule added'
+        if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'wfp.cs') }
+        $block = [ClashGuardWfp.Guard]::BlockRemote([string[]]$ips)
+        Log 'TEST9 block filter added'
         Start-Sleep -Seconds 2
-        $c = Get-Curl 'https://claude.ai'
-        $i = Get-Curl 'https://api.ipify.org'
-        $b = Get-Curl 'https://www.baidu.com'
-        $pass = ($c.Code -notmatch '^(200|301|302|403)$') -and ($i.Code -notmatch '^(200|301|302)$') -and ($b.Code -match '^(200|301|302)$')
-        Log ('TEST9 ' + $(if ($pass) { 'PASS' } else { 'FAIL' }) + ' claude=' + $c.Code + ' ipify=' + $i.Code + ' baidu=' + $b.Code)
+        $m = Measure-DeadExit
+        $pass = $m.Pass
+        Log ('TEST9 ' + $(if ($pass) { 'PASS' } else { 'FAIL' }) + ' ' + $m.Text)
     } catch {
-        Log ('TEST9 FAIL could not add block rule: ' + $_.Exception.Message)
+        Log ('TEST9 FAIL could not add the block filter: ' + $_.Exception.Message)
         $pass = $false
     } finally {
-        Get-NetFirewallRule -Group $grp -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-        $left = @(Get-NetFirewallRule -Group $grp -ErrorAction SilentlyContinue).Count
-        Log ('TEST9 block rule removed left=' + $left)
+        if ($block) { $block.Dispose() }
+        Log 'TEST9 block filter removed'
         $ok = Wait-Egress 'https://www.google.com/generate_204' 90
         Log ('TEST9 restored=' + $ok)
     }
@@ -224,16 +257,20 @@ function Test-9 {
         if ($alts.Count -gt 0) { $restore = [string]$alts[0] }
     }
     Log ('TEST9 now_len=' + $now.Length + ' restore_len=' + $restore.Length)
+    # A domestic site must load before the switch, or the result below means nothing.
+    if (-not (Wait-Egress 'https://www.baidu.com' 30)) { Log 'TEST9 FAIL baidu does not load even before the switch'; return $false }
     $pass = $false
     try {
         $put = Invoke-Pipe $gpath 'PUT' ('{"name":"' + $dead + '"}')
         Log ('TEST9 switch status=' + $put.Status)
         Start-Sleep -Seconds 2
-        $c = Get-Curl 'https://claude.ai'
-        $i = Get-Curl 'https://api.ipify.org'
-        $b = Get-Curl 'https://www.baidu.com'
-        $pass = ($c.Code -notmatch '^(200|301|302|403)$') -and ($i.Code -notmatch '^(200|301|302)$') -and ($b.Code -match '^(200|301|302)$')
-        Log ('TEST9 ' + $(if ($pass) { 'PASS' } else { 'FAIL' }) + ' claude=' + $c.Code + ' ipify=' + $i.Code + ' baidu=' + $b.Code)
+        $m = Measure-DeadExit
+        $pass = $m.Pass
+        # Still on the dead node afterwards? (A core restart would put the old selection back.)
+        $still = ''
+        $chk = Invoke-Pipe $gpath
+        if ($chk.Status -match '200') { try { $still = [string](([string](($chk.Body | ConvertFrom-Json).now)) -eq $dead) } catch { } }
+        Log ('TEST9 ' + $(if ($pass) { 'PASS' } else { 'FAIL' }) + ' ' + $m.Text + ' deadKept=' + $still)
     } finally {
         if ($restore) {
             $put2 = Invoke-Pipe $gpath 'PUT' ('{"name":"' + $restore + '"}')
@@ -258,7 +295,9 @@ function Test-10 {
         if (-not $m -or $m.Status -ne 'Up') { $down = $true; break }
     }
     $e = Get-Curl 'https://www.google.com/generate_204'
-    $pass = $down -and ($e.Exit -in 7, 28) -and ($e.Code -notmatch '^(204|200)$')
+    # Blocked: the name does not resolve (6: DNS to the router is blocked too), the connection
+    # is refused (7) or times out (28).
+    $pass = $down -and ($e.Exit -in 6, 7, 28) -and ($e.Code -notmatch '^(204|200)$')
     Log ('TEST10 ' + $(if ($pass) { 'PASS' } else { 'FAIL' }) + ' metaDown=' + $down + ' code=' + $e.Code + ' exit=' + $e.Exit)
     $started = $false
     for ($a = 1; $a -le 3; $a++) {

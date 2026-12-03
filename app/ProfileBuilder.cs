@@ -10,7 +10,7 @@ namespace ClashGuard
 {
     /// <summary>
     /// Fills config\guard.example.yaml (chain) or guard.direct.example.yaml (direct)
-    /// the same way AI_DEPLOY.md step 4 tells an agent to. Rules, DNS and TUN come
+    /// with the user's nodes (as docs/INSTALL.md does by hand). Rules, DNS and TUN come
     /// from the template untouched; only proxies, the Jump group and the residential
     /// placeholders change. Chain without a residential is 「只用跳板」 (本机 → 跳板 →
     /// 网站): the chain template without the residential node and its route rule, and

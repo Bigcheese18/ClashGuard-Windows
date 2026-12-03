@@ -95,12 +95,12 @@ As admin:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Mode chain   # direct (jump only): -Mode jump; residential only: -Mode direct
 ```
 
-It runs preflight → backup → Chrome WebRTC policy → kill switch → acceptance. It also stops v2rayN/sing-box, clears the system proxy and disables `singbox_tun` first, so Clash Verge is the only active client.
+It runs preflight → backup → Chrome WebRTC policy → kill switch (WFP filters and two self-healing tasks) → the desktop "ClashGuard 恢复网络" (restore network) shortcut → acceptance. It also stops v2rayN/sing-box, clears the system proxy and disables `singbox_tun` first, so Clash Verge is the only active client.
 
 ### 6. Acceptance
 
 `scripts/acceptance.ps1` runs 1-8 and 12 by default; `-Disruptive` adds 9-11; `-Mode chain|direct|jump` makes test 2 check the connection mode.  
-9-11 need you to switch to a dead node / turn TUN off / exit the GUI; see `docs/acceptance.md`.
+9-11 can also be run on their own with `scripts/disruptive.ps1` as administrator: the script switches to the dead node, stops the service and exits the Clash Verge window by itself; 9 and 10 briefly cut the network and recover automatically after each test. With the tray app deployed, both groups can be run from the 验收 (acceptance) page of the main window. See `docs/acceptance.md`.
 
 ### 7. Roll back
 
@@ -110,6 +110,6 @@ It runs preflight → backup → Chrome WebRTC policy → kill switch → accept
 
 ## Notes
 
-- The kill switch blocks ordinary direct egress; UDP apps such as ToDesk/Steam may temporarily stop working; turn it off to restore.
+- The kill switch blocks ordinary direct egress; apps such as ToDesk and Steam may stop working until it is turned off.
 - In service mode, exiting the GUI does not stop the core/TUN; traffic is still proxied, not leaked.
 - Never commit the profile with credentials.

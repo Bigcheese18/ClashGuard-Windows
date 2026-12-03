@@ -154,20 +154,25 @@ Log 'kill switch installed'
 # 3b. Desktop shortcut "ClashGuard <restore network>" that runs off.ps1 as admin.
 #     Explorer starts it, so it works even if the tray app is gone or boxed in by
 #     antivirus. The name is built from char codes: this file is not UTF-8 BOM.
+#     WScript.Shell saves through the system's non-Unicode code page, which may have no Chinese
+#     characters (it then saves "ClashGuard ????.lnk" and fails). So it saves under an ASCII
+#     path in the guard dir, and a copy (which takes the Desktop's permissions) gets the name.
 try {
     $desk = [Environment]::GetFolderPath('Desktop')
     $lnk = Join-Path $desk ('ClashGuard ' + (-join [char[]](0x6062, 0x590D, 0x7F51, 0x7EDC)) + '.lnk')
+    $tmp = 'C:\Program Files\ClashGuard\restore-network.tmp.lnk'
     $ws = New-Object -ComObject WScript.Shell
-    $sc = $ws.CreateShortcut($lnk)
+    $sc = $ws.CreateShortcut($tmp)
     $sc.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $sc.Arguments = '-NoProfile -ExecutionPolicy Bypass -NoExit -File "C:\Program Files\ClashGuard\off.ps1"'
     $sc.WorkingDirectory = 'C:\Program Files\ClashGuard'
     $sc.Description = 'ClashGuard: turn the kill switch off and restore the network'
     $sc.Save()
     # Byte 0x15 bit 0x20 = SLDF_RUNAS_USER (Run as administrator).
-    $bytes = [IO.File]::ReadAllBytes($lnk)
+    $bytes = [IO.File]::ReadAllBytes($tmp)
     $bytes[0x15] = $bytes[0x15] -bor 0x20
     [IO.File]::WriteAllBytes($lnk, $bytes)
+    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
     Log ('emergency shortcut: ' + $lnk)
 } catch {
     Log ('WARN: emergency shortcut not created: ' + $_)

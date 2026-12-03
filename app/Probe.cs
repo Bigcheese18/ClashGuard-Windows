@@ -12,6 +12,7 @@ using System.ServiceProcess;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using Microsoft.Win32;
 
 namespace ClashGuard
 {
@@ -28,6 +29,7 @@ namespace ClashGuard
         public string FirewallSource = "防火墙接口"; // or 注册表 when the COM API was blocked
         public int GuardRules = -1;    // rules in group ClashGuard (persistent store)
         public int OtherOutboundAllow = -1; // enabled outbound Allow outside ClashGuard
+        public ClashGuardWfp.State Wfp;    // the WFP kill switch (scripts\wfp.cs), read without admin
         public bool TunUp;
         public bool ServiceInstalled;
         public bool ServiceRunning;
@@ -35,6 +37,41 @@ namespace ClashGuard
         public DateTime? WatchdogLast;
         public string WatchdogLastLine = "";
         public bool WatchdogFailed;
+        public string ChromeWebRtc;    // Chrome's WebRtcIPHandling policy; null when not set
+
+        /// <summary>The Windows Firewall kill switch of ClashGuard 0.4 and earlier (outbound Block plus its rule group).</summary>
+        public bool LegacyFirewall { get { return FirewallBlock && GuardRules > 0; } }
+
+        /// <summary>The kill switch is in place: the WFP filters, or the old Windows Firewall kill switch.</summary>
+        public bool KillSwitchOn { get { return (Wfp != null && Wfp.On) || LegacyFirewall; } }
+
+        /// <summary>Known to be missing: both the WFP filters and the firewall were read, and neither blocks.</summary>
+        public bool KillSwitchMissing { get { return !KillSwitchOn && Wfp != null && Wfp.Known && FirewallError == null; } }
+
+        /// <summary>Why it is not known whether the kill switch is in place; null when it is known.</summary>
+        public string KillSwitchReadError
+        {
+            get
+            {
+                if (KillSwitchOn) return null;
+                if (Wfp == null || !Wfp.Known) return "WFP：" + (Wfp == null ? "没有读" : Wfp.Error);
+                if (FirewallError != null) return "防火墙：" + FirewallError;
+                return null;
+            }
+        }
+
+        /// <summary>One line for the UI: what blocks the traffic that gets around the proxy.</summary>
+        public string KillSwitchDetail
+        {
+            get
+            {
+                if (Wfp != null && Wfp.On)
+                    return "WFP 过滤规则 " + Wfp.Filters + "/" + Wfp.Slots + " 条，开机副本 " + Wfp.BootFilters + " 条";
+                if (LegacyFirewall) return "旧版防火墙方案：出站默认阻断 · 放行规则 " + GuardRules + " 条";
+                if (Wfp != null && Wfp.Known && (Wfp.SubLayer || Wfp.Filters > 0)) return "WFP 过滤规则不全（" + Wfp.Filters + "/" + Wfp.Slots + " 条）";
+                return "没有找到断网保护的过滤规则";
+            }
+        }
     }
 
     sealed class ExitInfo
@@ -57,6 +94,7 @@ namespace ClashGuard
         public IpPure Pure;     // IPPure on the overseas exit; same schedule as Type
         public IpTrust Trust;   // ip.net.coffee's Claude trust score for the overseas exit; same schedule
         public RouteInfo Route; // the nodes in use, read with the exits; null when unknown
+        public DnsState Dns;    // the DNS leak test (DnsLeak); null until the first one, then every 30 minutes
     }
 
     /// <summary>The nodes overseas traffic goes through now, by name.</summary>
@@ -238,6 +276,12 @@ namespace ClashGuard
                 }
             }
 
+            try { s.Wfp = ClashGuardWfp.Guard.Read(); }
+            catch (Exception e)
+            {
+                s.Wfp = new ClashGuardWfp.State { Error = e.GetType().Name + " " + e.Message };
+            }
+
             try
             {
                 NetworkInterface tun = NetworkInterface.GetAllNetworkInterfaces()
@@ -267,6 +311,16 @@ namespace ClashGuard
             catch { }
 
             ReadWatchdog(s);
+
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Google\Chrome"))
+                {
+                    object v = k == null ? null : k.GetValue("WebRtcIPHandling");
+                    s.ChromeWebRtc = v == null ? null : v.ToString();
+                }
+            }
+            catch { }
             return s;
         }
 
@@ -422,7 +476,8 @@ namespace ClashGuard
         /// <param name="known">the last type lookup; reused while the overseas IP stays the same</param>
         /// <param name="knownPure">the last IPPure lookup; reused the same way</param>
         /// <param name="knownTrust">the last ip.net.coffee lookup; reused the same way</param>
-        public static ExitState Exits(bool slow = true, IpType known = null, IpPure knownPure = null, IpTrust knownTrust = null)
+        /// <param name="knownDns">the last DNS leak test; run again with the slow checks when due (DnsLeak.Due)</param>
+        public static ExitState Exits(bool slow = true, IpType known = null, IpPure knownPure = null, IpTrust knownTrust = null, DnsState knownDns = null)
         {
             var st = new ExitState { Time = DateTime.Now };
             Task<UdpState> stun = slow ? Task.Run(() => Stun.Check()) : null;
@@ -441,9 +496,11 @@ namespace ClashGuard
             st.Type = known;
             st.Pure = knownPure;
             st.Trust = knownTrust;
+            st.Dns = knownDns;
             if (st.Overseas.Ok && !IsLeak(st))
             {
                 string ip = st.Overseas.Ip;
+                Task<DnsState> dns = slow && DnsLeak.Due(knownDns, ip) ? Task.Run(() => DnsLeak.Check(ip)) : null;
                 bool pureDue = knownPure == null || Due(knownPure.ForIp, knownPure.Time, knownPure.Ok, ip);
                 Task<IpPure> pure = pureDue ? Task.Run(() => CheckIpPure(ip)) : null;
                 bool trustDue = knownTrust == null || Due(knownTrust.ForIp, knownTrust.Time, knownTrust.Ok, ip);
@@ -471,6 +528,18 @@ namespace ClashGuard
                         st.Trust = t.Ok || knownTrust == null || knownTrust.ForIp != ip || !knownTrust.Ok ? t : knownTrust;
                     }
                     catch (Exception e) { App.Log("ip.net.coffee: " + e.GetBaseException().Message); }
+                }
+                if (dns != null)
+                {
+                    try
+                    {
+                        DnsState d = dns.Result;
+                        // A failed test keeps the last good result for the same exit.
+                        st.Dns = d.Ok || knownDns == null || knownDns.ForIp != ip || !knownDns.Ok ? d : knownDns;
+                        if (d.Ok && (d.Leak || d.FakeIp != true))
+                            App.Log("dns leak test: leak=" + d.Leak + " fakeIp=" + d.FakeIp + " servers=" + string.Join(",", d.Servers.Select(v => v.Country)));
+                    }
+                    catch (Exception e) { App.Log("dns leak test: " + e.GetBaseException().Message); }
                 }
             }
             if (stun != null)
@@ -629,7 +698,7 @@ namespace ClashGuard
             return e;
         }
 
-        static string HttpGet(string url, int timeoutMs)
+        public static string HttpGet(string url, int timeoutMs)
         {
             var req = (HttpWebRequest)WebRequest.Create(url);
             req.Proxy = null; // TUN carries everything; never use the system proxy
@@ -646,7 +715,7 @@ namespace ClashGuard
             }
         }
 
-        static string Short(Exception ex)
+        public static string Short(Exception ex)
         {
             var we = ex as WebException;
             if (we != null)
@@ -725,6 +794,13 @@ namespace ClashGuard
             return x.Trust.ForIp == x.Overseas.Ip ? x.Trust : null;
         }
 
+        /// <summary>The DNS leak test made for the overseas exit in use now.</summary>
+        public static DnsState CurrentDns(ExitState x)
+        {
+            if (x == null || x.Dns == null || x.Overseas == null || !x.Overseas.Ok) return null;
+            return x.Dns.ForIp == x.Overseas.Ip ? x.Dns : null;
+        }
+
         /// <summary>
         /// Why sites may not treat the exit as a home connection (ip-api.com, IPPure and
         /// ip.net.coffee), as one clause; null when none says so.
@@ -766,7 +842,7 @@ namespace ClashGuard
             {
                 v.State = Overall.NotDeployed; v.Severity = Severity.Neutral;
                 v.Headline = "没有开启断网保护";
-                v.Advice = "点「开始部署」，跟着向导一步步做（也可以按 README 发给 AI 部署）。\n恢复到部署前之后想重新开启，也是点「开始部署」。";
+                v.Advice = "点「开始部署」，跟着向导一步步做，大约 10 分钟。\n恢复到部署前之后想重新开启，也是点「开始部署」。";
                 if (leak) v.Advice = "海外网站现在看到的是国内 IP。\n" + v.Advice;
                 return v;
             }
@@ -779,11 +855,11 @@ namespace ClashGuard
                 return v;
             }
             // Unreadable is not the same as open: judge by the other signals instead of alarming.
-            if (!l.FirewallBlock && l.FirewallError == null)
+            if (l.KillSwitchMissing)
             {
                 v.State = Overall.Abnormal; v.Severity = Severity.Bad;
-                v.Headline = "保护异常：防火墙没有处于阻断状态";
-                v.Advice = "自愈任务每分钟会修一次。超过 2 分钟还是这样，打开「断网保护」开关重新部署。";
+                v.Headline = "保护异常：断网保护的过滤规则不在";
+                v.Advice = "自愈任务每分钟会补一次。超过 2 分钟还是这样，把「断网保护」开关关掉再打开（重新部署）。";
                 return v;
             }
             if (leak)
@@ -810,6 +886,15 @@ namespace ClashGuard
                 v.Headline = "检测到泄漏：海外网站走 UDP 看到的是" + (real ? "真实 IP" : "非住宅 IP");
                 v.Advice = "QUIC（HTTP/3）、WebRTC 这类 UDP 流量绕过了住宅。先别登录重要账号。\n" +
                            "打开「管理节点」：配置缺 UDP 防漏规则时会自动补上，点「保存并生效」。补过还这样，导出诊断包发到 GitHub Issues。";
+                return v;
+            }
+            DnsState dns = CurrentDns(x);
+            if (dns != null && dns.Leak)
+            {
+                v.State = Overall.Leak; v.Severity = Severity.Bad;
+                v.Headline = "检测到泄漏：DNS 查询走了国内服务器";
+                v.Advice = "IP 没有漏，但国内的 DNS 服务器能看到你访问了哪些网站，网站也能看出 DNS 在国内。\n" +
+                           "在 Clash Verge 里确认 DNS 覆写是关的，再打开「管理节点」点「保存并生效」；还这样就导出诊断包发到 GitHub Issues。";
                 return v;
             }
             if (!l.ServiceRunning || !l.TunUp)
@@ -848,10 +933,15 @@ namespace ClashGuard
                 v.Severity = Severity.Info;
                 v.Advice += "\n" + concern + "，网站可能也会这样看。用的是住宅就问问服务商，或在「管理节点」换一个；直连（只走跳板）时这很正常（跳板一般是机房 IP）。";
             }
-            if (l.FirewallError != null)
+            if (l.KillSwitchReadError != null)
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n读不到防火墙状态（" + l.FirewallError + "），只能按其他迹象判断。";
+                v.Advice += "\n读不到断网保护规则的状态（" + l.KillSwitchReadError + "），只能按其他迹象判断。";
+            }
+            else if (l.LegacyFirewall && !(l.Wfp != null && l.Wfp.On))
+            {
+                v.Severity = Severity.Info;
+                v.Advice += "\n现在用的还是旧版的防火墙方案。把「断网保护」开关关掉再打开（重新部署），就换成新的 WFP 方案。";
             }
             else if (l.WatchdogFailed)
             {

@@ -96,7 +96,7 @@ namespace ClashGuard
                 case "ss": return Shadowsocks(link.Substring(sep + 3));
                 case "vmess": return Vmess(link.Substring(sep + 3));
                 default:
-                    throw new FormatException("暂不支持 " + scheme + "://（支持 hysteria2、vless、trojan、ss、vmess）。其他协议可以按 README 让 AI 部署");
+                    throw new FormatException("暂不支持 " + scheme + "://（支持 hysteria2、vless、trojan、ss、vmess）。其他协议的节点请在 Clash Verge 里自己添加");
             }
         }
 

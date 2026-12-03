@@ -75,7 +75,7 @@ namespace ClashGuard
             public bool All { get { return Service && Tun && Port && Rules && Egress; } }
         }
 
-        /// <summary>Same checks as AI_DEPLOY.md step 5 (what deploy.ps1's preflight needs).</summary>
+        /// <summary>What deploy.ps1's preflight needs: the service, the TUN, port 7897, rule mode and a working egress.</summary>
         public static Readiness Ready()
         {
             var r = new Readiness();
