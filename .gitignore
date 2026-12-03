@@ -32,3 +32,7 @@ guard.yaml
 app/bin/
 app/obj/
 dist/
+
+# prototypes build output
+proto/*/bin/
+proto/*/obj/

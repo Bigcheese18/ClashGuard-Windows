@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Prototype: a kill switch made of WFP (Windows Filtering Platform) filters instead of
+    Windows Firewall settings. Its filters live in a dynamic WFP session, so they vanish
+    the moment this program exits, is closed or crashes: it can never leave a machine
+    without network. Not part of ClashGuard.exe; built by proto\wfp\build.ps1.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>wfp-proto</AssemblyName>
+    <RootNamespace>WfpProto</RootNamespace>
+    <Version>0.1.0</Version>
+    <Product>ClashGuard WFP prototype</Product>
+    <Deterministic>true</Deterministic>
+    <!-- The WFP structs are laid out for 64-bit; Windows 11 is 64-bit only. -->
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+  </PropertyGroup>
+
+</Project>
