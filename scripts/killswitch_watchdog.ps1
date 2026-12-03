@@ -2,7 +2,7 @@
   ClashGuard watchdog: runs as SYSTEM at startup, every minute (task ClashGuard) and every
   5 minutes (task ClashGuardRepair). Puts the WFP filters back in one transaction when any is
   missing, disabled or different from what this machine needs (a new Clash core path, a TUN
-  address that changed), and re-registers its own tasks.
+  address that changed, the programs in direct-apps.txt), and re-registers its own tasks.
 #>
 param(
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge'
@@ -62,7 +62,12 @@ try {
         (Join-Path $ClashVergeDir 'resources\clash-verge-service.exe'),
         (Join-Path $ClashVergeDir 'clash-verge.exe')
     )
-    $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]$paths, 'Meta')
+    $directFile = Join-Path $guard 'direct-apps.txt'
+    $direct = @()
+    if (Test-Path -LiteralPath $directFile) {
+        $direct = @(Get-Content -LiteralPath $directFile -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    }
+    $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]$paths, 'Meta', [string[]]$direct)
     $diff = [ClashGuardWfp.Guard]::Verify($plan)
     if ($diff) {
         # Last look at the flag: off.ps1 may have started meanwhile.

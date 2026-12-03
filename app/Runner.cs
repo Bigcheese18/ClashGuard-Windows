@@ -40,9 +40,9 @@ namespace ClashGuard
             {
                 Key = "install-profile", Title = "写入 Clash Verge 配置", Script = RepoScript("install_profile.ps1"),
                 Args = "-ProfilePath " + Quote(profilePath),
-                Running = "正在把配置写进 Clash Verge（设为当前配置，打开 TUN 和开机自启）…",
+                Running = "正在把配置写入 Clash Verge（设为当前配置，并开启 TUN 和开机自启）…",
                 Success = "配置已写入 Clash Verge。",
-                Failure = "写入失败，看下面日志里的报错。",
+                Failure = "写入失败，请查看下方日志中的错误信息。",
             };
         }
 
@@ -50,11 +50,11 @@ namespace ClashGuard
         {
             return new ScriptAction
             {
-                Key = "disruptive", Title = "破坏性验收 9-11", Script = RepoScript("disruptive.ps1"),
+                Key = "disruptive", Title = "破坏性验收", Script = RepoScript("disruptive.ps1"),
                 Elevated = true, MustNotInterrupt = true, ParseTests = true,
-                Running = "正在跑验收 9-11：模拟出口挂掉、停代理服务、退出界面。期间会短暂断网，每步自动恢复，大约 2-5 分钟…",
-                Success = "验收 9-11 通过：出口挂掉、服务停掉时都不会漏出真实 IP。",
-                Failure = "有项目没通过。看日志里的 restored= 行：如果网没恢复，按「断网了怎么办」处理。",
+                Running = "正在运行破坏性验收：依次模拟出口失效、代理服务停止、Clash Verge 界面退出。期间会短暂断网，每项结束后自动恢复，约需 2-5 分钟…",
+                Success = "破坏性验收全部通过：出口失效或代理服务停止时，都不会暴露真实 IP。",
+                Failure = "有项目未通过。请查看日志中的 restored= 行；如果网络没有恢复，请按「遇到问题」页的步骤处理。",
             };
         }
 
@@ -64,9 +64,9 @@ namespace ClashGuard
             {
                 Key = "winget-clash-verge", Title = "安装 Clash Verge Rev",
                 Command = "winget install --id ClashVergeRev.ClashVergeRev -e --accept-package-agreements --accept-source-agreements",
-                Running = "正在用 winget 下载安装 Clash Verge Rev（需要能访问 GitHub；可能会弹 UAC）…",
+                Running = "正在通过 winget 下载并安装 Clash Verge Rev（需要能访问 GitHub，可能会弹出管理员确认）…",
                 Success = "Clash Verge Rev 已安装。",
-                Failure = "安装没成功。可以点「打开下载页」手动下载 x64-setup.exe 安装。",
+                Failure = "安装未成功。可以点击「打开下载页」，手动下载 x64-setup.exe 安装。",
             };
         }
 
@@ -76,8 +76,8 @@ namespace ClashGuard
             {
                 Key = "off", Title = "关闭断网保护", Script = Paths.OffScript, Elevated = true, MustNotInterrupt = true,
                 Running = "正在关闭断网保护，删除 ClashGuard 的过滤规则…",
-                Success = "已关闭。ClashGuard 的过滤规则已删除，Clash Verge 照常可用。\n注意：现在代理一挂，程序会直接用真实 IP 上网。点错了的话，点下面的「重新开启保护」。",
-                Failure = "关闭没有完成，看日志里的 FAIL 行。还是断网的话，按「断网了怎么办」处理。",
+                Success = "断网保护已关闭，过滤规则已删除，Clash Verge 可照常使用。\n请注意：此后代理一旦断开，程序会直接使用真实 IP 联网。如果是误操作，请点击下方的「重新开启保护」。",
+                Failure = "关闭未完成，请查看日志中的 FAIL 行。如果仍然无法上网，请按「遇到问题」页的步骤处理。",
             };
         }
 
@@ -88,10 +88,11 @@ namespace ClashGuard
             {
                 Key = "on", Title = "开启断网保护",
                 Script = RepoScript("deploy.ps1"),
-                Args = "-Mode " + mode, Elevated = true, MustNotInterrupt = true, ParseTests = true,
-                Running = "正在开启断网保护（备份 → 写入过滤规则 → 验收 1-8、12），大约 1-2 分钟…",
-                Success = "断网保护已开启，验收全部通过。",
-                Failure = "没有全部成功。看下面标红的项和日志里的 FAIL 行。\n如果只是验收没过，保护本身可能已经开着。",
+                Args = "-Mode " + mode + " -UserAppData " + Quote(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)),
+                Elevated = true, MustNotInterrupt = true, ParseTests = true,
+                Running = "正在开启断网保护（备份 → 浏览器 WebRTC 设置 → 写入过滤规则 → 普通验收），约需 1-2 分钟…",
+                Success = "断网保护已开启，普通验收全部通过。",
+                Failure = "未能全部完成，请查看下方标红的项目和日志中的 FAIL 行。\n如果只是验收未通过，断网保护本身可能已经开启。",
             };
         }
 
@@ -101,8 +102,8 @@ namespace ClashGuard
             {
                 Key = "restore", Title = "恢复到部署前", Script = Paths.RestoreScript, Elevated = true, MustNotInterrupt = true,
                 Running = "正在恢复到部署前的状态…",
-                Success = "已恢复到部署前。ClashGuard 的过滤规则和自愈任务都已移除。",
-                Failure = "恢复没有完成。看日志里的 FAIL 行；断网的话按「断网了怎么办」处理。",
+                Success = "已恢复到部署前的状态，ClashGuard 的过滤规则和自愈任务均已移除。",
+                Failure = "恢复未完成，请查看日志中的 FAIL 行；如果无法上网，请按「遇到问题」页的步骤处理。",
             };
         }
 
@@ -110,12 +111,25 @@ namespace ClashGuard
         {
             return new ScriptAction
             {
-                Key = "acceptance", Title = "运行验收 1-8、12",
+                Key = "acceptance", Title = "普通验收",
                 Script = RepoScript("acceptance.ps1"),
                 Args = "-Mode auto", Elevated = false, ParseTests = true,
-                Running = "正在运行验收 1-8、12（不会断网），大约 30-60 秒…",
-                Success = "验收 1-8、12 全部通过。",
-                Failure = "有验收没通过，看下面标红的项。",
+                Running = "正在运行普通验收（不会断网），约需 30-60 秒…",
+                Success = "普通验收全部通过。",
+                Failure = "有项目未通过，请查看下方标红的项目。",
+            };
+        }
+
+        /// <param name="listFile">one full .exe path per line; empty for none</param>
+        public static ScriptAction DirectApps(string listFile)
+        {
+            return new ScriptAction
+            {
+                Key = "direct", Title = "设置直连程序", Script = RepoScript("direct_apps.ps1"),
+                Args = "-ListFile " + Quote(listFile), Elevated = true, MustNotInterrupt = true,
+                Running = "正在更新直连程序，并重新写入断网保护的过滤规则…",
+                Success = "直连程序已更新。列表中的程序可以绕过代理、使用真实 IP 联网，其他程序仍受断网保护。",
+                Failure = "更新未完成，请查看日志中的 FAIL 行。原有的过滤规则保持不变。",
             };
         }
     }
@@ -134,21 +148,35 @@ namespace ClashGuard
     /// </summary>
     sealed class RunnerForm : Form
     {
+        // Keyed by the scripts' numbers (their logs keep them).
         static readonly Dictionary<int, string> TestNames = new Dictionary<int, string>
         {
-            { 1, "Clash Verge 设置：规则模式、TUN、开机自启、IPv6 关" },
-            { 2, "兜底规则走海外组，出口是住宅（或直连跳板）" },
-            { 3, "国内网站不走代理" },
-            { 4, "多个海外查询源看到同一个海外 IP" },
-            { 5, "DNS 不泄漏（fake-ip、无 AAAA、DoH 走海外）" },
-            { 6, "直接访问 1.1.1.1 也走海外出口" },
-            { 7, "断网保护安装日志没有失败" },
-            { 8, "WFP 过滤规则都在、绕过 TUN 的连接被拦、自愈任务都在" },
-            { 9, "出口挂掉时海外失败、不会绕过代理" },
-            { 10, "停掉代理服务后普通程序被拦" },
-            { 11, "退出 Clash Verge 界面不泄漏" },
-            { 12, "海外 UDP（WebRTC、QUIC）不漏真实 IP" },
+            { 1, "Clash Verge 设置正确（规则模式、TUN、开机自启、关闭 IPv6）" },
+            { 2, "兜底规则指向海外出口组，出口为住宅（或跳板）" },
+            { 3, "国内网站直连，不经过代理" },
+            { 4, "各海外检测源看到同一个出口 IP" },
+            { 5, "DNS 无泄漏（fake-ip、无 AAAA 记录、DoH 经海外出口）" },
+            { 6, "直接访问 IP 地址（1.1.1.1）同样经海外出口" },
+            { 7, "断网保护安装日志中没有失败记录" },
+            { 8, "WFP 过滤规则完整，绕过 TUN 的连接被拦截，自愈任务正常" },
+            { 9, "出口失效时，海外访问失败且不绕过代理" },
+            { 10, "代理服务停止后，普通程序被拦截" },
+            { 11, "退出 Clash Verge 界面后不泄漏" },
+            { 12, "海外 UDP（WebRTC、QUIC）不暴露真实 IP，浏览器 WebRTC 设置到位" },
         };
+
+        /// <summary>The scripts' numbers of 普通验收 (shown as 1-9) and 破坏性验收 (shown as 1-3), in order.</summary>
+        public static readonly int[] QuietTests = { 1, 2, 3, 4, 5, 6, 7, 8, 12 };
+        public static readonly int[] DisruptiveTests = { 9, 10, 11 };
+
+        public static bool IsDisruptive(int n) { return n >= 9 && n <= 11; }
+
+        /// <summary>The number shown for a test: its place in 普通验收 or 破坏性验收.</summary>
+        public static int TestLabel(int n)
+        {
+            int i = Array.IndexOf(IsDisruptive(n) ? DisruptiveTests : QuietTests, n);
+            return i >= 0 ? i + 1 : n;
+        }
 
         public static string TestName(int n)
         {
@@ -197,7 +225,7 @@ namespace ClashGuard
             Text = "ClashGuard · " + action.Title;
             Theme.Window(this);
             StartPosition = FormStartPosition.CenterScreen;
-            // Tall enough for all 12 results above the log; smaller screens get what fits.
+            // Tall enough for all nine results above the log; smaller screens get what fits.
             ClientSize = Ui.Size(720, 900);
             MinimumSize = Ui.Size(520, 420);
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
@@ -216,7 +244,7 @@ namespace ClashGuard
             // body: test results (when the script runs acceptance), then the log
             var body = new Panel { Dock = DockStyle.Fill, Padding = Ui.Pad(16, 14, 16, 4) };
             _testsCard = new Card { Dock = DockStyle.Top, Padding = Ui.Pad(8, 34, 8, 6), Visible = false };
-            _testsTitle = new Label { Text = "验收结果", AutoSize = true, Font = Theme.Strong, Location = new Point(Ui.Px(14), Ui.Px(10)) };
+            _testsTitle = new Label { Text = action.Key == "disruptive" ? "破坏性验收结果" : "普通验收结果", AutoSize = true, Font = Theme.Strong, Location = new Point(Ui.Px(14), Ui.Px(10)) };
             _tests = new EntryList(Ui.Px(400), 4) { Dock = DockStyle.Fill, Margin = Padding.Empty };
             _tests.ItemHeight = Ui.Px(40);
             _tests.Describe = o =>
@@ -226,7 +254,7 @@ namespace ClashGuard
                 if (!TestNames.TryGetValue(t.Number, out name)) name = "";
                 return new EntryRow
                 {
-                    Title = t.Number + ".  " + name, Detail = t.Detail,
+                    Title = TestLabel(t.Number) + ".  " + name, Detail = t.Detail,
                     Badge = t.State == "PASS" ? "通过" : t.State == "FAIL" ? "失败" : "跳过",
                     BadgeMark = t.State == "PASS" ? Mark.Ok : t.State == "FAIL" ? Mark.Fail : Mark.None,
                     Dim = t.State == "SKIP",
@@ -333,7 +361,7 @@ namespace ClashGuard
             if (_running && _action.MustNotInterrupt)
             {
                 e.Cancel = true;
-                Dialog.Show(this, "脚本还在改断网保护的规则，中途停下可能导致断网。请等它跑完。", "ClashGuard",
+                Dialog.Show(this, "脚本正在修改断网保护的规则，中途停止可能导致断网。请等待它运行结束。", "ClashGuard",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -355,7 +383,7 @@ namespace ClashGuard
             bool isCommand = !string.IsNullOrEmpty(_action.Command);
             if (!isCommand && (string.IsNullOrEmpty(_action.Script) || !File.Exists(_action.Script)))
             {
-                Done(null, "找不到脚本：" + (_action.Script ?? "scripts\\ 目录") + "\n请从完整的发布包（含 scripts 文件夹）运行 ClashGuard.exe。", false);
+                Done(null, "找不到脚本：" + (_action.Script ?? "scripts\\ 目录") + "\n请从完整的发布包（包含 scripts 文件夹）中运行 ClashGuard.exe。", false);
                 return;
             }
             _logPath = Path.Combine(Paths.RunsDir, "run-" + _action.Key + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
@@ -398,7 +426,7 @@ namespace ClashGuard
             }
             catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
             {
-                Done(null, "已取消（没有在管理员确认窗口里点「是」）。", false);
+                Done(null, "已取消（没有在管理员确认窗口中选择「是」）。", false);
                 return;
             }
             catch (Exception ex)
@@ -458,7 +486,9 @@ namespace ClashGuard
         {
             _running = false;
             bool ok = code == 0;
-            List<TestResult> tests = _action.ParseTests ? ParseTests(_all.ToString()) : new List<TestResult>();
+            // Only this run's group: acceptance.ps1 also lists the disruptive tests as not run.
+            bool disruptive = _action.Key == "disruptive";
+            List<TestResult> tests = _action.ParseTests ? ParseTests(_all.ToString()).Where(t => IsDisruptive(t.Number) == disruptive).ToList() : new List<TestResult>();
             if (tests.Count > 0) ShowTests(tests);
             string msg = ok ? _action.Success : _action.Failure + "（退出码 " + code + "）";
             if (tests.Count > 0)
@@ -468,7 +498,7 @@ namespace ClashGuard
                 {
                     if (t.State == "PASS") pass++; else if (t.State == "FAIL") fail++; else skip++;
                 }
-                msg += "\n验收：通过 " + pass + " 项，失败 " + fail + " 项，跳过 " + skip + " 项（9-11 是会短暂断网的破坏性验收，需要单独跑）。";
+                msg += "\n" + (disruptive ? "破坏性验收" : "普通验收") + "：通过 " + pass + " 项，失败 " + fail + " 项" + (skip > 0 ? "，跳过 " + skip + " 项" : "") + "。";
             }
             Done(code, msg, ok);
         }
@@ -482,7 +512,7 @@ namespace ClashGuard
             _bar.Stop(Marks.Color(mark));
             _mark.Spin = false;
             _mark.Mark = mark;
-            _title.Text = _action.Title + (ok ? "：完成" : code == null ? "：没有开始" : "：没有全部成功");
+            _title.Text = _action.Title + (ok ? "：完成" : code == null ? "：未开始" : "：未全部成功");
             _status.Text = message;
             _status.ForeColor = ok ? Theme.Text : code == null ? Theme.Muted : Theme.BadText;
             LayoutHeader();
@@ -531,7 +561,7 @@ namespace ClashGuard
                 if (t.State == "PASS") pass++; else if (t.State == "FAIL") fail++;
             }
             _tests.EndUpdate();
-            _testsTitle.Text = "验收结果 · 通过 " + pass + " 项" + (fail > 0 ? "，失败 " + fail + " 项" : "");
+            _testsTitle.Text = (_action.Key == "disruptive" ? "破坏性验收结果" : "普通验收结果") + " · 通过 " + pass + " 项" + (fail > 0 ? "，失败 " + fail + " 项" : "");
             _testsTitle.ForeColor = fail > 0 ? Theme.BadText : Theme.Text;
             _testsCard.Visible = true;
             FitTests();
@@ -567,7 +597,7 @@ namespace ClashGuard
         public static bool Preview;
         public static LastRun Override, OverrideDisruptive;
 
-        /// <summary>The newest run with results of tests 1-8 and 12 (运行验收, or the acceptance inside 开启保护).</summary>
+        /// <summary>The newest run with results of 普通验收 (scripts' 1-8 and 12: 运行验收, or the acceptance inside 开启保护).</summary>
         public static LastRun Read()
         {
             if (Preview) return Override;
@@ -575,7 +605,7 @@ namespace ClashGuard
                 "SUMMARY pass=", ref _cacheKey, ref _cache);
         }
 
-        /// <summary>The newest run of the disruptive tests 9-11 (disruptive.ps1 ends with RESULT lines).</summary>
+        /// <summary>The newest run of 破坏性验收 (scripts' 9-11; disruptive.ps1 ends with RESULT lines).</summary>
         public static LastRun ReadDisruptive()
         {
             if (Preview) return OverrideDisruptive;

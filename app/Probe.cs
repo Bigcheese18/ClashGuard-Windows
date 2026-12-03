@@ -38,6 +38,11 @@ namespace ClashGuard
         public string WatchdogLastLine = "";
         public bool WatchdogFailed;
         public string ChromeWebRtc;    // Chrome's WebRtcIPHandling policy; null when not set
+        public string EdgeWebRtc;      // Edge's WebRtcLocalhostIpHandling policy; null when not set
+        public bool ChromeInstalled, EdgeInstalled;
+        public int FirefoxProfiles;    // this user's Firefox profiles
+        public int FirefoxRelayOnly;   // of them, with relay_only in user.js
+        public List<string> DirectApps = new List<string>(); // programs set to go direct (direct-apps.txt)
 
         /// <summary>The Windows Firewall kill switch of ClashGuard 0.4 and earlier (outbound Block plus its rule group).</summary>
         public bool LegacyFirewall { get { return FirewallBlock && GuardRules > 0; } }
@@ -69,7 +74,7 @@ namespace ClashGuard
                     return "WFP 过滤规则 " + Wfp.Filters + "/" + Wfp.Slots + " 条，开机副本 " + Wfp.BootFilters + " 条";
                 if (LegacyFirewall) return "旧版防火墙方案：出站默认阻断 · 放行规则 " + GuardRules + " 条";
                 if (Wfp != null && Wfp.Known && (Wfp.SubLayer || Wfp.Filters > 0)) return "WFP 过滤规则不全（" + Wfp.Filters + "/" + Wfp.Slots + " 条）";
-                return "没有找到断网保护的过滤规则";
+                return "未找到断网保护的过滤规则";
             }
         }
     }
@@ -312,15 +317,14 @@ namespace ClashGuard
 
             ReadWatchdog(s);
 
-            try
-            {
-                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Google\Chrome"))
-                {
-                    object v = k == null ? null : k.GetValue("WebRtcIPHandling");
-                    s.ChromeWebRtc = v == null ? null : v.ToString();
-                }
-            }
-            catch { }
+            s.ChromeWebRtc = Browsers.Chrome;
+            s.EdgeWebRtc = Browsers.Edge;
+            s.ChromeInstalled = Browsers.Installed("chrome.exe");
+            s.EdgeInstalled = Browsers.Installed("msedge.exe");
+            List<string> ff = Browsers.FirefoxProfiles();
+            s.FirefoxProfiles = ff.Count;
+            s.FirefoxRelayOnly = Browsers.FirefoxRelayOnly(ff);
+            s.DirectApps = DirectApps.Read();
             return s;
         }
 
@@ -809,15 +813,15 @@ namespace ClashGuard
         {
             var why = new List<string>();
             IpType type = CurrentType(x);
-            if (type != null && type.Suspect) why.Add("ip-api.com 认作" + (type.Hosting ? "机房 IP" : "代理 / VPN"));
+            if (type != null && type.Suspect) why.Add("ip-api.com 将其识别为" + (type.Hosting ? "机房 IP" : "代理 / VPN"));
             IpPure pure = CurrentPure(x);
             if (pure != null && pure.Ok && pure.Ip == pure.ForIp)
             {
-                if (!pure.Residential) why.Add("IPPure 认作机房 IP");
+                if (!pure.Residential) why.Add("IPPure 将其识别为机房 IP");
                 if (pure.Risky) why.Add("IPPure 风险系数 " + pure.Score + "（" + pure.ScoreWord + "）");
             }
             IpTrust trust = CurrentTrust(x);
-            if (trust != null && trust.Risky) why.Add("ip.net.coffee 的 Claude 信任评分只有 " + trust.Score + "（" + trust.ScoreWord + "）");
+            if (trust != null && trust.Risky) why.Add("ip.net.coffee 的 Claude 信任评分仅为 " + trust.Score + "（" + trust.ScoreWord + "）");
             return why.Count == 0 ? null : string.Join("，", why);
         }
 
@@ -841,40 +845,40 @@ namespace ClashGuard
             if (!l.Deployed)
             {
                 v.State = Overall.NotDeployed; v.Severity = Severity.Neutral;
-                v.Headline = "没有开启断网保护";
-                v.Advice = "点「开始部署」，跟着向导一步步做，大约 10 分钟。\n恢复到部署前之后想重新开启，也是点「开始部署」。";
-                if (leak) v.Advice = "海外网站现在看到的是国内 IP。\n" + v.Advice;
+                v.Headline = "尚未开启断网保护";
+                v.Advice = "点击「开始部署」，按向导的步骤完成配置，约需 10 分钟。\n恢复到部署前之后如需重新开启，同样点击「开始部署」。";
+                if (leak) v.Advice = "海外网站目前看到的是国内 IP。\n" + v.Advice;
                 return v;
             }
             if (l.OffFlag)
             {
                 v.State = Overall.Off; v.Severity = Severity.Warn;
                 v.Headline = "断网保护已关闭";
-                v.Advice = "现在代理一挂，程序会直接用真实 IP 上网。\n用完记得打开「断网保护」开关。";
-                if (leak) v.Advice = "海外网站现在看到的是国内 IP（真实 IP）。\n" + v.Advice;
+                v.Advice = "此时代理一旦断开，程序会直接使用真实 IP 联网。\n用完后请重新打开「断网保护」开关。";
+                if (leak) v.Advice = "海外网站目前看到的是国内 IP（真实 IP）。\n" + v.Advice;
                 return v;
             }
             // Unreadable is not the same as open: judge by the other signals instead of alarming.
             if (l.KillSwitchMissing)
             {
                 v.State = Overall.Abnormal; v.Severity = Severity.Bad;
-                v.Headline = "保护异常：断网保护的过滤规则不在";
-                v.Advice = "自愈任务每分钟会补一次。超过 2 分钟还是这样，把「断网保护」开关关掉再打开（重新部署）。";
+                v.Headline = "保护异常：断网保护的过滤规则缺失";
+                v.Advice = "自愈任务每分钟检查并补全一次。如果 2 分钟后仍是这样，请关闭再重新开启「断网保护」。";
                 return v;
             }
             if (leak)
             {
                 v.State = Overall.Leak; v.Severity = Severity.Bad;
                 v.Headline = "检测到泄漏：海外网站看到的是国内 IP";
-                v.Advice = "先别登录重要账号。点「导出诊断包」，把诊断包发到 GitHub Issues。";
+                v.Advice = "请暂时不要登录重要账号。点击「导出诊断包」，并将诊断包提交到 GitHub Issues。";
                 return v;
             }
             if (ClaudeLeak(x))
             {
                 v.State = Overall.Leak; v.Severity = Severity.Bad;
                 v.Headline = "检测到泄漏：Claude 看到的是国内 IP";
-                v.Advice = "Claude 的流量没有走住宅出口（其他海外网站正常）。先别登录 Claude。\n" +
-                           "打开「管理节点」点「保存并生效」重新写入规则；还这样就导出诊断包发到 GitHub Issues。";
+                v.Advice = "Claude 的流量没有经过住宅出口（其他海外网站正常）。请暂时不要登录 Claude。\n" +
+                           "打开「管理节点」，点击「保存并生效」重新写入规则；如果仍然如此，请导出诊断包并提交到 GitHub Issues。";
                 return v;
             }
             StunReply udpLeak = UdpLeak(x);
@@ -884,39 +888,39 @@ namespace ClashGuard
                             x.Udp.Domestic.Any(d => d.Mapped == udpLeak.Mapped);
                 v.State = Overall.Leak; v.Severity = Severity.Bad;
                 v.Headline = "检测到泄漏：海外网站走 UDP 看到的是" + (real ? "真实 IP" : "非住宅 IP");
-                v.Advice = "QUIC（HTTP/3）、WebRTC 这类 UDP 流量绕过了住宅。先别登录重要账号。\n" +
-                           "打开「管理节点」：配置缺 UDP 防漏规则时会自动补上，点「保存并生效」。补过还这样，导出诊断包发到 GitHub Issues。";
+                v.Advice = "QUIC（HTTP/3）、WebRTC 等 UDP 流量绕过了住宅出口。请暂时不要登录重要账号。\n" +
+                           "打开「管理节点」：配置缺少 UDP 防泄漏规则时会自动补上，点击「保存并生效」即可。如果补上后仍然如此，请导出诊断包并提交到 GitHub Issues。";
                 return v;
             }
             DnsState dns = CurrentDns(x);
             if (dns != null && dns.Leak)
             {
                 v.State = Overall.Leak; v.Severity = Severity.Bad;
-                v.Headline = "检测到泄漏：DNS 查询走了国内服务器";
-                v.Advice = "IP 没有漏，但国内的 DNS 服务器能看到你访问了哪些网站，网站也能看出 DNS 在国内。\n" +
-                           "在 Clash Verge 里确认 DNS 覆写是关的，再打开「管理节点」点「保存并生效」；还这样就导出诊断包发到 GitHub Issues。";
+                v.Headline = "检测到泄漏：DNS 查询经过了国内服务器";
+                v.Advice = "IP 没有泄漏，但国内的 DNS 服务器能看到你访问了哪些网站，网站也能判断出 DNS 在国内。\n" +
+                           "请在 Clash Verge 中确认「DNS 覆写」已关闭，再打开「管理节点」点击「保存并生效」；如果仍然如此，请导出诊断包并提交到 GitHub Issues。";
                 return v;
             }
             if (!l.ServiceRunning || !l.TunUp)
             {
                 v.State = Overall.TunDown; v.Severity = Severity.Warn;
-                v.Headline = l.ServiceRunning ? "虚拟网卡（TUN）没起来" : "Clash Verge 服务没在运行";
-                v.Advice = "现在所有程序都上不了网，这是保护在起作用，不会漏 IP。\n" +
-                           "打开 Clash Verge → 设置 → 虚拟网卡模式，确认已开启；提示装服务就点「安装服务」。";
+                v.Headline = l.ServiceRunning ? "虚拟网卡（TUN）未连接" : "Clash Verge 服务未运行";
+                v.Advice = "目前所有程序都无法联网，这是断网保护在起作用，不会泄漏 IP。\n" +
+                           "请打开 Clash Verge → 设置 → 虚拟网卡模式，确认已开启；如提示安装服务，点击「安装服务」。";
                 return v;
             }
             if (x != null && x.Domestic != null && x.Overseas != null && !x.Domestic.Ok && !x.Overseas.Ok && overseasFailStreak >= 2)
             {
                 v.State = Overall.AllDown; v.Severity = Severity.Warn;
-                v.Headline = "国内外网站都连不上";
-                v.Advice = "Clash Verge 内核可能卡住了：在 Clash Verge 里重启内核，或退出后重新打开。\n保护仍然开着，不会漏 IP。";
+                v.Headline = "国内外网站均无法连接";
+                v.Advice = "Clash Verge 内核可能已停止响应：请在 Clash Verge 中重启内核，或退出后重新打开。\n断网保护仍在生效，不会泄漏 IP。";
                 return v;
             }
             if (x != null && x.Overseas != null && !x.Overseas.Ok && overseasFailStreak >= 2)
             {
                 v.State = Overall.OverseasDown; v.Severity = Severity.Warn;
-                v.Headline = "海外网站连不上";
-                v.Advice = "跳板节点或住宅代理可能挂了（或住宅已过期）。保护正常，不会漏出真实 IP。\n点「管理节点」换个跳板或住宅，或检查住宅代理。";
+                v.Headline = "海外网站无法连接";
+                v.Advice = "跳板节点或住宅代理可能不可用（或住宅已到期）。断网保护正常，不会泄漏真实 IP。\n请在「管理节点」中更换跳板或住宅，或检查住宅代理的状态。";
                 return v;
             }
 
@@ -931,27 +935,27 @@ namespace ClashGuard
             if (concern != null)
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n" + concern + "，网站可能也会这样看。用的是住宅就问问服务商，或在「管理节点」换一个；直连（只走跳板）时这很正常（跳板一般是机房 IP）。";
+                v.Advice += "\n" + concern + "，网站可能也会这样判断。如果使用的是住宅，请咨询服务商，或在「管理节点」中更换；直连（只经跳板）时这属于正常现象（跳板通常是机房 IP）。";
             }
             if (l.KillSwitchReadError != null)
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n读不到断网保护规则的状态（" + l.KillSwitchReadError + "），只能按其他迹象判断。";
+                v.Advice += "\n无法读取断网保护规则的状态（" + l.KillSwitchReadError + "），目前根据其他检测结果判断。";
             }
             else if (l.LegacyFirewall && !(l.Wfp != null && l.Wfp.On))
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n现在用的还是旧版的防火墙方案。把「断网保护」开关关掉再打开（重新部署），就换成新的 WFP 方案。";
+                v.Advice += "\n当前仍在使用旧版的防火墙方案。关闭再重新开启「断网保护」，即可切换到新的 WFP 方案。";
             }
             else if (l.WatchdogFailed)
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n自愈任务上次报错，详情见诊断包。";
+                v.Advice += "\n自愈任务上次运行出错，详情见诊断包。";
             }
             else if (WatchdogStale(l))
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n自愈任务超过 " + WatchdogStaleMinutes + " 分钟没运行：先运行验收 1-8、12；要重新部署就把「断网保护」开关关掉再打开。";
+                v.Advice += "\n自愈任务已超过 " + WatchdogStaleMinutes + " 分钟未运行：请先运行普通验收；如需重新部署，关闭再重新开启「断网保护」即可。";
             }
             return v;
         }

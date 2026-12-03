@@ -17,7 +17,7 @@
 |---|---|---|
 | 国内流量直连，海外流量只走住宅出口 | 分流规则 | 2、3、4、6 |
 | DNS 查询不暴露（海外域名不经国内 DNS 解析） | DNS | 5 |
-| 浏览器 WebRTC、QUIC 不暴露真实 IP | 海外 UDP 拒绝 + Chrome 策略 + 断网保护 | 12 |
+| 浏览器 WebRTC、QUIC 不暴露真实 IP | 海外 UDP 拒绝 + Chrome / Edge 策略 + Firefox relay_only + 断网保护 | 12 |
 | 出口节点挂了不会自动换成直连 | 分流规则（海外组无 DIRECT） | 9 |
 | 代理内核 / TUN 挂了，普通程序无法用物理网卡上网 | WFP 断网保护 | 8、10 |
 | 断网保护被清掉能自己补回来、开机即生效 | 持久规则 + 开机副本 + 自愈任务 | 8 |
@@ -149,6 +149,7 @@ Windows 防火墙本身也是建立在 Windows 筛选平台（WFP）之上的。
 | 权重 | 规则 | 为什么 |
 |---|---|---|
 | 15 | 放行 Clash 内核与服务（按程序路径） | `verge-mihomo.exe`、服务程序和 Clash Verge 主程序要从物理网卡把代理流量发出去 |
+| 15 | 放行用户设置的直连程序（按程序路径，可选） | ToDesk、Steam 这类需要直接联网的程序。列表在 `C:\Program Files\ClashGuard\direct-apps.txt`（只有管理员能改），由主界面「直连程序」通过 `direct_apps.ps1` 写入；列表为空时没有这几条规则 |
 | 14 | 放行本机回环 | 程序连本机 `7897` 代理端口等 |
 | 13 | 放行 TUN（按 TUN 的本机地址 `198.18.0.1`） | 普通程序经 `Meta` 的流量会进内核再出去。地址在 TUN 出现之前就能设好，TUN 消失后这条自然不再命中 |
 | 12 | 放行 DHCP / DHCPv6 | 不放行就拿不到 IP |
@@ -156,7 +157,7 @@ Windows 防火墙本身也是建立在 Windows 筛选平台（WFP）之上的。
 | 10 | 放行局域网（`10/8`、`172.16/12`、`192.168/16`、`169.254/16`、`100.64/10`） | 打印机、NAS、路由器管理页 |
 | 0 | 拦截其余全部 | — |
 
-这些规则装在 IPv4、IPv6 的“发起连接”（ALE_AUTH_CONNECT）和“接受连接”（ALE_AUTH_RECV_ACCEPT）层上（TUN 和局域网只有 IPv4，DHCP 和 DHCPv6 各管一侧，DNS 只管发起连接），共 22 条，外加 22 条开机副本。于是：TUN 正常时，普通程序的流量走 `Meta`，放行；TUN 挂了，默认路由回落到物理网卡，普通程序从物理网卡发出的连接一条放行都命中不了，被最后一条拦掉。Chrome WebRTC 绑在物理网卡上的 UDP、IPv6 直连也是同样的结果。
+这些规则装在 IPv4、IPv6 的“发起连接”（ALE_AUTH_CONNECT）和“接受连接”（ALE_AUTH_RECV_ACCEPT）层上（TUN 和局域网只有 IPv4，DHCP 和 DHCPv6 各管一侧，DNS 只管发起连接），共 22 条，外加 22 条开机副本；设置了直连程序时，再加 4 条放行规则（四个层各一条，列表里的程序写成多个按程序路径的 OR 条件）和 4 条开机副本。于是：TUN 正常时，普通程序的流量走 `Meta`，放行；TUN 挂了，默认路由回落到物理网卡，普通程序从物理网卡发出的连接一条放行都命中不了，被最后一条拦掉。Chrome WebRTC 绑在物理网卡上的 UDP、IPv6 直连也是同样的结果。
 
 ### 6.3 安装（`killswitch_install.ps1`）
 
@@ -198,13 +199,14 @@ deploy.ps1（管理员）
  │                      修 config.yaml/dns_config.yaml、重启 Clash Verge、等 TUN 和 204；失败则恢复原客户端
  ├─ 1. preflight        Meta Up、服务 Running、7897 监听、204
  ├─ 2. create_clash_guard_backup.ps1
- │                      备份 v2rayN/Clash Verge 配置、防火墙配置、服务、系统代理、Chrome 策略到
+ │                      备份 v2rayN/Clash Verge 配置、防火墙配置、服务、系统代理、Chrome / Edge 策略到
  │                      %USERPROFILE%\clash-guard-backup\deploy-<时间>\，并生成该备份专用的 restore.ps1；
  │                      首次备份路径写入 C:\Program Files\ClashGuard\backup-path.txt
- ├─ 2b. Chrome 策略     HKLM\SOFTWARE\Policies\Google\Chrome\WebRtcIPHandling = disable_non_proxied_udp
+ ├─ 2b. 浏览器 WebRTC   browsers.ps1：Chrome 策略 WebRtcIPHandling、Edge 策略 WebRtcLocalhostIpHandling
+ │                      = disable_non_proxied_udp；当前用户每个 Firefox 配置文件的 user.js 写 relay_only
  ├─ 3. killswitch_install.ps1   见第 6 节
  ├─ 3b. 桌面快捷方式    「ClashGuard 恢复网络」：以管理员身份运行 off.ps1
- └─ 4. acceptance.ps1   验收 1-8、12
+ └─ 4. acceptance.ps1   验收 1-8、12（界面上的普通验收 1-9）
 ```
 
 任何一步失败都会 `exit 1` 并在 `deploy.log` 写 `FAIL:` 原因；断网保护自己的失败会自动撤掉已写入的规则。托盘程序的部署向导和「断网保护」开关调用的都是这同一套脚本。
@@ -242,8 +244,9 @@ deploy.ps1（管理员）
 ## 11. 已知局限
 
 - **局域网放行**：同一局域网里如果有别的设备做代理/网关，程序仍可经它出去。这是为了打印机、NAS 等可用而做的取舍。
-- **WebRTC 策略只写了 Chrome**。Edge、Firefox 没有设策略：它们绑定物理网卡的 UDP 会被断网保护拦掉，走 TUN 去海外 STUN 的 UDP 被规则 ⑧ 拒绝。去国内 STUN 的 UDP 按规则直连，国内 STUN 看到的是真实 IP；网页如果指定国内 STUN 服务器，就能通过这些浏览器的 WebRTC 拿到它。Chrome 有策略，不受影响。
-- **UDP 应用**（ToDesk、Steam、部分游戏）：海外 UDP 被规则 ⑧ 拒绝（住宅不支持 UDP），程序自己直连的 UDP 被断网保护拦；关掉断网保护只恢复后者，海外 UDP 仍然不通。
+- **浏览器 WebRTC**：Chrome、Edge 用机器策略（只发经代理的 UDP），Firefox 没有对应的企业策略，改为在 `user.js` 里设 `media.peerconnection.ice.relay_only`（只经 TURN 中继）。代价是在 Firefox 里，没有配置 TURN 服务器的网页通话可能连不上。设置在部署（或关闭再开启保护）时写入；之后新建的 Firefox 配置文件、其他 Windows 用户的 Firefox，以及其他 Chromium 内核浏览器（如 360、QQ 浏览器）没有这项设置：它们绑定物理网卡的 UDP 仍被断网保护拦掉，去海外 STUN 的 UDP 被规则 ⑧ 拒绝，但网页如果指定国内 STUN 服务器，就能拿到真实 IP。
+- **直连程序**按程序路径放行，绕过代理、使用真实 IP，这正是它的用途；放行后该程序的全部流量都不受断网保护限制。Windows 目录下的程序（svchost、powershell 等会替其他程序联网）、Clash Verge 和 ClashGuard 自己的程序不能加入。程序换了安装位置需要重新添加；通过其他进程联网的程序，那些进程也要分别添加。
+- **UDP 应用**（ToDesk、Steam、部分游戏）：程序经 TUN 去海外的 UDP 被规则 ⑧ 拒绝（住宅不支持 UDP），程序自己直连的 UDP 被断网保护拦。把程序设为直连程序（或关掉断网保护）只恢复后者：它自己绑定物理网卡发出的连接可以通过，经 TUN 的海外 UDP 仍然不通。
 - **管理员级恶意程序**不在防护范围内：拿到管理员权限的程序可以删掉过滤规则。放行内核是按程序路径匹配的，可选的 `harden_paths.ps1` 会收紧 Clash Verge 目录权限，防止普通进程替换被放行的 exe。
 - 原需求里的 `isp.ac` DNS 泄漏 API 已失效（NXDOMAIN），验收 5 改用内核日志证据；端到端的 DNS 泄漏测试由托盘程序做，见 [`acceptance.md`](acceptance.md)。
 

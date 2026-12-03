@@ -43,19 +43,20 @@ ClashGuard 是 Windows 上配合 [Clash Verge Rev](https://github.com/clash-verg
 - 只放行虚拟网卡（TUN）、代理内核、本机回环、局域网和 DHCP，其余出站一律拦截，包括 TUN 以外的 DNS 查询。
 - 规则持久保存，并带有开机副本：从系统启动的第一刻起就生效，不存在开机后的空窗期。
 - 两个以 SYSTEM 身份运行的计划任务每分钟核对一次，规则缺失时自动补回。
+- 可以把 ToDesk、Steam 等需要直接联网的程序设为「直连程序」：按程序路径放行，它们绕过代理、使用真实 IP，其余程序仍受保护。
 - 开关是原子操作；不修改 Windows 防火墙的任何设置。
 
 **防泄漏**
 
 - DNS：系统 DNS 由 Clash 接管（fake-ip），域名交给代理在出口一侧解析；托盘程序每 30 分钟做一次端到端的 DNS 泄漏测试。
-- WebRTC / QUIC：去海外的 UDP 一律拒绝（浏览器会自动改用 TCP），并为 Chrome 设置只经代理发送 UDP 的策略；托盘程序每 5 分钟用 STUN 服务器实测一次。
+- WebRTC / QUIC：去海外的 UDP 一律拒绝（浏览器会自动改用 TCP）；Chrome、Edge 设置只经代理发送 UDP 的策略，Firefox 设置 WebRTC 只经中继服务器；托盘程序每 5 分钟用 STUN 服务器实测一次，概览页逐个显示各浏览器的设置。
 - IPv6：Clash 关闭 IPv6，断网保护同时拦截 IPv6 出站。
 
 **出口监测**
 
 - 实时显示海外网站、Claude、国内网站各自看到的 IP，并以线路图展示「本机 → 虚拟网卡 → 代理出口 → 海外网站」的连通状态。
 - 汇总 IPSuper 安全分、IPPure 纯净度、ip.net.coffee 的 Claude 信任评分，并判断出口是住宅还是机房、原生还是广播 IP。
-- 海外出口 IP 发生变化时弹出提醒；「过去 24 小时」按时间记录保护、断网和泄漏情况。
+- 海外出口 IP 发生变化时弹出提醒；「保护记录」保存最近 30 天，可逐日查看保护、断网和泄漏的时间段。
 
 **节点管理**
 
@@ -64,7 +65,7 @@ ClashGuard 是 Windows 上配合 [Clash Verge Rev](https://github.com/clash-verg
 
 **验收与维护**
 
-- 12 项自动验收：1-8、12 不断网，约 1 分钟；9-11 主动模拟故障，验证出口失效、服务停止时不会泄漏。
+- 自动验收分两组：普通验收 1-9 不断网，约 1 分钟；破坏性验收 1-3 主动模拟故障，验证出口失效、服务停止时不会泄漏。
 - 一键关闭与开启保护、恢复到部署前、桌面「恢复网络」快捷方式、导出脱敏的诊断包、在线检查和安装更新。
 
 ## 工作原理
@@ -89,7 +90,7 @@ ClashGuard 是 Windows 上配合 [Clash Verge Rev](https://github.com/clash-verg
 | 代理或 TUN 失效 | Windows 回落到物理网卡的默认路由，程序用真实 IP 联网 | 断网保护拦截 TUN 以外的全部出站 |
 | 防火墙放行规则 | 远程控制、商店应用等自带的「允许」规则优先于「默认阻止」 | 过滤规则位于最高权重的独立子层，先于 Windows 防火墙判定 |
 | DNS | 查询直接发给运营商的 DNS，暴露访问的网站 | TUN 接管 DNS（fake-ip）；TUN 以外的 53、853 端口被拦截；定期端到端测试 |
-| WebRTC、QUIC（UDP） | 住宅 SOCKS5 只支持 TCP，Mihomo 会把它无法代理的 UDP 改走直连 | 配置中去海外的 UDP 一律拒绝；Chrome 策略只允许经代理的 UDP；定期 STUN 实测 |
+| WebRTC、QUIC（UDP） | 住宅 SOCKS5 只支持 TCP，Mihomo 会把它无法代理的 UDP 改走直连 | 配置中去海外的 UDP 一律拒绝；Chrome、Edge 策略只允许经代理的 UDP，Firefox 只经中继；定期 STUN 实测 |
 | IPv6 | TUN 只接管 IPv4 | 关闭 Clash 的 IPv6，断网保护同时拦截 IPv6 |
 
 完整的设计说明见 [`docs/architecture.md`](docs/architecture.md)。
@@ -132,8 +133,8 @@ ClashGuard 是 Windows 上配合 [Clash Verge Rev](https://github.com/clash-verg
    | 节点信息 | 粘贴跳板分享链接和住宅 SOCKS5 |
    | 写入配置 | 生成分流配置，用 Mihomo 内核校验后写入 Clash Verge |
    | 服务和 TUN | 在 Clash Verge 中安装服务、打开虚拟网卡模式，向导自动检测是否就绪 |
-   | 开启保护 | 备份当前设置，安装断网保护和自愈任务，运行验收 1-8、12 |
-   | 完成 | 可选运行破坏性验收 9-11 |
+   | 开启保护 | 备份当前设置，设置浏览器 WebRTC，安装断网保护和自愈任务，运行普通验收 1-9 |
+   | 完成 | 可选运行破坏性验收 1-3 |
 
    中途关闭向导，下次启动时会从中断的步骤继续。
 
@@ -159,8 +160,8 @@ ClashGuard 常驻系统托盘，盾牌图标的颜色表示当前状态：
 
 | 页面 | 内容 |
 |---|---|
-| 概览 | 当前状态与处理建议、线路图、三项评分、各网站看到的出口，以及断网保护卡片（开关、虚拟网卡、Clash Verge 服务、自愈任务、DNS 与 WebRTC 防泄漏） |
-| 验收 | 运行验收 1-8、12 或 9-11，逐项显示最近一次的结果，并可查看完整日志 |
+| 概览 | 当前状态与处理建议、线路图、三项评分、各网站看到的出口、断网保护卡片（开关、虚拟网卡、Clash Verge 服务、自愈任务、DNS 与各浏览器的 WebRTC 防泄漏）、直连程序，以及最近 30 天的保护记录 |
+| 验收 | 运行普通验收 1-9 或破坏性验收 1-3，逐项显示最近一次的结果，并可查看完整日志 |
 | IP 检测 | 在程序内打开 IPSuper、IPPure、ip.net.coffee 的检测页面 |
 | 管理节点 | 添加或删除跳板、更换住宅出口、测速、切换连接方式 |
 | Clash Verge | 打开 Clash Verge 自身的窗口 |
@@ -170,6 +171,10 @@ ClashGuard 常驻系统托盘，盾牌图标的颜色表示当前状态：
 <p align="center">
   <img src="docs/images/ui-accept.png" alt="验收" width="760">
 </p>
+
+**直连程序**：断网保护会拦截所有绕过代理的连接，ToDesk、Steam 这类需要直接联网的程序因此可能无法使用。在概览的「直连程序」卡片中点击「添加程序…」选择它的 `.exe`，即可单独放行：该程序将绕过代理、使用真实 IP 联网，其他程序仍受保护。放行按程序路径匹配；Windows 自带的程序（如 svchost.exe、powershell.exe）会替很多程序联网，不能设为直连。添加和移除都需要管理员确认，列表在关闭再开启保护、开机和自愈时都会保留。
+
+**保护记录**：概览底部按天显示最近 30 天的状态，点击某一天可查看当天 0 点到 24 点的时间轴，以及运行时长、断网次数、IP 泄漏次数和出口 IP 变化次数。
 
 关闭主窗口后程序继续在托盘运行；右键托盘图标选择「退出 ClashGuard」才会退出。托盘程序以普通权限运行，需要管理员权限的操作会单独请求 UAC。断网保护由系统计划任务维持，即使托盘程序未运行也始终有效。
 
@@ -189,27 +194,27 @@ ClashGuard 常驻系统托盘，盾牌图标的颜色表示当前状态：
 
 - 所有检测请求都经过代理发出，第三方服务只能看到出口 IP，也就是任何网站都能看到的那个地址。
 - ip.net.coffee 的检测页会把它查到的 IP（包括国内 IP）回传给网站；在 ClashGuard 中打开时，这个回传请求会被拦截。
-- 内嵌检测页中的 WebRTC 只允许经中继（TURN）连接，效果与部署时为 Chrome 设置的策略相同。
-- 日志、运行记录和「过去 24 小时」的记录只保存在本机。导出的诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段。
+- 内嵌检测页中的 WebRTC 只允许经中继（TURN）连接，效果与部署时为浏览器做的设置相同。
+- 日志、运行记录和「保护记录」只保存在本机（保留 31 天）。导出的诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段。
 
 ## 验收
 
-验收可以在主界面「验收」页运行，也可以直接运行脚本：`scripts/acceptance.ps1`（1-8、12，普通权限，不断网）和 `scripts/disruptive.ps1`（9-11，管理员权限，会短暂断网并自动恢复）。
+验收分为两组，可以在主界面「验收」页运行，也可以直接运行脚本：普通验收 `scripts/acceptance.ps1`（普通权限，不断网）和破坏性验收 `scripts/disruptive.ps1`（管理员权限，会短暂断网并自动恢复）。脚本和日志沿用 1-12 的编号，下表列出对应关系。
 
-| # | 验证内容 |
-|---|---|
-| 1 | Clash Verge 处于规则模式；TUN、开机自启开启；IPv6 关闭；strict-route、stack=mixed、dns-mode=hijack |
-| 2 | 兜底规则指向海外出口组，组内只有住宅 SOCKS5（或直连方式下的跳板组），没有 DIRECT |
-| 3 | 国内网站直连，显示国内 IP |
-| 4 | 多个海外查询源看到同一个海外出口 IP，且不在中国大陆、香港、澳门 |
-| 5 | DNS 使用 fake-ip、不返回 AAAA 记录，DoH 查询经海外出口 |
-| 6 | 直接访问 1.1.1.1 同样从海外出口发出 |
-| 7 | 断网保护的安装日志没有失败，保护未被关闭 |
-| 8 | WFP 过滤规则及开机副本全部就位；绑定物理网卡、绕过 TUN 的连接被拦截；自愈任务正常 |
-| 12 | 海外 UDP（WebRTC、QUIC）不会以真实 IP 发出；Chrome WebRTC 策略已设置 |
-| 9 | 出口失效时，海外访问失败、国内正常，不会回落直连 |
-| 10 | 停止代理服务（TUN 消失）后，普通程序无法联网 |
-| 11 | 退出 Clash Verge 界面后，服务模式下内核与 TUN 仍在，流量仍经代理 |
+| 界面编号 | 日志编号 | 验证内容 |
+|---|---|---|
+| 普通 1 | 1 | Clash Verge 处于规则模式；TUN、开机自启开启；IPv6 关闭；strict-route、stack=mixed、dns-mode=hijack |
+| 普通 2 | 2 | 兜底规则指向海外出口组，组内只有住宅 SOCKS5（或直连方式下的跳板组），没有 DIRECT |
+| 普通 3 | 3 | 国内网站直连，显示国内 IP |
+| 普通 4 | 4 | 多个海外查询源看到同一个海外出口 IP，且不在中国大陆、香港、澳门 |
+| 普通 5 | 5 | DNS 使用 fake-ip、不返回 AAAA 记录，DoH 查询经海外出口 |
+| 普通 6 | 6 | 直接访问 1.1.1.1 同样从海外出口发出 |
+| 普通 7 | 7 | 断网保护的安装日志没有失败，保护未被关闭 |
+| 普通 8 | 8 | WFP 过滤规则及开机副本全部就位（包括直连程序的放行规则）；绑定物理网卡、绕过 TUN 的连接被拦截；自愈任务正常 |
+| 普通 9 | 12 | 海外 UDP（WebRTC、QUIC）不会以真实 IP 发出；Chrome、Edge 的 WebRTC 策略和 Firefox 的中继设置已就位 |
+| 破坏性 1 | 9 | 出口失效时，海外访问失败、国内正常，不会回落直连 |
+| 破坏性 2 | 10 | 停止代理服务（TUN 消失）后，普通程序无法联网 |
+| 破坏性 3 | 11 | 退出 Clash Verge 界面后，服务模式下内核与 TUN 仍在，流量仍经代理 |
 
 每一项的判定方法见 [`docs/acceptance.md`](docs/acceptance.md)。
 
@@ -238,14 +243,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard
 
 | 位置 | 内容 |
 |---|---|
-| `C:\Program Files\ClashGuard\` | 自愈任务、关闭和恢复所用的脚本（`watchdog.ps1`、`off.ps1`、`restore.ps1`、`acceptance.ps1`、`wfp.cs`），首次备份的位置记录 `backup-path.txt`，以及各项日志 |
-| Windows 筛选平台 | ClashGuard 子层和其中的 22 条持久过滤规则，另有 22 条开机副本 |
+| `C:\Program Files\ClashGuard\` | 自愈任务、关闭和恢复所用的脚本（`watchdog.ps1`、`off.ps1`、`restore.ps1`、`acceptance.ps1`、`wfp.cs`），首次备份的位置记录 `backup-path.txt`，直连程序列表 `direct-apps.txt`，以及各项日志 |
+| Windows 筛选平台 | ClashGuard 子层和其中的 22 条持久过滤规则，另有 22 条开机副本；设置了直连程序时再加 4 条放行规则及其开机副本 |
 | 计划任务 | `ClashGuard`（每分钟）、`ClashGuardRepair`（每 5 分钟及开机时），以 SYSTEM 身份运行 |
 | Clash Verge | 配置 `guard` 设为当前；TUN、服务模式、开机自启开启；DNS 覆写、IPv6 关闭 |
-| 注册表 | Chrome 策略 `WebRtcIPHandling`；Clash Verge 与 ClashGuard 的开机自启 |
+| 注册表 | Chrome 策略 `WebRtcIPHandling`、Edge 策略 `WebRtcLocalhostIpHandling`；Clash Verge 与 ClashGuard 的开机自启 |
+| Firefox | 每个配置文件的 `user.js` 末尾加一段 `media.peerconnection.ice.relay_only`（以 ClashGuard 注释标记，保留文件中原有的内容） |
 | 桌面 | 「ClashGuard 恢复网络」快捷方式 |
 | `%USERPROFILE%\clash-guard-backup\` | 部署前的完整备份，以及该备份专用的 `restore.ps1` |
-| `%APPDATA%\ClashGuard\` | 托盘程序的日志、验收与操作记录、「过去 24 小时」记录 |
+| `%APPDATA%\ClashGuard\` | 托盘程序的日志、验收与操作记录、保护记录（最近 31 天） |
 
 ClashGuard 不修改 Windows 防火墙。0.4 及更早的版本使用 Windows 防火墙实现断网保护；在 0.5 中关闭再重新开启保护，旧版改动的防火墙设置会被还原，并换用 WFP 方案。
 
@@ -276,12 +282,14 @@ ClashGuard-Windows/
 | [`docs/architecture.md`](docs/architecture.md) | 设计说明：流量路径、分流与 DNS、断网保护、自愈、验收依据 |
 | [`docs/INSTALL.md`](docs/INSTALL.md) | 不使用托盘程序的半自动安装步骤 |
 | [`docs/manual.md`](docs/manual.md) | 手动操作、添加跳板与更换住宅 |
-| [`docs/acceptance.md`](docs/acceptance.md) | 12 项验收与 DNS 泄漏检测的判定方法 |
+| [`docs/acceptance.md`](docs/acceptance.md) | 普通验收、破坏性验收与 DNS 泄漏检测的判定方法 |
 | [`docs/emergency.md`](docs/emergency.md) | 断网急救 |
 
 ## 已知限制
 
-- 断网保护会阻止程序绕过代理直接联网：ToDesk、Steam 等依赖直连的应用可能无法使用，关闭保护即可恢复。
+- 断网保护会阻止程序绕过代理直接联网：ToDesk、Steam 等依赖直连的应用可能无法使用。可以把它们设为直连程序（使用真实 IP），或临时关闭保护。
+- 直连程序按路径放行：程序更新后换了安装位置，需要重新添加。程序如果通过其他进程（例如单独的更新程序或服务）联网，那些进程也要分别添加。
+- Firefox 的 WebRTC 设置为只经中继服务器：没有配置 TURN 服务器的网页视频通话在 Firefox 中可能无法建立连接；Chrome 和 Edge 不受影响。
 - 住宅代理只支持 TCP，去海外的 UDP 一律拒绝：海外游戏、语音和视频通话等必须使用 UDP 的功能不可用（浏览器会自动改用 TCP，国内 UDP 不受影响）。
 - 程序没有代码签名，首次运行可能出现 SmartScreen 提示。
 - 内嵌的 IP 检测页面需要 WebView2 运行库；缺少时只有这几个页面无法显示。

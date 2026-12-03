@@ -192,7 +192,7 @@ if ($legacy) {
 
 # 3c. Only now remove the guard rules and helper scripts.
 Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1', 'wfp.cs') {
+foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1', 'wfp.cs', 'direct-apps.txt') {
     $p = Join-Path $guardDir $f
     if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
 }
@@ -275,9 +275,11 @@ if (Test-Path -LiteralPath $binCfg) {
 }
 }
 
-# 8. Restore the Chrome WebRTC policy.
+# 8. Keep the Chrome and Edge WebRTC policies (no UDP outside the proxy).
 New-Item -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Force | Out-Null
 Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name 'WebRtcIPHandling' -Value 'disable_non_proxied_udp'
+New-Item -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Force | Out-Null
+Set-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name 'WebRtcLocalhostIpHandling' -Value 'disable_non_proxied_udp' -Type String
 
 # 9. System proxy OFF and clear stale values before starting v2rayN.
 $is = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'

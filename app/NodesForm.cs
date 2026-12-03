@@ -600,7 +600,7 @@ namespace ClashGuard
             if (_ed != null)
             {
                 _lbInfo.Text = _ed.Problem != null
-                    ? "这个配置没法在这里改：" + _ed.Problem + "\n（" + Path.GetFileName(_path) + "）"
+                    ? "此配置无法在这里修改：" + _ed.Problem + "\n（" + Path.GetFileName(_path) + "）"
                     : "配置文件 " + Path.GetFileName(_path) + " · " +
                       (_ed.NoResidential ? "直连（本机 → 节点 → 网站，还没有住宅）" : _directView ? "直连（本机 → 节点 → 网站）" :
                        _ed.Chain ? "链式代理（本机 → 跳板 → 住宅）" : "只用住宅（本机 → 住宅，没有跳板）") +
@@ -1018,11 +1018,11 @@ namespace ClashGuard
                 }
                 if (stale.Count > 0)
                 {
-                    OnUi(() => Status("已切换。Clash Verge 还记着原来那个，正在让它忘掉（会重启一下 Clash Verge，断网保护不受影响）…"));
+                    OnUi(() => Status("已切换。Clash Verge 仍记录着原来的选择，正在清除（会重启 Clash Verge，断网保护不受影响）…"));
                     int forgot = 0;
                     string rerr = Verge.Restart(() => { foreach (var p in stale) if (Verge.ForgetRecordedSelection(p.Key)) forgot++; }, m => OnUi(() => Status(m)));
                     if (rerr != null) note = "\n" + rerr;
-                    else if (forgot < stale.Count) note = "\n注意：没能改 Clash Verge 的记录，" + Redo(stale);
+                    else if (forgot < stale.Count) note = "\n注意：未能修改 Clash Verge 的记录，" + Redo(stale);
                     // The core may have restarted with Clash Verge: wait for it and make sure the choices held.
                     var sw = Stopwatch.StartNew();
                     string now2 = null;
@@ -1045,7 +1045,7 @@ namespace ClashGuard
                     ? "海外出口：" + xs.Overseas.Country + " " + xs.Overseas.Ip + (Probe.IsLeak(xs) ? "  ✗ 看起来是国内 IP，请检查！" : "")
                     : unreachable;
                 string msg = done + ip +
-                    (closed > 0 ? "\n旧连接已断开，网页刷新一下就走新线路。" : "") + note;
+                    (closed > 0 ? "\n旧连接已断开，刷新网页即可使用新线路。" : "") + note;
                 OnUi(() =>
                 {
                     _switchJumpAfterSave = _switchExitAfterSave = null;
@@ -1173,7 +1173,7 @@ namespace ClashGuard
             if (_ed.ChangedOnDisk())
             {
                 Dialog.Show(this,
-                    "配置文件刚刚被别的程序改过（比如在 Clash Verge 里编辑过）。\n为了不把那些改动覆盖掉，这次没有保存。\n\n点「撤销改动」重新读取配置，再改一次。",
+                    "配置文件刚刚被其他程序修改过（例如在 Clash Verge 中编辑过）。\n为避免覆盖这些修改，本次没有保存。\n\n请点击「撤销改动」重新读取配置，然后再修改一次。",
                     "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -1294,7 +1294,7 @@ namespace ClashGuard
                 if (switchJump != null)
                 {
                     string serr = Verge.Select(jumpGroup, switchJump);
-                    if (serr != null) sb.Append("\n没能切到" + JumpLabel(switchJump) + "：" + serr);
+                    if (serr != null) sb.Append("\n未能切换到" + JumpLabel(switchJump) + "：" + serr);
                     else
                     {
                         App.Log("nodes: jump switched after save");
@@ -1313,7 +1313,7 @@ namespace ClashGuard
                 if (switchExit != null)
                 {
                     string serr = Verge.Select(exitGroup, switchExit);
-                    if (serr != null) sb.Append("\n没能切到" + switchExitLabel + "：" + serr);
+                    if (serr != null) sb.Append("\n未能切换到" + switchExitLabel + "：" + serr);
                     else
                     {
                         App.Log("nodes: exit switched after save");
@@ -1397,7 +1397,7 @@ namespace ClashGuard
                 ? "Clash Verge 在 " + WaitSeconds + " 秒内没有加载新配置。"
                 : "新配置已加载，但 " + WaitSeconds + " 秒内外网一直不通（" + o.Detail + "）。";
             DialogResult r = Dialog.Show(this,
-                what + "\n断网保护一直开着，不会漏出真实 IP，只是现在海外网站可能打不开。\n\n要恢复成修改前的配置吗？（推荐）",
+                what + "\n断网保护始终开启，不会泄漏真实 IP，但目前海外网站可能无法访问。\n\n是否恢复为修改前的配置？（推荐）",
                 "ClashGuard", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1,
                 "恢复修改前的配置", "保留现在的");
             if (r != DialogResult.Yes)

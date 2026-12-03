@@ -29,14 +29,16 @@ namespace ClashGuard
     }
 
     /// <summary>
-    /// What the protection did over the last days, for 过去 24 小时 on the overview: a line in
+    /// What the protection did over the last days, for 保护记录 on the overview: a line in
     /// history.log (data folder) each time the state changes, when an exit IP changes, and when
-    /// ClashGuard starts, exits or the PC sleeps. Kept 8 days. No IPs and no node names: the state,
-    /// and for an exit change whether it was switched in 管理节点.
+    /// ClashGuard starts, exits or the PC sleeps. Kept 31 days (the overview shows 30). No IPs and
+    /// no node names: the state, and for an exit change whether it was switched in 管理节点.
     /// </summary>
     static class History
     {
         public const string Ok = "ok", Cut = "cut", Leak = "leak", Warn = "warn", Off = "off", Gap = "gap";
+        /// <summary>Days of history.log kept: one more than the overview shows, for the state the first day starts in.</summary>
+        public const int KeepDays = HistoryView.Days + 1;
         static readonly object Lock = new object();
         static List<HistoryEvent> _events;
         static string _state; // the last state written since the last start / stop / sleep
@@ -103,7 +105,7 @@ namespace ClashGuard
         {
             if (_events != null) return;
             _events = new List<HistoryEvent>();
-            DateTime keep = DateTime.Now.AddDays(-8);
+            DateTime keep = DateTime.Now.Date.AddDays(-KeepDays);
             int dropped = 0;
             try
             {
@@ -181,11 +183,11 @@ namespace ClashGuard
             switch (kind)
             {
                 case Ok: return "保护中";
-                case Cut: return "断网（保护起作用，没有漏 IP）";
-                case Leak: return "漏 IP：海外网站看到了国内 IP";
+                case Cut: return "断网（保护生效，未泄漏 IP）";
+                case Leak: return "IP 泄漏：海外网站看到了国内 IP";
                 case Warn: return "保护不完整";
-                case Off: return "断网保护关着";
-                default: return "ClashGuard 没运行，或电脑在睡眠";
+                case Off: return "断网保护已关闭";
+                default: return "ClashGuard 未运行，或电脑处于睡眠状态";
             }
         }
 
@@ -203,121 +205,260 @@ namespace ClashGuard
         }
     }
 
+    /// <summary>What one day looked like: its stretches, and the figures the overview shows for it.</summary>
+    sealed class HistoryDay
+    {
+        public DateTime From, To;  // midnight to midnight (to now for today)
+        public List<HistorySpan> Spans = new List<HistorySpan>();
+        public List<HistoryEvent> Exits = new List<HistoryEvent>();
+
+        public TimeSpan Sum(Func<HistorySpan, bool> which) { return TimeSpan.FromSeconds(Spans.Where(which).Sum(s => s.Length.TotalSeconds)); }
+        public TimeSpan Running { get { return Sum(s => s.Kind != History.Gap); } }
+        public TimeSpan Ok { get { return Sum(s => s.Kind == History.Ok); } }
+        /// <summary>Cuts of 20 seconds or more (shorter ones are a check catching up).</summary>
+        public List<HistorySpan> Cuts { get { return Spans.Where(s => s.Kind == History.Cut && s.Length.TotalSeconds >= 20).ToList(); } }
+        public int Leaks { get { return Spans.Count(s => s.Kind == History.Leak); } }
+        public bool Warned { get { return Spans.Any(s => s.Kind == History.Warn); } }
+        public bool Any { get { return Spans.Any(s => s.Kind != History.Gap); } }
+        public int Switched { get { return Exits.Count(x => x.Arg == "switched"); } }
+        public int Changed { get { return Exits.Count - Switched; } }
+
+        /// <summary>The day's color in the strip: the worst that happened, gray when nothing was recorded.</summary>
+        public Color Color
+        {
+            get
+            {
+                if (!Any) return Theme.Hover;
+                if (Leaks > 0) return History.ColorOf(History.Leak);
+                if (Warned) return History.ColorOf(History.Warn);
+                if (Cuts.Count > 0) return History.ColorOf(History.Cut);
+                if (Ok.TotalSeconds <= 0) return History.ColorOf(History.Off);
+                return History.ColorOf(History.Ok);
+            }
+        }
+    }
+
     /// <summary>
-    /// 过去 24 小时: the timeline as one bar colored by state, the hours under it, and four
-    /// figures (time protected, cuts, leaks, exit IP changes). Hovering the bar names the stretch.
+    /// 保护记录: the last 30 days as a strip of days colored by the worst that happened, the day
+    /// picked in it (today at first) as a bar from 00:00 to 24:00 colored by state, and that day's
+    /// four figures (time protected, cuts, leaks, exit IP changes). Hovering names a day or a stretch.
     /// </summary>
     sealed class HistoryView : Painted
     {
-        const int Hours = 24;
-        List<HistorySpan> _spans = new List<HistorySpan>();
-        List<HistoryEvent> _exits = new List<HistoryEvent>();
-        DateTime _from, _to;
+        public const int Days = 30;
+        readonly HistoryDay[] _days = new HistoryDay[Days];
+        int _sel = Days - 1;      // the day shown below the strip (the last is today)
+        int _hotDay = -1;
+        HistorySpan _hotSpan;
+        DateTime _now;
         readonly ToolTip _tip = new ToolTip { InitialDelay = 200, ReshowDelay = 100 };
-        HistorySpan _hot;
 
         public HistoryView(int width)
         {
             Theme.Tips(_tip);
             Width = width;
-            Refresh24();
+            Cursor = Cursors.Default;
+            RefreshDays();
         }
 
+        static int SmallH { get { return TextRenderer.MeasureText("0", Theme.Small).Height; } }
+        int Gap { get { return Width >= Ui.Px(700) ? Ui.Px(4) : Ui.Px(2); } }
+        int StripH { get { return Ui.Px(30); } }
+        int TitleTop { get { return StripH + Ui.Px(6) + SmallH + Ui.Px(18); } }
+        int TitleH { get { return TextRenderer.MeasureText("中", Theme.Strong).Height; } }
+        int BarTop { get { return TitleTop + TitleH + Ui.Px(10); } }
         int BarH { get { return Ui.Px(20); } }
         int Per { get { return Width >= Ui.Px(820) ? 4 : 2; } }
-        int StatH { get { return TextRenderer.MeasureText("中", Theme.H2).Height + TextRenderer.MeasureText("中", Theme.Small).Height + Ui.Px(2); } }
-        int StatsTop { get { return BarH + Ui.Px(6) + TextRenderer.MeasureText("0", Theme.Small).Height + Ui.Px(18); } }
+        int StatH { get { return TextRenderer.MeasureText("中", Theme.H2).Height + SmallH + Ui.Px(2); } }
+        int StatsTop { get { return BarTop + BarH + Ui.Px(6) + SmallH + Ui.Px(18); } }
 
         /// <summary>Reads the history again (the overview calls it with every render).</summary>
-        public void Refresh24()
+        public void RefreshDays()
         {
-            _to = DateTime.Now;
-            _from = _to.AddHours(-Hours);
-            _spans = History.Spans(_from, _to, out _exits);
+            _now = DateTime.Now;
+            DateTime today = _now.Date;
+            for (int i = 0; i < Days; i++)
+            {
+                DateTime from = today.AddDays(i - (Days - 1));
+                DateTime to = i == Days - 1 ? _now : from.AddDays(1);
+                var d = new HistoryDay { From = from, To = to };
+                d.Spans = History.Spans(from, to, out d.Exits);
+                _days[i] = d;
+            }
             int rows = (4 + Per - 1) / Per;
             int h = StatsTop + rows * StatH + (rows - 1) * Ui.Px(12);
             if (Height != h) Height = h;
             Invalidate();
         }
 
-        float X(DateTime t) { return (float)((t - _from).TotalSeconds / (_to - _from).TotalSeconds) * Width; }
+        /// <summary>The 30 days together: for the line next to the picked day.</summary>
+        string Summary()
+        {
+            TimeSpan running = TimeSpan.Zero, ok = TimeSpan.Zero;
+            int cuts = 0, leaks = 0, changed = 0;
+            foreach (HistoryDay d in _days)
+            {
+                running += d.Running;
+                ok += d.Ok;
+                cuts += d.Cuts.Count;
+                leaks += d.Leaks;
+                changed += d.Changed;
+            }
+            if (running.TotalSeconds <= 0) return "近 30 天：暂无记录";
+            return "近 30 天：保护正常 " + Percent(ok, running) + " · 断网 " + cuts + " 次 · IP 泄漏 " + leaks + " 次 · 出口 IP 变化 " + changed + " 次";
+        }
+
+        RectangleF Cell(int i)
+        {
+            float w = (Width - Gap * (Days - 1)) / (float)Days;
+            return new RectangleF(i * (w + Gap), 0, w, StripH);
+        }
+
+        float X(HistoryDay d, DateTime t)
+        {
+            // the whole day across the bar, today too (its rest is empty)
+            return (float)((t - d.From).TotalSeconds / 86400.0) * Width;
+        }
+
+        static string DayName(DateTime d)
+        {
+            string[] w = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
+            return d.Month + " 月 " + d.Day + " 日 " + w[(int)d.DayOfWeek];
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             ClearBack(g);
-            var bar = new Rectangle(0, 0, Width, BarH);
-            // the bar: the track, then each stretch (at least 2 px, so a short cut still shows)
             SmoothingMode old = g.SmoothingMode;
+            const TextFormatFlags one = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            var huge = new Size(int.MaxValue, int.MaxValue);
+
+            // the strip: one cell per day, the picked one ringed
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (GraphicsPath clip = Theme.Round(new RectangleF(0, 0, Width, BarH), Ui.Px(Theme.RadiusSm)))
+            for (int i = 0; i < Days; i++)
+            {
+                RectangleF r = Cell(i);
+                Color c = _days[i].Color;
+                if (i == _hotDay && i != _sel) c = Theme.Mix(c, Theme.Text, 0.2f);
+                using (GraphicsPath p = Theme.Round(r, Ui.Px(Theme.RadiusSm)))
+                using (var b = new SolidBrush(c))
+                    g.FillPath(b, p);
+                if (i == _sel)
+                {
+                    float o = Ui.Px(2);
+                    using (GraphicsPath p = Theme.Round(new RectangleF(r.X - o / 2, r.Y - o / 2, r.Width + o, r.Height + o), Ui.Px(Theme.RadiusSm) + o / 2))
+                    using (var pen = new Pen(Theme.Text, o))
+                        g.DrawPath(pen, p);
+                }
+            }
+            g.SmoothingMode = old;
+
+            // dates under the strip: every seventh day back from today, and 今天
+            int ty = StripH + Ui.Px(6);
+            Size todayS = TextRenderer.MeasureText("今天", Theme.Small, huge, one);
+            RectangleF last = Cell(Days - 1);
+            int todayX = (int)Math.Min(Width - todayS.Width, last.X + last.Width / 2 - todayS.Width / 2f);
+            TextRenderer.DrawText(g, "今天", Theme.Small, new Point(todayX, ty), _sel == Days - 1 ? Theme.Text : Theme.Muted, one);
+            for (int i = Days - 1 - 7; i >= 0; i -= 7)
+            {
+                RectangleF r = Cell(i);
+                string label = _days[i].From.ToString("MM-dd");
+                Size ls = TextRenderer.MeasureText(label, Theme.Small, huge, one);
+                int lx = (int)(r.X + r.Width / 2 - ls.Width / 2f);
+                if (lx < 0) lx = 0;
+                if (lx + ls.Width > todayX - Ui.Px(8)) continue;
+                TextRenderer.DrawText(g, label, Theme.Small, new Point(lx, ty), i == _sel ? Theme.Text : Theme.Faint, one);
+            }
+
+            // the picked day: its name, and the 30 days in one line on the right
+            HistoryDay d = _days[_sel];
+            string title = DayName(d.From) + (_sel == Days - 1 ? " · 今天" : _sel == Days - 2 ? " · 昨天" : "");
+            Size ts = TextRenderer.MeasureText(title, Theme.Strong, huge, one);
+            TextRenderer.DrawText(g, title, Theme.Strong, new Point(0, TitleTop), Theme.Text, one);
+            string sum = Summary();
+            int sw = Width - ts.Width - Ui.Px(24);
+            if (sw > Ui.Px(120))
+            {
+                Size ss = TextRenderer.MeasureText(sum, Theme.Small, huge, one);
+                int sy = TitleTop + (TitleH - ss.Height) / 2;
+                TextRenderer.DrawText(g, sum, Theme.Small, new Rectangle(Width - Math.Min(ss.Width, sw), sy, Math.Min(ss.Width, sw), ss.Height), Theme.Muted, one | TextFormatFlags.EndEllipsis);
+            }
+
+            // its bar, 00:00 to 24:00: the track, then each stretch (at least 2 px, so a short cut still shows)
+            var bar = new RectangleF(0, BarTop, Width, BarH);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (GraphicsPath clip = Theme.Round(bar, Ui.Px(Theme.RadiusSm)))
             {
                 using (var b = new SolidBrush(Theme.Hover)) g.FillPath(b, clip);
                 Region was = g.Clip;
                 g.SetClip(clip, CombineMode.Intersect);
                 g.SmoothingMode = SmoothingMode.None;
-                foreach (HistorySpan s in _spans)
+                foreach (HistorySpan s in d.Spans)
                 {
                     if (s.Kind == History.Gap) continue;
-                    float x0 = X(s.From), x1 = Math.Max(X(s.To), x0 + Ui.Px(2));
-                    Color c = s == _hot ? Theme.Mix(History.ColorOf(s.Kind), Theme.Text, 0.25f) : History.ColorOf(s.Kind);
-                    using (var b = new SolidBrush(c)) g.FillRectangle(b, x0, 0, x1 - x0, BarH);
+                    float x0 = X(d, s.From), x1 = Math.Max(X(d, s.To), x0 + Ui.Px(2));
+                    Color c = s == _hotSpan ? Theme.Mix(History.ColorOf(s.Kind), Theme.Text, 0.25f) : History.ColorOf(s.Kind);
+                    using (var b = new SolidBrush(c)) g.FillRectangle(b, x0, BarTop, x1 - x0, BarH);
+                }
+                // hours: a notch every six
+                for (int hr = 6; hr < 24; hr += 6)
+                {
+                    float x = Width * hr / 24f;
+                    using (var pen = new Pen(Theme.Bg)) g.DrawLine(pen, x, BarTop, x, BarTop + BarH);
                 }
                 g.Clip = was;
             }
             g.SmoothingMode = old;
 
-            // hours under the bar: every six hours, and 现在 at the right end
-            const TextFormatFlags one = TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
-            int ty = BarH + Ui.Px(6);
-            Size now = TextRenderer.MeasureText("现在", Theme.Small, new Size(int.MaxValue, int.MaxValue), one);
-            TextRenderer.DrawText(g, "现在", Theme.Small, new Point(Width - now.Width, ty), Theme.Muted, one);
-            DateTime tick = new DateTime(_from.Year, _from.Month, _from.Day, _from.Hour, 0, 0).AddHours(1);
-            while (tick.Hour % 6 != 0) tick = tick.AddHours(1);
-            for (; tick < _to; tick = tick.AddHours(6))
+            // hours under the bar; today: 现在 where the record ends
+            int hy = BarTop + BarH + Ui.Px(6);
+            var marks = new List<KeyValuePair<float, string>>();
+            for (int hr = 0; hr <= 24; hr += 6) marks.Add(new KeyValuePair<float, string>(Width * hr / 24f, hr.ToString("00") + ":00"));
+            float nowX = -1;
+            if (_sel == Days - 1)
             {
-                float x = X(tick);
-                string label = tick.ToString("HH:mm");
-                Size ls = TextRenderer.MeasureText(label, Theme.Small, new Size(int.MaxValue, int.MaxValue), one);
-                int lx = (int)(x - ls.Width / 2f);
-                if (lx < 0 || lx + ls.Width > Width - now.Width - Ui.Px(8)) continue;
-                using (var pen = new Pen(Theme.Bg)) g.DrawLine(pen, x, 0, x, BarH); // a notch in the bar
-                TextRenderer.DrawText(g, label, Theme.Small, new Point(lx, ty), Theme.Faint, one);
+                nowX = X(d, _now);
+                using (var pen = new Pen(Theme.Text, Ui.Px(2))) g.DrawLine(pen, nowX, BarTop - Ui.Px(3), nowX, BarTop + BarH + Ui.Px(3));
             }
+            Size nowS = TextRenderer.MeasureText("现在", Theme.Small, huge, one);
+            int nowL = nowX < 0 ? -1 : (int)Math.Max(0, Math.Min(Width - nowS.Width, nowX - nowS.Width / 2f));
+            foreach (KeyValuePair<float, string> m in marks)
+            {
+                Size ls = TextRenderer.MeasureText(m.Value, Theme.Small, huge, one);
+                int lx = (int)Math.Max(0, Math.Min(Width - ls.Width, m.Key - ls.Width / 2f));
+                if (nowL >= 0 && lx < nowL + nowS.Width + Ui.Px(6) && lx + ls.Width + Ui.Px(6) > nowL) continue;
+                TextRenderer.DrawText(g, m.Value, Theme.Small, new Point(lx, hy), Theme.Faint, one);
+            }
+            if (nowL >= 0) TextRenderer.DrawText(g, "现在", Theme.Small, new Point(nowL, hy), Theme.Muted, one);
 
-            // the figures
-            bool any = _spans.Any(s => s.Kind != History.Gap);
-            TimeSpan running = Sum(s => s.Kind != History.Gap), ok = Sum(s => s.Kind == History.Ok);
-            List<HistorySpan> cuts = _spans.Where(s => s.Kind == History.Cut && s.Length.TotalSeconds >= 20).ToList();
-            int leaks = _spans.Count(s => s.Kind == History.Leak);
-            int switched = _exits.Count(x => x.Arg == "switched"), changed = _exits.Count - switched;
+            // the day's figures
+            TimeSpan running = d.Running, ok = d.Ok;
+            List<HistorySpan> cuts = d.Cuts;
+            int leaks = d.Leaks, switched = d.Switched, changed = d.Changed;
+            bool any = d.Any;
             var stats = new List<Tuple<Color, string, string>>
             {
-                Tuple.Create(Theme.Accent, !any ? "—" : Percent(ok, running), !any ? "刚开始记录" : "运行的 " + History.Duration(running) + "里保护正常"),
-                Tuple.Create(cuts.Count > 0 ? Theme.Warn : Theme.Accent, cuts.Count + " 次断网",
-                    cuts.Count > 0 ? "最长 " + History.Duration(cuts.Max(c => c.Length)) + "，没有漏 IP" : "代理一直通着"),
-                Tuple.Create(leaks > 0 ? Theme.Bad : Theme.Accent, leaks + " 次漏 IP", leaks > 0 ? "海外网站看到过国内 IP" : "海外网站没看到过国内 IP"),
-                Tuple.Create(changed > 0 ? Theme.Info : Theme.Accent, changed + " 次出口 IP 变化",
-                    changed > 0 ? "不是你切换的" + (switched > 0 ? "；你切换了 " + switched + " 次" : "")
-                                : switched > 0 ? "你在管理节点切换了 " + switched + " 次" : "出口 IP 没变过"),
+                Tuple.Create(any ? Theme.Accent : Theme.Faint, !any ? "—" : Percent(ok, running), !any ? "这一天没有记录" : "运行 " + History.Duration(running) + "，期间保护正常"),
+                Tuple.Create(cuts.Count > 0 ? Theme.Warn : any ? Theme.Accent : Theme.Faint, cuts.Count + " 次断网",
+                    cuts.Count > 0 ? "最长 " + History.Duration(cuts.Max(c => c.Length)) + "，未泄漏 IP" : any ? "代理始终可用" : "—"),
+                Tuple.Create(leaks > 0 ? Theme.Bad : any ? Theme.Accent : Theme.Faint, leaks + " 次 IP 泄漏", leaks > 0 ? "海外网站看到过国内 IP" : any ? "海外网站未看到国内 IP" : "—"),
+                Tuple.Create(changed > 0 ? Theme.Info : any ? Theme.Accent : Theme.Faint, changed + " 次出口 IP 变化",
+                    changed > 0 ? "非手动切换" + (switched > 0 ? "；手动切换 " + switched + " 次" : "")
+                                : switched > 0 ? "在管理节点中手动切换 " + switched + " 次" : any ? "出口 IP 未变化" : "—"),
             };
             int per = Per, cw = Width / per, y0 = StatsTop;
             for (int i = 0; i < stats.Count; i++)
             {
                 int x = (i % per) * cw, y = y0 + (i / per) * (StatH + Ui.Px(12));
-                int d = Ui.Px(8), vh = TextRenderer.MeasureText("中", Theme.H2).Height;
+                int dot = Ui.Px(8), vh = TextRenderer.MeasureText("中", Theme.H2).Height;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                using (var b = new SolidBrush(stats[i].Item1)) g.FillEllipse(b, x, y + (vh - d) / 2f, d, d);
+                using (var b = new SolidBrush(stats[i].Item1)) g.FillEllipse(b, x, y + (vh - dot) / 2f, dot, dot);
                 g.SmoothingMode = old;
-                int tx = x + d + Ui.Px(8), tw = cw - (tx - x) - Ui.Px(12);
+                int tx = x + dot + Ui.Px(8), tw = cw - (tx - x) - Ui.Px(12);
                 TextRenderer.DrawText(g, stats[i].Item2, Theme.H2, new Rectangle(tx, y, tw, vh), Theme.Text, one | TextFormatFlags.EndEllipsis);
                 TextRenderer.DrawText(g, stats[i].Item3, Theme.Small, new Rectangle(tx, y + vh + Ui.Px(2), tw, StatH - vh), Theme.Muted, one | TextFormatFlags.EndEllipsis);
             }
-        }
-
-        TimeSpan Sum(Func<HistorySpan, bool> which)
-        {
-            return TimeSpan.FromSeconds(_spans.Where(which).Sum(s => s.Length.TotalSeconds));
         }
 
         static string Percent(TimeSpan part, TimeSpan whole)
@@ -327,29 +468,80 @@ namespace ClashGuard
             return (p >= 99.95 ? "100" : p >= 99 ? p.ToString("0.0") : p.ToString("0")) + "%";
         }
 
+        int DayAt(Point p)
+        {
+            if (p.Y < 0 || p.Y > StripH) return -1;
+            for (int i = 0; i < Days; i++)
+            {
+                RectangleF r = Cell(i);
+                if (p.X >= r.X - Gap / 2f && p.X <= r.Right + Gap / 2f) return i;
+            }
+            return -1;
+        }
+
+        HistorySpan SpanAt(Point p)
+        {
+            if (p.Y < BarTop || p.Y > BarTop + BarH) return null;
+            HistoryDay d = _days[_sel];
+            HistorySpan hit = null;
+            foreach (HistorySpan s in d.Spans)
+            {
+                float x0 = X(d, s.From), x1 = Math.Max(X(d, s.To), x0 + Ui.Px(2));
+                if (p.X >= x0 - 1 && p.X <= x1 + 1) { hit = s; if (s.Kind != History.Gap) break; }
+            }
+            return hit;
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            HistorySpan hit = null;
-            if (e.Y >= 0 && e.Y <= BarH)
-                foreach (HistorySpan s in _spans)
-                {
-                    float x0 = X(s.From), x1 = Math.Max(X(s.To), x0 + Ui.Px(2));
-                    if (e.X >= x0 - 1 && e.X <= x1 + 1) { hit = s; if (s.Kind != History.Gap) break; }
-                }
-            if (hit == _hot) return;
-            _hot = hit;
+            int day = DayAt(e.Location);
+            HistorySpan span = day < 0 ? SpanAt(e.Location) : null;
+            Cursor = day >= 0 ? Cursors.Hand : Cursors.Default;
+            if (day == _hotDay && span == _hotSpan) return;
+            _hotDay = day;
+            _hotSpan = span;
             Invalidate();
-            if (hit == null) { _tip.Hide(this); return; }
-            string text = hit.From.ToString("HH:mm") + " – " + (hit.To >= _to.AddSeconds(-1) ? "现在" : hit.To.ToString("HH:mm")) +
-                          "  " + History.Describe(hit.Kind) + "，" + History.Duration(hit.Length);
-            _tip.Show(text, this, e.X + Ui.Px(12), BarH + Ui.Px(6));
+            if (day >= 0)
+            {
+                HistoryDay d = _days[day];
+                string text = DayName(d.From) + (day == Days - 1 ? "（今天）" : "") + "\n";
+                if (!d.Any) text += "没有记录：ClashGuard 未运行，或电脑处于睡眠状态";
+                else
+                {
+                    List<HistorySpan> cuts = d.Cuts;
+                    text += "运行 " + History.Duration(d.Running) + "，保护正常 " + Percent(d.Ok, d.Running) + "\n" +
+                            "断网 " + cuts.Count + " 次" + (cuts.Count > 0 ? "（最长 " + History.Duration(cuts.Max(c => c.Length)) + "）" : "") +
+                            "，IP 泄漏 " + d.Leaks + " 次，出口 IP 变化 " + d.Changed + " 次";
+                }
+                RectangleF r = Cell(day);
+                _tip.Show(text, this, (int)r.X, StripH + Ui.Px(8));
+            }
+            else if (span != null)
+            {
+                HistoryDay d = _days[_sel];
+                string text = span.From.ToString("HH:mm") + " – " + (span.To >= _now.AddSeconds(-1) ? "现在" : span.To >= d.From.AddDays(1) ? "24:00" : span.To.ToString("HH:mm")) +
+                              "  " + History.Describe(span.Kind) + "，" + History.Duration(span.Length);
+                _tip.Show(text, this, e.X + Ui.Px(12), BarTop + BarH + Ui.Px(6));
+            }
+            else _tip.Hide(this);
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            int day = DayAt(e.Location);
+            if (day < 0 || day == _sel) return;
+            _sel = day;
+            _hotSpan = null;
+            Invalidate();
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            _hot = null;
+            _hotDay = -1;
+            _hotSpan = null;
             _tip.Hide(this);
             Invalidate();
         }

@@ -17,6 +17,8 @@ namespace ClashGuard
         public static string WatchdogScript { get { return Path.Combine(GuardDir, "watchdog.ps1"); } }
         public static string OffFlag { get { return Path.Combine(GuardDir, "off.flag"); } }
         public static string WatchdogLog { get { return Path.Combine(GuardDir, "watchdog.log"); } }
+        /// <summary>The programs set to go direct (written by scripts\direct_apps.ps1, read by the watchdog).</summary>
+        public static string DirectAppsFile { get { return Path.Combine(GuardDir, "direct-apps.txt"); } }
 
         public static string PowerShellExe
         {

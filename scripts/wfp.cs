@@ -386,6 +386,8 @@ namespace ClashGuardWfp
         public string TunV4 = Guard.DefaultTun;
         /// <summary>Programs that may go out directly (the Clash core and its service); only existing files.</summary>
         public readonly List<string> CorePaths = new List<string>();
+        /// <summary>Programs the user lets go out directly (direct-apps.txt); only existing files.</summary>
+        public readonly List<string> DirectPaths = new List<string>();
         /// <summary>Also add the boot-time copy of every filter.</summary>
         public bool Boot = true;
         /// <summary>Self-tests only: every filter also requires this program, so nothing else is affected.</summary>
@@ -396,6 +398,12 @@ namespace ClashGuardWfp
             var sb = new StringBuilder("v1|tun=").Append(TunV4).Append("|boot=").Append(Boot ? 1 : 0)
                 .Append("|only=").Append(OnlyApp == null ? "" : OnlyApp.ToLowerInvariant()).Append("|core=");
             foreach (string p in CorePaths) sb.Append(p.ToLowerInvariant()).Append('|');
+            // Only when there are any, so a plan without them keeps the Id it always had.
+            if (DirectPaths.Count > 0)
+            {
+                sb.Append("|direct=");
+                foreach (string p in DirectPaths) sb.Append(p.ToLowerInvariant()).Append('|');
+            }
             return sb.ToString();
         }
 
@@ -416,7 +424,8 @@ namespace ClashGuardWfp
 
         public override string ToString()
         {
-            return "TUN " + TunV4 + ", " + CorePaths.Count + " core program(s)" + (Boot ? ", with boot-time copies" : "") +
+            return "TUN " + TunV4 + ", " + CorePaths.Count + " core program(s)" +
+                   (DirectPaths.Count > 0 ? ", " + DirectPaths.Count + " direct program(s)" : "") + (Boot ? ", with boot-time copies" : "") +
                    (OnlyApp != null ? ", only for " + OnlyApp : "");
         }
     }
@@ -437,6 +446,8 @@ namespace ClashGuardWfp
         public bool BlockAll;
         /// <summary>Read with admin rights: Spec, Tun and Disabled are filled in.</summary>
         public bool Detailed;
+        /// <summary>Filters that let the user's direct programs out, and their boot-time copies (not in Slots).</summary>
+        public int DirectFilters, DirectBootFilters;
         public string Spec = "";
         public string Tun = "";
         public int Disabled;
@@ -451,6 +462,7 @@ namespace ClashGuardWfp
             var sb = new StringBuilder(On ? "on" : "incomplete");
             sb.Append(": sublayer=").Append(SubLayer).Append(" filters=").Append(Filters).Append('/').Append(Slots)
               .Append(" boot=").Append(BootFilters).Append('/').Append(Slots).Append(" blockAll=").Append(BlockAll);
+            if (DirectFilters > 0 || DirectBootFilters > 0) sb.Append(" direct=").Append(DirectFilters).Append('+').Append(DirectBootFilters);
             if (Detailed) sb.Append(" tun=").Append(Tun).Append(" spec=").Append(Spec).Append(" disabled=").Append(Disabled);
             return sb.ToString();
         }
@@ -556,6 +568,17 @@ namespace ClashGuardWfp
             return "in6";
         }
 
+        /// <summary>The slots of the user's direct programs: there only when the list has any.</summary>
+        public static string[] DirectSlots
+        {
+            get
+            {
+                var list = new List<string>();
+                AddSlots(list, "direct", All);
+                return list.ToArray();
+            }
+        }
+
         /// <summary>Every slot a complete kill switch can have (the block slots first).</summary>
         public static string[] AllSlots
         {
@@ -593,6 +616,14 @@ namespace ClashGuardWfp
                 var conds = new List<Cond>();
                 if (ids != null) foreach (string path in p.CorePaths) conds.Add(Cond.AppId(ids.Get(path)));
                 Add(defs, "core", "permit the Clash core", All, 15, true, conds, null);
+            }
+
+            // 15: the programs the user lets go out directly (ToDesk, Steam...), with their real IP.
+            if (!test && p.DirectPaths.Count > 0)
+            {
+                var conds = new List<Cond>();
+                if (ids != null) foreach (string path in p.DirectPaths) conds.Add(Cond.AppId(ids.Get(path)));
+                Add(defs, "direct", "permit the programs set to go direct", All, 15, true, conds, null);
             }
 
             Add(defs, "loopback", "permit loopback", All, 14, true,
@@ -675,6 +706,12 @@ namespace ClashGuardWfp
         /// </summary>
         public static Plan MakePlan(string[] corePaths, string tunName)
         {
+            return MakePlan(corePaths, tunName, null);
+        }
+
+        /// <summary>The same, and the programs the user lets go out directly (existing files only).</summary>
+        public static Plan MakePlan(string[] corePaths, string tunName, string[] directPaths)
+        {
             var p = new Plan();
             string tun = FindTunV4(string.IsNullOrEmpty(tunName) ? DefaultTunName : tunName);
             if (tun == null)
@@ -698,7 +735,34 @@ namespace ClashGuardWfp
                 }
             }
             p.CorePaths.Sort(StringComparer.OrdinalIgnoreCase);
+            if (directPaths != null)
+            {
+                foreach (string c in directPaths)
+                {
+                    string full = ExistingFile(c);
+                    if (full == null || Contains(p.CorePaths, full) || Contains(p.DirectPaths, full)) continue;
+                    p.DirectPaths.Add(full);
+                }
+            }
+            p.DirectPaths.Sort(StringComparer.OrdinalIgnoreCase);
             return p;
+        }
+
+        static string ExistingFile(string path)
+        {
+            if (string.IsNullOrEmpty(path) || path.Trim().Length == 0) return null;
+            try
+            {
+                string full = Path.GetFullPath(path.Trim());
+                return File.Exists(full) ? full : null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        static bool Contains(List<string> list, string path)
+        {
+            foreach (string e in list) if (string.Equals(e, path, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
 
         /// <summary>The IPv4 address of the TUN adapter (by name, or a Meta/Mihomo tunnel description) when it is up.</summary>
@@ -791,7 +855,8 @@ namespace ClashGuardWfp
                     var s = new N.FWPM_SUBLAYER0();
                     s.subLayerKey = k;
                     s.displayData = m.Display("ClashGuard kill switch",
-                        "spec=" + p.Id + ";tun=" + p.TunV4 + ";core=" + p.CorePaths.Count + ";boot=" + (p.Boot ? 1 : 0));
+                        "spec=" + p.Id + ";tun=" + p.TunV4 + ";core=" + p.CorePaths.Count + ";boot=" + (p.Boot ? 1 : 0) +
+                        (p.DirectPaths.Count > 0 ? ";direct=" + p.DirectPaths.Count : ""));
                     s.flags = N.FWPM_SUBLAYER_FLAG_PERSISTENT;
                     s.weight = _weight;
                     Check(N.FwpmSubLayerAdd0(e.H, ref s, IntPtr.Zero), "add the sublayer");
@@ -900,7 +965,9 @@ namespace ClashGuardWfp
                 foreach (Guid g in EnumOurs(e)) if (!keys.Contains(g)) keys.Add(g);
             }
             catch (WfpException) { if (strict) throw; }
-            foreach (string slot in AllSlots)
+            var slots = new List<string>(AllSlots);
+            slots.AddRange(DirectSlots);
+            foreach (string slot in slots)
             {
                 Guid a = KeyOf(slot), b = KeyOf(slot + "#boot");
                 if (!keys.Contains(a)) keys.Add(a);
@@ -1015,6 +1082,16 @@ namespace ClashGuardWfp
                     if (b > 0) s.BootFilters++;
                 }
                 s.BlockAll = blocks == 4;
+                foreach (string slot in DirectSlots)
+                {
+                    bool disabled;
+                    int a = FilterState(e, KeyOf(slot), s, out disabled);
+                    if (a < 0) return s;
+                    if (a > 0) s.DirectFilters++;
+                    int b = FilterState(e, KeyOf(slot + "#boot"), s, out disabled);
+                    if (b < 0) return s;
+                    if (b > 0) s.DirectBootFilters++;
+                }
                 s.Known = true;
             }
             return s;

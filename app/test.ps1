@@ -419,11 +419,60 @@ Add-Type -Path $Src
 'block/out4=' + [ClashGuardWfp.Guard]::KeyOf('block/out4')
 'block/in6#boot=' + [ClashGuardWfp.Guard]::KeyOf('block/in6#boot')
 'slots=' + [ClashGuardWfp.Guard]::AllSlots.Length
+'direct=' + [ClashGuardWfp.Guard]::DirectSlots.Length
+'direct/out4=' + [ClashGuardWfp.Guard]::KeyOf('direct/out4')
+# A plan without direct programs keeps the Id earlier versions stored (else every upgrade would
+# reinstall the filters); a direct program changes it.
+$p = New-Object ClashGuardWfp.Plan
+$p.CorePaths.Add('C:\cg\verge-mihomo.exe')
+'id=' + $p.Id
+$p.DirectPaths.Add('D:\Steam\steam.exe')
+'id+direct=' + $p.Id
 '@
 $ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $got = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $wfpCheck -Src (Join-Path (Split-Path $app -Parent) 'scripts\wfp.cs') 2>&1 | Out-String).Trim() -replace '\s+', ' '
-$want = 'sublayer=be495091-5a5e-3c7f-bb22-55f8a9bf1a1a block/out4=27e48b5b-c1df-3810-909f-d78073c43569 block/in6#boot=34f48f0d-109e-3839-b783-8885c2e7a540 slots=22'
-if ($got -eq $want) { Write-Host 'PASS wfp.cs compiles as C# 5, keys unchanged' } else { Write-Host "FAIL wfp.cs : $got"; $fail++ }
+$want = 'sublayer=be495091-5a5e-3c7f-bb22-55f8a9bf1a1a block/out4=27e48b5b-c1df-3810-909f-d78073c43569 block/in6#boot=34f48f0d-109e-3839-b783-8885c2e7a540 slots=22' +
+        ' direct=4 direct/out4=9b4c50b1-f48c-3742-9275-27f13ee42507 id=9eaea461112ec76f id+direct=add0e8d0950f61a2'
+if ($got -eq $want) { Write-Host 'PASS wfp.cs compiles as C# 5, keys and plan Id unchanged' } else { Write-Host "FAIL wfp.cs : $got"; $fail++ }
+
+# Firefox's WebRTC setting (scripts\browsers.ps1): profiles.ini with a relative, an absolute and a
+# missing profile; user.js keeps the user's own lines, and a second run changes nothing.
+$ffCheck = Join-Path $work 'ff-check.ps1'
+Set-Content -LiteralPath $ffCheck -Encoding ASCII -Value @'
+param([string]$Src, [string]$Dir)
+$ErrorActionPreference = 'Stop'
+. $Src
+$appData = Join-Path $Dir 'AppData'
+$ff = Join-Path $appData 'Mozilla\Firefox'
+$rel = Join-Path $ff 'Profiles\abc.default-release'
+$abs = Join-Path $Dir 'Elsewhere\xyz.work'
+New-Item -ItemType Directory -Force -Path $rel, $abs | Out-Null
+# UTF-8 without BOM, as Firefox writes it (the absolute path here has the repo's Chinese folder name)
+[System.IO.File]::WriteAllLines((Join-Path $ff 'profiles.ini'), [string[]]@(
+    '[Install308046B0AF4A39CB]', 'Default=Profiles/abc.default-release', '',
+    '[Profile0]', 'Name=default-release', 'IsRelative=1', 'Path=Profiles/abc.default-release', 'Default=1', '',
+    '[Profile1]', 'Name=work', 'IsRelative=0', ('Path=' + $abs), '',
+    '[Profile2]', 'Name=gone', 'IsRelative=1', 'Path=Profiles/gone.default', '',
+    '[General]', 'StartWithLastProfile=1', 'Version=2'), (New-Object System.Text.UTF8Encoding($false)))
+Set-Content -LiteralPath (Join-Path $rel 'user.js') -Encoding ASCII -Value 'user_pref("browser.startup.page", 3);'
+$profiles = @(Get-FirefoxProfiles $appData)
+'profiles=' + $profiles.Count
+'before=' + (Test-FirefoxRelayOnly $rel)
+Set-FirefoxRelayOnly $rel
+$once = [System.IO.File]::ReadAllText((Join-Path $rel 'user.js'))
+Set-FirefoxRelayOnly $rel
+Set-FirefoxRelayOnly $abs
+$twice = [System.IO.File]::ReadAllText((Join-Path $rel 'user.js'))
+'after=' + (Test-FirefoxRelayOnly $rel) + ',' + (Test-FirefoxRelayOnly $abs)
+'same=' + ($once -eq $twice)
+'kept=' + ([regex]::Matches($twice, 'browser\.startup\.page').Count)
+'relay=' + ([regex]::Matches($twice, 'relay_only').Count)
+'@
+$ffDir = Join-Path $work 'ff'
+if (Test-Path -LiteralPath $ffDir) { Remove-Item -LiteralPath $ffDir -Recurse -Force }
+$got = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $ffCheck -Src (Join-Path (Split-Path $app -Parent) 'scripts\browsers.ps1') -Dir $ffDir 2>&1 | Out-String).Trim() -replace '\s+', ' '
+$want = 'profiles=2 before=False after=True,True same=True kept=1 relay=1'
+if ($got -eq $want) { Write-Host 'PASS browsers.ps1 Firefox user.js' } else { Write-Host "FAIL browsers.ps1 : $got"; $fail++ }
 
 if ($fail -gt 0) { Write-Host "$fail failed"; exit 1 }
 Write-Host 'all passed'

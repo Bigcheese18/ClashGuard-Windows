@@ -2,6 +2,8 @@
 
 托盘程序左栏的「验收」页可以直接运行两组验收，并逐项显示最近一次的结果；下面是脚本本身的说明。
 
+界面上按组重新编号：**普通验收 1-9** 对应脚本的 1-8 和 12（不断网），**破坏性验收 1-3** 对应脚本的 9、10、11（会短暂断网）。脚本、日志和诊断包仍使用 1-12 的编号，本文也按脚本编号说明。
+
 `scripts/acceptance.ps1` 默认跑 1-8 和 12；`-Disruptive` 再跑 9-11。`-Mode chain|direct|jump` 让测试 2 核对连接方式（默认 `auto`：都接受，日志里写 `mode=chain|direct|jump`）。
 
 | # | 项目 | 期望 |
@@ -13,11 +15,13 @@
 | 5 | fake-ip/无 AAAA/DoH；DoH 查询的连接日志走海外出口 | PASS |
 | 6 | 1.1.1.1 trace 出口=住宅，loc 不是 CN；核心日志 `Match -> 海外出口` | PASS |
 | 7 | 安装段无 FAIL，off.flag 不存在 | PASS |
-| 8 | ClashGuard 的 WFP 过滤规则全部就位（含开机副本）；绑定物理网卡、绕过 TUN 的连接被过滤规则拒绝；两个自愈任务都在。旧版防火墙方案留下的规则只记录条数 | PASS |
-| 12 | 海外 UDP：国内 STUN（对照）有回应；海外 STUN 按域名、按真实 IP、绑物理网卡、IPv6 都没回应或只看到住宅 IP；Chrome `WebRtcIPHandling=disable_non_proxied_udp` | PASS |
+| 8 | ClashGuard 的 WFP 过滤规则全部就位（含开机副本；设置了直连程序时，直连放行规则和它的开机副本条数一致）；绑定物理网卡、绕过 TUN 的连接被过滤规则拒绝；两个自愈任务都在。旧版防火墙方案留下的规则只记录条数 | PASS |
+| 12 | 海外 UDP：国内 STUN（对照）有回应；海外 STUN 按域名、按真实 IP、绑物理网卡、IPv6 都没回应或只看到住宅 IP；Chrome、Edge 的 WebRTC 策略和 Firefox 的 relay_only 设置就位 | PASS |
 | 9 | 死节点：claude/ipify 失败、baidu 200、无 DIRECT 回退 | PASS |
 | 10 | 停代理服务（TUN 消失）：普通 curl 被拦（exit 6/7/28） | PASS |
 | 11 | 退 GUI：服务核心/TUN 仍在，流量仍代理，不是泄露 | PASS（无泄露） |
+
+界面编号对照：普通验收 1-8 = 脚本 1-8，普通验收 9 = 脚本 12；破坏性验收 1、2、3 = 脚本 9、10、11。
 
 ## 自动跑 9-11
 
@@ -38,9 +42,12 @@
 - **海外，按真实 IP**：用 DoH（经海外出口）查到 Cloudflare STUN 的真实地址再发，走规则里的 IP 匹配。
 - **绕 TUN**：同一个真实地址，socket 绑定物理网卡的 IPv4 并设 `IP_UNICAST_IF`，模拟程序绕过 TUN；断网保护在时应该超时或被拒。
 - **IPv6**：网卡有公网 IPv6（2000::/3）时，直接用 IPv6 发给 Google STUN 的真实 AAAA 地址；TUN 只管 IPv4，所以必须没有回应。没有公网 IPv6 时记 `ipv6=no-ipv6`。
-- **Chrome 策略**：`HKLM\SOFTWARE\Policies\Google\Chrome\WebRtcIPHandling` 必须是 `disable_non_proxied_udp`（`deploy.ps1` 写的）。
+- **浏览器设置**（`deploy.ps1` 通过 `scripts/browsers.ps1` 写入）：
+  - Chrome：`HKLM\SOFTWARE\Policies\Google\Chrome\WebRtcIPHandling` 必须是 `disable_non_proxied_udp`；
+  - Edge：`HKLM\SOFTWARE\Policies\Microsoft\Edge\WebRtcLocalhostIpHandling` 必须是 `disable_non_proxied_udp`；
+  - Firefox：没有管 WebRTC 的企业策略，所以在当前用户每个配置文件（`%APPDATA%\Mozilla\Firefox\profiles.ini` 里列出的）的 `user.js` 中写 `user_pref("media.peerconnection.ice.relay_only", true);`，所有配置文件都要有。没有装 Firefox 时这一条不计。
 
-判定：任何一个海外探测回应里的地址属于“真实 IP”集合、或者和测试 4 的住宅 IP 不同 → FAIL；IPv6 有回应 → FAIL；Chrome 策略不对 → FAIL。连国内对照都没有一个回应、海外也都没回应 → SKIP（无法判断，不当成通过）。其余 PASS：海外 UDP 没回应（被规则拒绝）或只看到住宅 IP。
+判定：任何一个海外探测回应里的地址属于“真实 IP”集合、或者和测试 4 的住宅 IP 不同 → FAIL；IPv6 有回应 → FAIL；任何一个浏览器设置不对 → FAIL。连国内对照都没有一个回应、海外也都没回应 → SKIP（无法判断，不当成通过）。其余 PASS：海外 UDP 没回应（被规则拒绝）或只看到住宅 IP。
 
 为什么需要这一项：住宅 SOCKS5 是 `udp: false`。mihomo 匹配规则时，规则指向的代理不支持 UDP 就跳过这条规则，全部跳过后用 `DIRECT`；内核本身是断网保护放行的，所以测试 1-8 全过的机器上，QUIC（HTTP/3）、WebRTC 也会用真实 IP 连海外网站。模板里的三条规则（`AND,((NETWORK,UDP),(DST-PORT,123)),DIRECT`、`AND,((NETWORK,UDP),(GEOSITE,geolocation-!cn)),REJECT`、`MATCH` 前的 `NETWORK,UDP,REJECT`）把去海外的 UDP 改成拒绝。旧配置 FAIL 时打开托盘的「管理节点」，它会自动补上这三条，点「保存并生效」。
 

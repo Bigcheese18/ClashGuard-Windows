@@ -17,9 +17,17 @@ Copy-Item "$env:APPDATA\io.github.clash-verge-rev.clash-verge-rev" "$b\clash-ver
 ```powershell
 New-Item 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Force | Out-Null
 Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name WebRtcIPHandling -Value disable_non_proxied_udp
+New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Force | Out-Null
+Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name WebRtcLocalhostIpHandling -Value disable_non_proxied_udp
 ```
 
-重启 Chrome，开 browserleaks 看 WebRTC 的 Public IP 不再是真实 IP。
+Firefox 没有对应的策略：在每个配置文件夹（`about:profiles` 里的「根目录」）的 `user.js` 末尾加一行：
+
+```js
+user_pref("media.peerconnection.ice.relay_only", true);
+```
+
+重启浏览器，开 browserleaks 看 WebRTC 的 Public IP 不再是真实 IP。
 
 ## 2. Clash Verge + 服务模式 + TUN
 

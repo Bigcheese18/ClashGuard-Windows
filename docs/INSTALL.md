@@ -83,12 +83,12 @@ curl.exe --noproxy '*' -s -o NUL -w "%{http_code}\n" https://www.google.com/gene
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Mode chain   # 直连（只走跳板）用 -Mode jump，只用住宅用 -Mode direct
 ```
 
-它会做 preflight → 备份 → Chrome WebRTC 策略 → 断网保护（WFP 过滤规则和两个自愈任务）→ 桌面「ClashGuard 恢复网络」快捷方式 → 验收。它也会先停 v2rayN/sing-box、清系统代理、禁用 `singbox_tun`，确保 Clash Verge 是唯一活动客户端。
+它会做 preflight → 备份 → 浏览器 WebRTC 设置（Chrome、Edge 策略，Firefox 的 user.js）→ 断网保护（WFP 过滤规则和两个自愈任务）→ 桌面「ClashGuard 恢复网络」快捷方式 → 验收。它也会先停 v2rayN/sing-box、清系统代理、禁用 `singbox_tun`，确保 Clash Verge 是唯一活动客户端。
 
 ### 6. 验收
 
 `scripts/acceptance.ps1` 默认跑 1-8 和 12；`-Disruptive` 再跑 9-11；`-Mode chain|direct|jump` 让测试 2 核对连接方式。  
-9-11 也可以用管理员权限单独运行 `scripts/disruptive.ps1`：切死节点、停服务、退出 Clash Verge 界面都由脚本自动完成，9、10 会短暂断网，每步测完自动恢复。部署了托盘程序的话，主界面的「验收」页可以直接运行这两组。详见 `docs/acceptance.md`。
+9-11 也可以用管理员权限单独运行 `scripts/disruptive.ps1`：切死节点、停服务、退出 Clash Verge 界面都由脚本自动完成，9、10 会短暂断网，每步测完自动恢复。部署了托盘程序的话，主界面的「验收」页可以直接运行这两组：界面上的普通验收 1-9 对应脚本的 1-8 和 12，破坏性验收 1-3 对应 9-11。详见 `docs/acceptance.md`。
 
 ### 7. 回滚
 
@@ -98,6 +98,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Mode c
 
 ## 注意
 
-- 断网保护会阻断普通程序的直连；ToDesk、Steam 等应用可能暂时不可用，关掉即恢复。
+- 断网保护会阻断普通程序的直连；ToDesk、Steam 等应用可能无法使用。可以在托盘程序的「直连程序」里单独放行它们（它们会使用真实 IP），或临时关闭保护。
 - 服务模式下退 GUI 不会停核心/TUN；流量仍走代理，不是泄露。
 - 不要把带凭据的 profile 提交到 git。

@@ -119,8 +119,15 @@ namespace ClashGuard
             {
                 Time = DateTime.Now, Deployed = true, RestoreAvailable = true, FirewallBlock = false, GuardRules = 0,
                 FirewallDetail = "域放行，专用放行，公用放行", TunUp = true,
-                Wfp = new ClashGuardWfp.State { Known = true, SubLayer = true, Filters = 22, BootFilters = 22, Slots = 22, BlockAll = true }, ServiceInstalled = true, ServiceRunning = true, ClientRunning = true,
+                Wfp = new ClashGuardWfp.State { Known = true, SubLayer = true, Filters = 22, BootFilters = 22, Slots = 22, BlockAll = true, DirectFilters = 4, DirectBootFilters = 4 },
+                ServiceInstalled = true, ServiceRunning = true, ClientRunning = true,
                 WatchdogLast = DateTime.Now.AddSeconds(-40), OtherOutboundAllow = 0, ChromeWebRtc = "disable_non_proxied_udp",
+                EdgeWebRtc = "disable_non_proxied_udp", ChromeInstalled = true, EdgeInstalled = true, FirefoxProfiles = 1, FirefoxRelayOnly = 1,
+                DirectApps = new System.Collections.Generic.List<string> { @"C:\Program Files\ToDesk\ToDesk.exe", @"D:\Steam\steam.exe" },
+            };
+            DirectApps.PreviewNames = new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { @"C:\Program Files\ToDesk\ToDesk.exe", "ToDesk" }, { @"D:\Steam\steam.exe", "Steam" },
             };
             var x = new ExitState
             {
@@ -158,7 +165,10 @@ namespace ClashGuard
             switch (state)
             {
                 case "off": l.OffFlag = true; l.Wfp = new ClashGuardWfp.State { Known = true, Slots = 22 }; break;
-                case "new": l.Deployed = false; l.RestoreAvailable = false; l.Wfp = new ClashGuardWfp.State { Known = true, Slots = 22 }; l.WatchdogLast = null; break;
+                case "new":
+                    l.Deployed = false; l.RestoreAvailable = false; l.Wfp = new ClashGuardWfp.State { Known = true, Slots = 22 }; l.WatchdogLast = null;
+                    l.DirectApps.Clear(); l.ChromeWebRtc = l.EdgeWebRtc = null; l.FirefoxRelayOnly = 0;
+                    break;
                 case "bad": x.Overseas = new ExitInfo { Ok = false, Error = "超时" }; streak = 2; l.TunUp = false; break;
                 case "leak": x.Overseas = new ExitInfo { Ok = true, Ip = "198.51.100.23", Where = "中国 上海 电信", Country = "CN" }; break;
                 case "udpleak": x.Udp.Overseas[0] = new StunReply { Server = "stun.l.google.com:19302", Mapped = "198.51.100.23" }; break;
@@ -171,7 +181,7 @@ namespace ClashGuard
                 case "risky": x.Trust.Score = 18; x.Trust.Vpn = true; x.Trust.Abuser = true; x.Trust.Residential = false; x.Trust.Datacenter = true; break;
                 case "checking": x.Udp = null; x.Claude = null; x.Pure = null; x.Type = null; x.Trust = null; x.Dns = null; break;
                 case "dnsleak": x.Dns.Servers.Add(new DnsServer { Ip = "198.51.100.53", Country = "CN", CountryName = "China", Org = "Example Telecom" }); break;
-                case "nopolicy": l.ChromeWebRtc = null; x.Dns.FakeIp = false; x.Dns.FakeIpAnswer = "93.184.215.14"; break;
+                case "nopolicy": l.ChromeWebRtc = null; l.EdgeWebRtc = null; l.FirefoxRelayOnly = 0; x.Dns.FakeIp = false; x.Dns.FakeIpAnswer = "93.184.215.14"; break;
             }
             Verdict v = Probe.Evaluate(l, x, streak);
             var run = new LastRun { LogPath = "run-acceptance.log", Time = DateTime.Now.AddMinutes(-42), Finished = true, Tests = new System.Collections.Generic.List<TestResult>() };
@@ -226,22 +236,34 @@ namespace ClashGuard
             return Shot(f, png, open);
         }
 
-        /// <summary>A day of sample history: a night's sleep, two short cuts, an exit change and a switch.</summary>
+        /// <summary>
+        /// A month of sample history: most days from morning to late at night, a few days off, short
+        /// cuts now and then, an exit change and a switch; today up to now.
+        /// </summary>
         static System.Collections.Generic.List<HistoryEvent> SampleHistory(string state)
         {
-            DateTime n = DateTime.Now;
-            Func<double, string, string, HistoryEvent> at = (h, k, a) => new HistoryEvent { Time = n.AddHours(-h), Kind = k, Arg = a ?? "" };
-            var list = new System.Collections.Generic.List<HistoryEvent>
+            DateTime n = DateTime.Now, today = n.Date;
+            var list = new System.Collections.Generic.List<HistoryEvent>();
+            Action<DateTime, string, string> add = (t, k, a) => { if (t < n) list.Add(new HistoryEvent { Time = t, Kind = k, Arg = a ?? "" }); };
+            for (int k = 30; k >= 1; k--)
             {
-                at(30, "start", null), at(29.9, "ok", null),
-                at(19, "sleep", null), at(11.5, "start", null), at(11.49, "ok", null),
-                at(9.2, "cut", null), at(9.15, "ok", null),
-                at(6.4, "exit", "switched"),
-                at(4.1, "exit", ""),
-                at(2.05, "cut", null), at(1.98, "ok", null),
-            };
-            if (state == "leak") { list.Add(at(0.3, "leak", null)); }
+                if (k == 23 || k == 16 || k == 9) continue; // the PC stayed off
+                DateTime d = today.AddDays(-k);
+                add(d.AddHours(8 + (k % 3) * 0.5), "start", null);
+                add(d.AddHours(8.01 + (k % 3) * 0.5), "ok", null);
+                if (k % 5 == 2) { add(d.AddHours(14.2), "cut", null); add(d.AddHours(14.25), "ok", null); }
+                if (k == 12) { add(d.AddHours(20.1), "cut", null); add(d.AddHours(20.4), "ok", null); }
+                if (k == 11) add(d.AddHours(10.5), "exit", "");
+                if (k == 4) add(d.AddHours(16), "exit", "switched");
+                add(d.AddHours(23.5 - (k % 4) * 0.25), "sleep", null);
+            }
+            add(today.AddHours(0.02), "start", null);
+            add(today.AddHours(0.03), "ok", null);
+            add(n.AddHours(-2.05), "cut", null);
+            add(n.AddHours(-1.98), "ok", null);
+            if (state == "leak") add(n.AddHours(-0.3), "leak", null);
             if (state == "new") list.Clear();
+            list.Sort((a, b) => a.Time.CompareTo(b.Time));
             return list;
         }
 
@@ -263,11 +285,11 @@ namespace ClashGuard
                     break;
                 case "update":
                     var r = new Release { Tag = "v0.4.2", Notes = "## 新功能\n- **一键更新**：有新版本时在左边和托盘菜单提示\n- 部署向导卡住时可以直接导出诊断包\n- 深色界面，概览改成线路图\n\n## 修复\n- 直连（只走跳板）部署时不再要求住宅" };
-                    f = new DialogForm("现在是 0.4.1。这次的改动：\n" + Updater.Summary(r) + "\n\n会从 GitHub 下载新版，校验后替换程序文件夹里的文件，再自动重新打开 ClashGuard，大约半分钟。断网保护一直有效，节点和设置都会保留。",
-                        "ClashGuard · 更新到 v0.4.2？", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, "下载并更新", "以后再说");
+                    f = new DialogForm("当前版本为 0.4.1。本次更新内容：\n" + Updater.Summary(r) + "\n\n将从 GitHub 下载新版本，校验后替换程序文件夹中的文件，并自动重新启动 ClashGuard，约需半分钟。期间断网保护持续有效，节点和设置均会保留。",
+                        "ClashGuard · 更新到 v0.4.2？", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, "下载并更新", "稍后再说");
                     break;
                 case "info":
-                    f = new DialogForm("已在桌面创建「ClashGuard 恢复网络」。\n断网且托盘打不开时双击它，在管理员确认里点「是」。", "ClashGuard",
+                    f = new DialogForm("已在桌面创建「ClashGuard 恢复网络」。\n无法上网且托盘程序无法打开时，双击它并在管理员确认中选择「是」。", "ClashGuard",
                         MessageBoxButtons.OK, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, null, null);
                     break;
                 case "error":
@@ -276,12 +298,12 @@ namespace ClashGuard
                     break;
                 default:
                     f = new DialogForm(
-                        "关闭以后，代理一旦断开，所有程序会直接用你的真实 IP 上网，不会再自动断网。\n\n" +
-                        "• 接下来会弹管理员确认（UAC），点「是」后马上开始执行，中途不能停。\n" +
-                        "• 关完如果发现点错了，执行窗口里有「重新开启保护」，大约 1-2 分钟恢复。\n\n" +
-                        "只是上不了网的话，先试试打开 Clash Verge 等 1 分钟。",
+                        "关闭后，代理一旦断开，所有程序都会直接使用你的真实 IP 联网，不再自动断网。\n\n" +
+                        "• 接下来会弹出管理员确认（UAC），选择「是」后立即执行，中途不能停止。\n" +
+                        "• 如果是误操作，执行页面中有「重新开启保护」，约 1-2 分钟即可恢复。\n\n" +
+                        "如果只是无法上网，请先打开 Clash Verge 并等待约 1 分钟。",
                         "ClashGuard · 确定要关闭断网保护吗？", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2,
-                        "关闭保护", "先不关");
+                        "关闭保护", "暂不关闭");
                     break;
             }
             return Shot(f, png);
@@ -292,7 +314,7 @@ namespace ClashGuard
         {
             var strip = new ContextMenuStrip();
             MenuRenderer.Apply(strip);
-            foreach (string t in new[] { "保护中", "-", "打开主界面", "管理节点（换住宅 / 加跳板）…", "立即检查", "-", "关闭断网保护（临时）…", "运行验收 1-8、12", "-", "更多", "断网了怎么办？", "退出 ClashGuard" })
+            foreach (string t in new[] { "保护中", "-", "打开主界面", "管理节点（换住宅 / 加跳板）…", "立即检查", "-", "关闭断网保护（临时）…", "运行普通验收", "-", "更多", "断网了怎么办？", "退出 ClashGuard" })
             {
                 if (t == "-") { strip.Items.Add(new ToolStripSeparator()); continue; }
                 var mi = new ToolStripMenuItem(t) { Image = Theme.GlyphBitmap(Theme.GlyphHome, Theme.Muted, Ui.Px(16)) };

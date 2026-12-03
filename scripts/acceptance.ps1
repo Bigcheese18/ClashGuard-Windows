@@ -292,7 +292,7 @@ try {
     if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'wfp.cs') }
     $ws = [ClashGuardWfp.Guard]::Read()
     $wfp = $ws.ToString()
-    $wfpOk = $ws.On -and $ws.Filters -eq $ws.Slots -and $ws.BootFilters -eq $ws.Slots
+    $wfpOk = $ws.On -and $ws.Filters -eq $ws.Slots -and $ws.BootFilters -eq $ws.Slots -and $ws.DirectFilters -eq $ws.DirectBootFilters
     $bypass = [ClashGuardWfp.Guard]::ProbeBypass(5000)
     $bypassOk = $bypass.StartsWith('blocked')
 } catch { $wfp = 'error: ' + $_.Exception.Message }
@@ -312,12 +312,18 @@ Add-Result 8 $t8 ("wfp=[" + $wfp + "] bypass=[" + $bypass + "] task=$taskOk repa
 #   to the physical adapter (a program getting around the TUN): no answer, or the
 #   residential exit. Never the real IP or any other address.
 #   IPv6 straight to an overseas STUN server (the TUN is IPv4 only): no answer at all.
-#   Chrome's WebRTC policy (set by deploy.ps1) is in place.
+#   The browsers' WebRTC settings (set by deploy.ps1) are in place: the Chrome and Edge
+#   policies, and relay_only in every Firefox profile of this user.
 $stunLib = Join-Path $PSScriptRoot 'stun.ps1'
 if (-not (Test-Path -LiteralPath $stunLib)) {
     Add-Result 12 $false 'scripts\stun.ps1 missing' $true
 } else {
     . $stunLib
+    $browserLib = Join-Path $PSScriptRoot 'browsers.ps1'
+    if (Test-Path -LiteralPath $browserLib) { . $browserLib } else {
+        function Get-FirefoxProfiles([string]$AppData) { return @() }
+        function Test-FirefoxRelayOnly([string]$ProfileDir) { return $false }
+    }
     # Real addresses come from DoH through the overseas exit: the system resolver gives fake-ips.
     function Resolve-Doh([string]$name, [string]$type) {
         $j = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s --max-time 15 -H 'accept: application/dns-json' ("https://1.1.1.1/dns-query?name=$name&type=$type") 2>$null
@@ -367,7 +373,10 @@ if (-not (Test-Path -LiteralPath $stunLib)) {
         } else { $v6 = 'no-aaaa' }
     }
     $chrome = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -Name WebRtcIPHandling -ErrorAction SilentlyContinue).WebRtcIPHandling
-    $policyOk = $chrome -eq 'disable_non_proxied_udp'
+    $edge = (Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name WebRtcLocalhostIpHandling -ErrorAction SilentlyContinue).WebRtcLocalhostIpHandling
+    $ffProfiles = @(Get-FirefoxProfiles $env:APPDATA)
+    $ffSet = @($ffProfiles | Where-Object { Test-FirefoxRelayOnly $_ }).Count
+    $policyOk = $chrome -eq 'disable_non_proxied_udp' -and $edge -eq 'disable_non_proxied_udp' -and $ffSet -eq $ffProfiles.Count
     $leaks12 = @($probes12 | Where-Object { $_.Mapped -and (($_.Mapped -in $real12) -or ($res12 -and $_.Mapped -ne $res12)) })
     $control12 = @($dom12 | Where-Object { $_.Mapped }).Count
     $answered12 = @($probes12 | Where-Object { $_.Mapped }).Count
@@ -375,7 +384,7 @@ if (-not (Test-Path -LiteralPath $stunLib)) {
         $_.Via + '=' + $(if (-not $_.Mapped) { $_.Error } elseif ($_.Mapped -in $real12) { $_.Mapped + '(REAL-IP)' } elseif ($_.Mapped -eq $res12) { 'residential' } else { $_.Mapped + '(not-residential)' })
     })
     if ($bypass12 -ne 'n/a') { $seen += "bypass=$bypass12" }
-    $detail12 = "domestic=$control12/" + $dom12.Count + ' ' + ($seen -join ' ') + " ipv6=$v6 chromePolicy=" + $(if ($chrome) { $chrome } else { 'none' })
+    $detail12 = "domestic=$control12/" + $dom12.Count + ' ' + ($seen -join ' ') + " ipv6=$v6 chromePolicy=" + $(if ($chrome) { $chrome } else { 'none' }) + " edgePolicy=" + $(if ($edge) { $edge } else { 'none' }) + " firefoxRelayOnly=$ffSet/" + $ffProfiles.Count
     if ($leaks12.Count -gt 0) { $detail12 += ' (overseas UDP left DIRECT: profile lacks the UDP rules? open 管理节点, 保存并生效)' }
     if ($leaks12.Count -gt 0 -or $v6 -like 'ANSWERED*' -or -not $policyOk) {
         Add-Result 12 $false $detail12

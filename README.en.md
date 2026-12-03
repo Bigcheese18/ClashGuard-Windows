@@ -43,19 +43,20 @@ It consists of a tray app and a set of PowerShell scripts that handle deployment
 - Only the virtual adapter (TUN), the proxy core, loopback, the local network and DHCP are permitted; every other outbound connection is blocked, including DNS queries outside the TUN.
 - The filters are persistent and have boot-time copies: they are enforced from the first moment of startup, with no window after boot.
 - Two scheduled tasks running as SYSTEM verify the filters every minute and restore any that are missing.
+- Programs that must connect directly, such as ToDesk or Steam, can be set as "direct programs": they are permitted by path and connect around the proxy with the real IP, while everything else stays protected.
 - Turning it on or off is atomic, and no Windows Firewall setting is changed.
 
 **Leak protection**
 
 - DNS: the system resolver is taken over by Clash (fake-ip) and names are resolved on the exit's side of the proxy; the tray runs an end-to-end DNS leak test every 30 minutes.
-- WebRTC / QUIC: overseas UDP is refused (browsers fall back to TCP) and Chrome is set to send UDP only through the proxy; the tray tests this against STUN servers every 5 minutes.
+- WebRTC / QUIC: overseas UDP is refused (browsers fall back to TCP); Chrome and Edge get a policy to send UDP only through the proxy, and Firefox is set to use relay servers only; the tray tests this against STUN servers every 5 minutes, and the overview shows each browser's setting.
 - IPv6: IPv6 is off in Clash, and the kill switch blocks outbound IPv6 as well.
 
 **Exit monitoring**
 
 - Shows the IP that overseas sites, Claude and domestic sites each see, with a route map of "this PC → TUN → proxy exit → overseas sites".
 - Collects the IPSuper safety score, the IPPure purity score and ip.net.coffee's Claude trust score, and tells residential from data-center and native from announced IPs.
-- Alerts when the overseas exit IP changes; "the last 24 hours" records when the machine was protected, offline or leaking.
+- Alerts when the overseas exit IP changes; the protection record keeps the last 30 days and shows, one day at a time, when the machine was protected, offline or leaking.
 
 **Node management**
 
@@ -64,7 +65,7 @@ It consists of a tray app and a set of PowerShell scripts that handle deployment
 
 **Acceptance and maintenance**
 
-- 12 automated acceptance tests: 1-8 and 12 never go offline and take about a minute; 9-11 deliberately cause failures to prove that a dead exit or a stopped service does not leak.
+- Automated acceptance tests in two groups: the regular tests 1-9 never go offline and take about a minute; the disruptive tests 1-3 deliberately cause failures to prove that a dead exit or a stopped service does not leak.
 - One-click off/on, restore to the pre-deployment state, a desktop "restore network" shortcut, a redacted diagnostics zip, and in-app updates.
 
 ## How it works
@@ -89,7 +90,7 @@ A TUN on its own only points the default route at the virtual adapter; it does n
 | Proxy or TUN fails | Windows falls back to the physical adapter's default route and programs use the real IP | The kill switch blocks all outbound traffic outside the TUN |
 | Firewall Allow rules | Allow rules shipped by remote-desktop tools, Store apps and others win over "default block" | The filters sit in a separate highest-weight sublayer, evaluated before Windows Firewall |
 | DNS | Queries go straight to the ISP's DNS and reveal the sites you visit | The TUN takes over DNS (fake-ip); ports 53 and 853 outside the TUN are blocked; periodic end-to-end tests |
-| WebRTC, QUIC (UDP) | A residential SOCKS5 is TCP only, and Mihomo sends UDP it cannot proxy out directly | The profile refuses overseas UDP; Chrome's policy allows only proxied UDP; periodic STUN tests |
+| WebRTC, QUIC (UDP) | A residential SOCKS5 is TCP only, and Mihomo sends UDP it cannot proxy out directly | The profile refuses overseas UDP; Chrome's and Edge's policies allow only proxied UDP, Firefox uses relays only; periodic STUN tests |
 | IPv6 | The TUN carries IPv4 only | IPv6 is off in Clash, and the kill switch blocks IPv6 too |
 
 The full design is in [`docs/architecture.md`](docs/architecture.md) (Chinese).
@@ -132,8 +133,8 @@ The kill switch, DNS and routing rules are identical in all three modes; only th
    | Nodes | Paste the jump share links and the residential SOCKS5 |
    | Write profile | Generates the routing profile, validates it with the Mihomo core and installs it in Clash Verge |
    | Service and TUN | Install the service and turn on TUN mode in Clash Verge; the wizard detects when everything is ready |
-   | Turn on protection | Backs up the current settings, installs the kill switch and the self-healing tasks, runs acceptance tests 1-8 and 12 |
-   | Done | Optionally runs the disruptive tests 9-11 |
+   | Turn on protection | Backs up the current settings, sets the browsers' WebRTC handling, installs the kill switch and the self-healing tasks, runs the regular acceptance tests 1-9 |
+   | Done | Optionally runs the disruptive tests 1-3 |
 
    If the wizard is closed midway, it continues from the same step next time.
 
@@ -159,8 +160,8 @@ Click the icon to open the main window; the side bar switches pages:
 
 | Page | Contents |
 |---|---|
-| 概览 Overview | State and what to do, route map, the three scores, what each site sees, and the kill switch card (switch, TUN, Clash Verge service, self-healing tasks, DNS and WebRTC leak checks) |
-| 验收 Acceptance | Run tests 1-8 and 12, or 9-11; the latest result of each test, and the full log |
+| 概览 Overview | State and what to do, route map, the three scores, what each site sees, the kill switch card (switch, TUN, Clash Verge service, self-healing tasks, DNS and per-browser WebRTC leak checks), direct programs, and the protection record of the last 30 days |
+| 验收 Acceptance | Run the regular tests 1-9 or the disruptive tests 1-3; the latest result of each test, and the full log |
 | IP 检测 IP checks | The IPSuper, IPPure and ip.net.coffee check pages inside the app |
 | 管理节点 Nodes | Add or remove jumps, change the residential exit, latency tests, connection mode |
 | Clash Verge | Opens Clash Verge's own window |
@@ -170,6 +171,10 @@ Click the icon to open the main window; the side bar switches pages:
 <p align="center">
   <img src="docs/images/ui-accept.png" alt="Acceptance" width="760">
 </p>
+
+**Direct programs**: the kill switch blocks every connection around the proxy, so programs that need to connect directly, such as ToDesk or Steam, may stop working. In the 直连程序 card of the overview, click 添加程序… and pick the program's `.exe` to permit it on its own: it then connects around the proxy with the real IP, and every other program stays protected. Programs are matched by path; programs that come with Windows (svchost.exe, powershell.exe and the like) connect for many others and cannot be added. Adding and removing ask for UAC, and the list survives turning protection off and on, restarts and self-healing.
+
+**Protection record**: the bottom of the overview shows the last 30 days, one cell per day; click a day for its timeline from 00:00 to 24:00, with the running time and the number of cut-offs, IP leaks and exit IP changes.
 
 Closing the main window leaves ClashGuard running in the tray; right-click the icon and choose 退出 ClashGuard to quit. The tray app runs with normal rights and asks for UAC only for actions that need it. The kill switch is kept in place by scheduled tasks and stays active even when the tray app is not running.
 
@@ -189,27 +194,27 @@ Closing the main window leaves ClashGuard running in the tray; right-click the i
 
 - Every check goes out through the proxy, so the services see only the exit IP, the same address every website sees.
 - ip.net.coffee's check page reports the IPs it finds (the domestic one included) back to its site; inside ClashGuard that request is blocked.
-- WebRTC in the embedded pages may connect only through relays (TURN), the same effect as the Chrome policy set at deployment.
+- WebRTC in the embedded pages may connect only through relays (TURN), the same effect as the browser settings made at deployment.
 - Logs, run records and the last-24-hours record stay on this machine. The diagnostics zip contains no node configuration; passwords, node addresses and user names are replaced and public IPs keep only their first two octets.
 
 ## Acceptance tests
 
-Run them from the 验收 page of the main window, or run the scripts directly: `scripts/acceptance.ps1` (1-8 and 12, normal rights, never offline) and `scripts/disruptive.ps1` (9-11, admin, briefly offline with automatic recovery).
+The tests come in two groups. Run them from the 验收 page of the main window, or run the scripts directly: the regular tests `scripts/acceptance.ps1` (normal rights, never offline) and the disruptive tests `scripts/disruptive.ps1` (admin, briefly offline with automatic recovery). The scripts and logs keep the numbers 1-12; the table maps them.
 
-| # | What it verifies |
-|---|---|
-| 1 | Clash Verge in rule mode; TUN and autostart on; IPv6 off; strict-route, stack=mixed, dns-mode=hijack |
-| 2 | The final rule points to the overseas group, which holds only residential SOCKS5 proxies (or the jump group in direct mode), never DIRECT |
-| 3 | Domestic sites connect directly and show the domestic IP |
-| 4 | Several overseas lookup services see the same overseas exit IP, outside mainland China, Hong Kong and Macao |
-| 5 | DNS uses fake-ip, returns no AAAA records, and DoH goes through the overseas exit |
-| 6 | Connecting to 1.1.1.1 directly also leaves through the overseas exit |
-| 7 | The kill switch install log has no failures, and protection is not turned off |
-| 8 | All WFP filters and their boot-time copies are in place; a connection bound to the physical adapter (bypassing the TUN) is blocked; the self-healing tasks are healthy |
-| 12 | Overseas UDP (WebRTC, QUIC) never leaves with the real IP; the Chrome WebRTC policy is set |
-| 9 | With the exit down, overseas sites fail and domestic ones work; no fallback to direct |
-| 10 | With the proxy service stopped (TUN gone), ordinary programs cannot connect |
-| 11 | After quitting the Clash Verge window, the core and TUN keep running in service mode and traffic still goes through the proxy |
+| In the app | In the logs | What it verifies |
+|---|---|---|
+| Regular 1 | 1 | Clash Verge in rule mode; TUN and autostart on; IPv6 off; strict-route, stack=mixed, dns-mode=hijack |
+| Regular 2 | 2 | The final rule points to the overseas group, which holds only residential SOCKS5 proxies (or the jump group in direct mode), never DIRECT |
+| Regular 3 | 3 | Domestic sites connect directly and show the domestic IP |
+| Regular 4 | 4 | Several overseas lookup services see the same overseas exit IP, outside mainland China, Hong Kong and Macao |
+| Regular 5 | 5 | DNS uses fake-ip, returns no AAAA records, and DoH goes through the overseas exit |
+| Regular 6 | 6 | Connecting to 1.1.1.1 directly also leaves through the overseas exit |
+| Regular 7 | 7 | The kill switch install log has no failures, and protection is not turned off |
+| Regular 8 | 8 | All WFP filters and their boot-time copies are in place (the direct programs' permits included); a connection bound to the physical adapter (bypassing the TUN) is blocked; the self-healing tasks are healthy |
+| Regular 9 | 12 | Overseas UDP (WebRTC, QUIC) never leaves with the real IP; the Chrome and Edge WebRTC policies and the Firefox relay setting are in place |
+| Disruptive 1 | 9 | With the exit down, overseas sites fail and domestic ones work; no fallback to direct |
+| Disruptive 2 | 10 | With the proxy service stopped (TUN gone), ordinary programs cannot connect |
+| Disruptive 3 | 11 | After quitting the Clash Verge window, the core and TUN keep running in service mode and traffic still goes through the proxy |
 
 How each test decides is described in [`docs/acceptance.md`](docs/acceptance.md) (Chinese).
 
@@ -238,14 +243,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard
 
 | Location | Contents |
 |---|---|
-| `C:\Program Files\ClashGuard\` | The scripts for self-healing, turning off and restoring (`watchdog.ps1`, `off.ps1`, `restore.ps1`, `acceptance.ps1`, `wfp.cs`), `backup-path.txt` pointing to the first backup, and logs |
-| Windows Filtering Platform | The ClashGuard sublayer with 22 persistent filters, plus 22 boot-time copies |
+| `C:\Program Files\ClashGuard\` | The scripts for self-healing, turning off and restoring (`watchdog.ps1`, `off.ps1`, `restore.ps1`, `acceptance.ps1`, `wfp.cs`), `backup-path.txt` pointing to the first backup, the direct program list `direct-apps.txt`, and logs |
+| Windows Filtering Platform | The ClashGuard sublayer with 22 persistent filters, plus 22 boot-time copies; with direct programs set, 4 more permits and their boot-time copies |
 | Scheduled tasks | `ClashGuard` (every minute) and `ClashGuardRepair` (every 5 minutes and at startup), running as SYSTEM |
 | Clash Verge | Profile `guard` made current; TUN, service mode and autostart on; DNS override and IPv6 off |
-| Registry | Chrome policy `WebRtcIPHandling`; autostart entries for Clash Verge and ClashGuard |
+| Registry | Chrome policy `WebRtcIPHandling`, Edge policy `WebRtcLocalhostIpHandling`; autostart entries for Clash Verge and ClashGuard |
+| Firefox | A block setting `media.peerconnection.ice.relay_only` at the end of each profile's `user.js` (marked with ClashGuard comments; the rest of the file is kept) |
 | Desktop | The "ClashGuard 恢复网络" (restore network) shortcut |
 | `%USERPROFILE%\clash-guard-backup\` | A full backup of the pre-deployment state, with a `restore.ps1` for that backup |
-| `%APPDATA%\ClashGuard\` | Tray logs, acceptance and action records, the last-24-hours record |
+| `%APPDATA%\ClashGuard\` | Tray logs, acceptance and action records, the protection record (last 31 days) |
 
 ClashGuard does not modify Windows Firewall. Versions 0.4 and earlier built the kill switch on Windows Firewall; in 0.5, turning protection off and on again restores the firewall settings the old version changed and moves to the WFP kill switch.
 
@@ -276,12 +282,14 @@ ClashGuard-Windows/
 | [`docs/architecture.md`](docs/architecture.md) | Design: traffic path, routing and DNS, kill switch, self-healing, what the tests prove (Chinese) |
 | [`docs/INSTALL.en.md`](docs/INSTALL.en.md) | Semi-automatic installation without the tray app |
 | [`docs/manual.md`](docs/manual.md) | Manual steps, adding jumps and changing residentials (Chinese) |
-| [`docs/acceptance.md`](docs/acceptance.md) | How the 12 tests and the DNS leak check decide (Chinese) |
+| [`docs/acceptance.md`](docs/acceptance.md) | How the regular and disruptive tests and the DNS leak check decide (Chinese) |
 | [`docs/emergency.md`](docs/emergency.md) | Emergency guide (Chinese) |
 
 ## Known limitations
 
-- The kill switch stops programs from connecting around the proxy: ToDesk, Steam and other apps that rely on direct connections may not work until it is turned off.
+- The kill switch stops programs from connecting around the proxy: ToDesk, Steam and other apps that rely on direct connections may not work. Set them as direct programs (they then use the real IP), or turn protection off for a while.
+- Direct programs are permitted by path: a program that moves to a new folder after an update has to be added again, and helper processes it connects through (a separate updater or service) have to be added as well.
+- Firefox is set to use WebRTC relay servers only: video calls on pages that configure no TURN server may fail to connect in Firefox; Chrome and Edge are not affected.
 - The residential proxy is TCP only, so overseas UDP is refused: overseas games and voice or video calls that require UDP do not work (browsers fall back to TCP; domestic UDP is unaffected).
 - The exe is not code-signed, so SmartScreen may warn on first run.
 - The embedded IP check pages need the WebView2 runtime; without it only those pages are unavailable.

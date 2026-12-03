@@ -39,6 +39,8 @@ $state = [ordered]@{
         Select-Object Name, Enabled, DefaultInboundAction, DefaultOutboundAction
     chromePolicy  = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Google\Chrome' -ErrorAction SilentlyContinue |
         Select-Object WebRtcIPHandling
+    edgePolicy    = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -ErrorAction SilentlyContinue |
+        Select-Object WebRtcLocalhostIpHandling
     adapters      = Get-NetAdapter |
         Select-Object Name, InterfaceDescription, Status, ifIndex
     processes     = Get-Process -ErrorAction SilentlyContinue |

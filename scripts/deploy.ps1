@@ -17,6 +17,9 @@ param(
     [ValidateSet('auto', 'chain', 'direct', 'jump')][string]$Mode = 'auto',
     [string]$V2rayNDir = 'C:\Program Files\v2rayN',
     [string]$ClashVergeDir = 'C:\Program Files\Clash Verge',
+    # The signed-in user's AppData\Roaming (the tray passes it: an elevated run may see an
+    # administrator's): Firefox profiles are found there.
+    [string]$UserAppData = $env:APPDATA,
     [string]$BackupDir = (Join-Path $env:USERPROFILE ('clash-guard-backup\deploy-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 )
 
@@ -134,12 +137,16 @@ if (Test-Path -LiteralPath $backup) {
     Log 'WARN: create_clash_guard_backup.ps1 missing; skipping backup'
 }
 
-# 2b. Chrome WebRTC: never send UDP outside the proxy (the backup above already
-#     recorded the previous value). Takes effect after Chrome restarts.
-$chromePol = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
-New-Item -Path $chromePol -Force | Out-Null
-Set-ItemProperty -Path $chromePol -Name WebRtcIPHandling -Value 'disable_non_proxied_udp'
-Log 'Chrome policy WebRtcIPHandling=disable_non_proxied_udp (restart Chrome to apply)'
+# 2b. Browser WebRTC: Chrome and Edge never send UDP outside the proxy, Firefox uses relay
+#     servers only (the backup above already recorded the previous policies). Takes effect
+#     after each browser restarts.
+$browsers = Join-Path $root 'browsers.ps1'
+if (Test-Path -LiteralPath $browsers) {
+    . $browsers
+    foreach ($line in (Set-BrowserWebRtc $UserAppData)) { Log $line }
+} else {
+    Log 'WARN: browsers.ps1 missing; browser WebRTC settings not changed'
+}
 
 # 3. kill switch
 $install = Join-Path $root 'killswitch_install.ps1'

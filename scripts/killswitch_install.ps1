@@ -54,6 +54,13 @@ $paths = @(
     (Join-Path $ClashVergeDir 'resources\clash-verge-service.exe'),
     (Join-Path $ClashVergeDir 'clash-verge.exe')
 )
+# Programs the user lets go out directly with the real IP (the tray's 直连程序), one full
+# path per line. Kept in the admin-only guard dir: other programs cannot add themselves.
+$directFile = Join-Path $guard 'direct-apps.txt'
+$direct = @()
+if (Test-Path -LiteralPath $directFile) {
+    $direct = @(Get-Content -LiteralPath $directFile -Encoding UTF8 -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
 $origFile = Join-Path $guard 'firewall-original.json'
 $allowFile = Join-Path $guard 'firewall-allow-original.json'
 $legacy = (Test-Path -LiteralPath $origFile) -or (Test-Path -LiteralPath $allowFile) -or
@@ -62,10 +69,12 @@ if ($legacy) { Log 'old Windows Firewall kill switch found: it is replaced once 
 
 $applied = $false
 try {
-    $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]$paths, 'Meta')
+    $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]$paths, 'Meta', [string[]]$direct)
     if ($plan.CorePaths.Count -eq 0) { throw 'no Clash core program found to permit' }
     Log ('plan: ' + $plan)
     foreach ($p in $plan.CorePaths) { Log ('  permit ' + $p) }
+    foreach ($p in $plan.DirectPaths) { Log ('  permit (direct, set by the user) ' + $p) }
+    if ($direct.Count -gt $plan.DirectPaths.Count) { Log ('  WARN: ' + ($direct.Count - $plan.DirectPaths.Count) + ' direct program(s) not found on disk, left out') }
 
     # One transaction: the filters are all there or none are.
     $applied = $true
