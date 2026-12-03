@@ -354,7 +354,7 @@ namespace ClashGuard
             string json = new JavaScriptSerializer().Serialize(new Dictionary<string, string> { { "name", member } });
             string body = Call("PUT", "/proxies/" + Uri.EscapeDataString(group), json, 8000, out status);
             if (status == 204 || status == 200) return null;
-            if (body == null && status == 0) return "连不上 Clash 内核";
+            if (body == null && status == 0) return "无法连接 Clash 内核";
             return "Clash 内核拒绝了（HTTP " + status + (string.IsNullOrEmpty(body) ? "" : "：" + body.Trim()) + "）";
         }
 
@@ -592,7 +592,7 @@ namespace ClashGuard
                 if (ms > 0) return ms;
             }
             object msg;
-            error = j == null ? (status == 0 ? "测不了（连不上 Clash 内核）" : "HTTP " + status)
+            error = j == null ? (status == 0 ? "无法连接 Clash 内核" : "HTTP " + status)
                   : j.TryGetValue("message", out msg) ? Convert.ToString(msg) : "超时";
             return null;
         }

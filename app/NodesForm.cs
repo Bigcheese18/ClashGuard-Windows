@@ -37,6 +37,12 @@ namespace ClashGuard
         string _liveNow;
         List<string> _liveExits;
         int _liveState, _liveGen; // 0 reading, 1 known, 2 core unreachable
+        // While the core is unreachable it is asked again now and then, so the page recovers by itself.
+        readonly System.Windows.Forms.Timer _liveRetry = new System.Windows.Forms.Timer { Interval = 4000 };
+        // Results from the background that came before the window handle existed (BeginInvoke
+        // cannot run them then); handed over once it is created.
+        readonly List<Action> _uiQueue = new List<Action>();
+        bool _uiReady, _liveAsking;
         // The jump group likewise (which jump is in use); null when unknown.
         string _liveJumpNow;
         List<string> _liveJumps;
@@ -211,6 +217,12 @@ namespace ClashGuard
             _lstJumps.SelectedIndexChanged += (s, e) => UpdateButtons();
             _lstExits.SelectedIndexChanged += (s, e) => UpdateButtons();
             _lstRoutes.SelectedIndexChanged += (s, e) => UpdateButtons();
+            _liveRetry.Tick += (s, e) =>
+            {
+                // Not while saving: that flow asks the core itself and reloads at the end.
+                if (_liveState == 2 && !_busy && !_liveAsking && !IsDisposed) QueryLive(true);
+                else if (_liveState != 2) _liveRetry.Stop();
+            };
 
             Reload();
             Center();
@@ -329,7 +341,8 @@ namespace ClashGuard
             if (_ed == null || _ed.Problem != null) return;
             StatusLine hint = jumps ? _hintJump : _hintExit;
             if (_preview) { SetHint(hint, null, "预览模式不测速。"); return; }
-            if (_liveState != 1) { SetHint(hint, false, "连不上 Clash 内核，测不了（Clash Verge 开着吗？）"); return; }
+            if (_liveState == 0) { SetHint(hint, null, "正在读取当前线路，请稍候再测速。"); return; }
+            if (_liveState != 1) { SetHint(hint, false, "无法连接 Clash 内核，暂时无法测速。请确认 Clash Verge 已启动。"); return; }
             List<string> names = jumps ? _ed.Jumps.Where(j => !j.Dead && j.IsProxy).Select(j => j.Name).ToList()
                                        : _ed.Exits.Select(x => x.Name).ToList();
             List<string> live = jumps ? _liveJumps : _liveExits;
@@ -449,14 +462,19 @@ namespace ClashGuard
             QueryLive();
         }
 
-        /// <summary>Asks the running core which residential and which jump are in use, then re-renders.</summary>
-        void QueryLive()
+        /// <summary>
+        /// Asks the running core which residential and which jump are in use, then re-renders.
+        /// <paramref name="retry"/>: asked again while the core is unreachable; the page keeps
+        /// saying so until the core answers, and nothing is drawn when it still does not.
+        /// </summary>
+        void QueryLive(bool retry = false)
         {
             if (_preview || _ed == null || _ed.Problem != null) return;
             string group = _ed.ExitGroup;
             string jumpGroup = _ed.Chain && _ed.JumpProblem == null ? _ed.JumpGroup : null;
             int gen = ++_liveGen;
-            _liveState = 0;
+            if (!retry) _liveState = 0;
+            _liveAsking = true;
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 List<string> all, jumps = null;
@@ -465,6 +483,10 @@ namespace ClashGuard
                 OnUi(() =>
                 {
                     if (gen != _liveGen) return;
+                    _liveAsking = false;
+                    if (all == null) _liveRetry.Start();
+                    else _liveRetry.Stop();
+                    if (retry && all == null && _liveState == 2) return;
                     _liveNow = now;
                     _liveExits = all;
                     _liveJumpNow = jumps != null ? jumpNow : null;
@@ -555,9 +577,10 @@ namespace ClashGuard
         {
             known = false;
             if (_ed == null || _ed.Problem != null) return "";
-            if (_preview && _liveState != 1) return "预览模式：不读取 Clash 内核，看不到现在用的线路。";
-            if (_liveState == 0) return "正在读取现在用的线路…";
-            if (_liveState == 2 || _liveNow == null) return "连不上 Clash 内核，看不出现在用的线路（Clash Verge 开着吗？）";
+            if (_preview && _liveState != 1) return "预览模式：不读取 Clash 内核，不显示当前线路。";
+            if (_liveState == 0) return "正在读取当前线路…";
+            if (_liveState == 2) return "无法连接 Clash 内核，暂时读取不到当前线路。请确认 Clash Verge 已启动，连接恢复后本页会自动刷新。";
+            if (_liveNow == null) return "Clash 内核没有返回正在使用的节点，暂时无法显示当前线路。";
             known = true;
             if (!_ed.Chain) return "现在用的线路（只用住宅，没有跳板）：";
             if (IsJumpOnly(_liveNow)) return "现在用的线路（直连，网站看到的是这个节点的 IP）：";
@@ -937,7 +960,8 @@ namespace ClashGuard
         /// </summary>
         void ApplySwitches()
         {
-            if (_liveState != 1 || _liveExits == null) { Status("连不上 Clash 内核，现在切换不了（Clash Verge 开着吗？）", false); QueryLive(); return; }
+            if (_liveState == 0) { Status("正在读取当前线路，请稍候再点「保存并生效」。"); return; }
+            if (_liveState != 1 || _liveExits == null) { Status("无法连接 Clash 内核，暂时无法切换线路。请确认 Clash Verge 已启动后再试。", false); QueryLive(); return; }
             string jumpGroup = _ed.JumpGroup, exitGroup = _ed.ExitGroup;
             string jump = _switchJumpAfterSave, exit = _switchExitAfterSave;
             const string reload = "还没加载进 Clash：Clash Verge 可能还在用旧配置，重启它再试";
@@ -1089,9 +1113,44 @@ namespace ClashGuard
             _lbStatus.Set(ok == true ? Mark.Ok : ok == false ? Mark.Fail : Mark.Wait, text);
         }
 
+        /// <summary>
+        /// Runs <paramref name="a"/> on the UI thread. The core answers in a few milliseconds, often
+        /// before the window handle exists (the form is built, then hosted and shown): BeginInvoke
+        /// throws then, so such actions wait in a queue until the handle is created.
+        /// </summary>
         void OnUi(Action a)
         {
+            lock (_uiQueue)
+            {
+                if (!_uiReady) { _uiQueue.Add(a); return; }
+            }
             try { if (!IsDisposed) BeginInvoke(a); } catch (InvalidOperationException) { }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            List<Action> queued;
+            lock (_uiQueue)
+            {
+                _uiReady = true;
+                queued = new List<Action>(_uiQueue);
+                _uiQueue.Clear();
+            }
+            foreach (Action a in queued)
+                try { BeginInvoke(a); } catch (InvalidOperationException) { }
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            _liveRetry.Stop();
+            base.OnFormClosed(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _liveRetry.Dispose();
+            base.Dispose(disposing);
         }
 
         void SetBusy(bool busy)
