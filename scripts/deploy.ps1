@@ -20,6 +20,9 @@ param(
     # The signed-in user's AppData\Roaming (the tray passes it: an elevated run may see an
     # administrator's): Firefox profiles are found there.
     [string]$UserAppData = $env:APPDATA,
+    # The signed-in user's SID (the tray passes it, for the same reason): that user keeps write
+    # access to the program folder (harden_appdir.ps1). Default: the account running this.
+    [string]$UserSid = '',
     [string]$BackupDir = (Join-Path $env:USERPROFILE ('clash-guard-backup\deploy-' + (Get-Date -Format 'yyyyMMdd-HHmmss')))
 )
 
@@ -67,6 +70,19 @@ Log 'ClashGuard deploy start'
 Log ('repo=' + $root)
 Log ('backup=' + $BackupDir)
 Log ('v2rayN=' + $V2rayNDir + ' clashVerge=' + $ClashVergeDir)
+
+# 0a. The program folder: this script and the kill switch's scripts (copied from here to run as
+#     SYSTEM) come from it, so only administrators, SYSTEM and the user may change it. Leaves
+#     anything but a ClashGuard release folder alone (the repo itself, for one).
+$harden = Join-Path $root 'harden_appdir.ps1'
+if (Test-Path -LiteralPath $harden) {
+    & $harden -Dir (Split-Path -Parent $root) -UserSid $UserSid -LogFile $log
+    $hc = $LASTEXITCODE
+    if ($hc -eq 1) { Log 'WARN: program folder permissions not changed (see the lines above); protection continues' }
+    elseif ($hc -eq 2) { Log 'program folder left as it is (not a ClashGuard release folder)' }
+} else {
+    Log 'WARN: harden_appdir.ps1 missing; program folder permissions not checked'
+}
 
 # 0. cutover: make Clash Verge the only active client. If TUN is down or the
 #    restored config.yaml would override the profile (IPv6/mips/no strict-route),

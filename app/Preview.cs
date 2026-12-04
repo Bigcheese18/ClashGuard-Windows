@@ -106,7 +106,7 @@ namespace ClashGuard
         }
 
         /// <summary>
-        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy]
+        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone]
         /// [WxH] [page] [arg]: the window at that client size in 96-DPI pixels (default 1140x800; narrower than 940
         /// shrinks the side bar to icons, and a narrow overview stacks in one column), showing page:
         /// overview (default), ipsuper|ippure|netcoffee (loads the real site; arg = milliseconds to wait,
@@ -182,6 +182,11 @@ namespace ClashGuard
                 case "checking": x.Udp = null; x.Claude = null; x.Pure = null; x.Type = null; x.Trust = null; x.Dns = null; break;
                 case "dnsleak": x.Dns.Servers.Add(new DnsServer { Ip = "198.51.100.53", Country = "CN", CountryName = "China", Org = "Example Telecom" }); break;
                 case "nopolicy": l.ChromeWebRtc = null; l.EdgeWebRtc = null; l.FirefoxRelayOnly = 0; x.Dns.FakeIp = false; x.Dns.FakeIpAnswer = "93.184.215.14"; break;
+                // Other accounts can change the program folder (设置 → 程序文件夹权限, and the overview's advice).
+                case "folder": l.Folder = new FolderAcl.Result { Dir = @"D:\ClashGuard", Writers = { @"NT AUTHORITY\Authenticated Users" } }; break;
+                case "folderok": l.Folder = new FolderAcl.Result { Dir = @"D:\ClashGuard" }; break;
+                // A direct program an update moved (its old path is gone): 重新选择.
+                case "directgone": l.DirectApps[1] = @"D:\Steam-old\steam.exe"; break;
             }
             Verdict v = Probe.Evaluate(l, x, streak);
             var run = new LastRun { LogPath = "run-acceptance.log", Time = DateTime.Now.AddMinutes(-42), Finished = true, Tests = new System.Collections.Generic.List<TestResult>() };

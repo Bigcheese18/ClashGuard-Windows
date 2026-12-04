@@ -70,7 +70,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard
 ## 7. 仍然无法上网
 
 - 用手机热点查找资料。
-- 网络恢复后，在 ClashGuard「遇到问题」里导出诊断包，附在 [GitHub Issues](https://github.com/Bigcheese18/ClashGuard-Windows/issues) 中。诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段。
+- 网络恢复后，在 ClashGuard「遇到问题」里导出诊断包，附在 [GitHub Issues](https://github.com/liuyun-c/ClashGuard-Windows/issues) 中。诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段。
 
 ## 附：从 0.4 及更早版本升级的电脑
 

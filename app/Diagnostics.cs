@@ -164,6 +164,8 @@ namespace ClashGuard
                               "   读取来源: " + l.FirewallSource + (l.FirewallError != null ? "   错误: " + l.FirewallError : ""));
                 sb.AppendLine("TUN(Meta) Up: " + l.TunUp + "   服务已装: " + l.ServiceInstalled + "   服务运行: " + l.ServiceRunning + "   客户端运行: " + l.ClientRunning);
                 sb.AppendLine("watchdog 最近: " + (l.WatchdogLast.HasValue ? l.WatchdogLast.Value.ToString("yyyy-MM-dd HH:mm:ss") : "无") + "   " + l.WatchdogLastLine);
+                sb.AppendLine("程序文件夹权限: " + FolderAcl.Describe(l.Folder));
+                sb.AppendLine("直连程序: " + l.DirectApps.Count + " 个，文件不存在 " + l.MissingDirectApps.Count + " 个");
                 sb.AppendLine();
             }
             if (x != null)
@@ -497,6 +499,15 @@ namespace ClashGuard
                 }
                 catch { }
             }
+            // Other people's accounts that can change the program folder (named in the advice).
+            try
+            {
+                FolderAcl.Result folder = FolderAcl.Cached();
+                if (folder != null)
+                    foreach (string n in folder.Personal)
+                        if (n.Length >= 3 && seen.Add(n)) r._literals.Add(n);
+            }
+            catch { }
             r._literals.Sort((a, b) => b.Length.CompareTo(a.Length));
             return r;
         }

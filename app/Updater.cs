@@ -29,15 +29,16 @@ namespace ClashGuard
     /// <summary>
     /// 检查更新 and 更新. Asks GitHub for the latest release (at most once a day on its own, any
     /// time when asked), and replaces this folder with it: the zip is checked against the size
-    /// and SHA-256 GitHub lists for it and unpacked under %TEMP%, then a short PowerShell script
-    /// waits for ClashGuard to exit, copies the new files over this folder and starts the new
-    /// ClashGuard. The kill switch is the system's (firewall rules and a scheduled task), so the
-    /// network stays protected while the tray app is away.
+    /// and SHA-256 GitHub lists for it and against the release signature (<zip>.sig, see
+    /// <see cref="ReleaseSignature"/>; a release without one is not installed), and unpacked under
+    /// %TEMP%; then a short PowerShell script waits for ClashGuard to exit, copies the new files
+    /// over this folder and starts the new ClashGuard. The kill switch is the system's (WFP filters
+    /// and scheduled tasks), so the network stays protected while the tray app is away.
     /// Only GitHub is contacted, with a "ClashGuard/版本" user agent and nothing else about the PC.
     /// </summary>
     static class Updater
     {
-        const string Api = "https://api.github.com/repos/Bigcheese18/ClashGuard-Windows/releases/latest";
+        const string Api = "https://api.github.com/repos/liuyun-c/ClashGuard-Windows/releases/latest";
         const string Downloads = Paths.RepoUrl + "/releases/download/";
         public const string ReleasesPage = Paths.RepoUrl + "/releases/latest";
 
@@ -193,8 +194,12 @@ namespace ClashGuard
         public static string Download(Release r, Action<long, long> progress, Func<bool> cancel)
         {
             if (r.ZipUrl.Length == 0) throw new InvalidDataException("这个版本没有附带 ClashGuard 的 zip");
+            // The signature covers the file name, and the name carries the version.
+            string expected = "ClashGuard-" + r.Tag + ".zip";
+            if (!string.Equals(r.ZipName, expected, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("发布页上的文件名（" + r.ZipName + "）和版本号 " + r.Tag + " 对不上，已停止更新");
             Directory.CreateDirectory(WorkDir);
-            string zip = Path.Combine(WorkDir, Path.GetFileName(r.ZipName));
+            string zip = Path.Combine(WorkDir, expected);
             var req = (HttpWebRequest)WebRequest.Create(r.ZipUrl);
             req.Proxy = null; // TUN carries everything, as for the exit checks
             req.Timeout = 30000;
@@ -219,13 +224,18 @@ namespace ClashGuard
             long len = new FileInfo(zip).Length;
             if (r.ZipSize > 0 && len != r.ZipSize)
                 throw new InvalidDataException("下载不完整（" + len + " / " + r.ZipSize + " 字节），再试一次");
-            if (r.Sha256 != null)
+            string hash = ReleaseSignature.Sha256File(zip);
+            if (r.Sha256 != null && hash != r.Sha256)
             {
-                string hash;
-                using (var sha = SHA256.Create())
-                using (FileStream f = File.OpenRead(zip))
-                    hash = BitConverter.ToString(sha.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
-                if (hash != r.Sha256) throw new InvalidDataException("下载的文件和发布页登记的校验值不一样，已丢弃");
+                File.Delete(zip);
+                throw new InvalidDataException("下载的文件和发布页登记的校验值不一样，已丢弃");
+            }
+            string sig = DownloadSignature(r);
+            if (!ReleaseSignature.Verify(expected, hash, sig))
+            {
+                File.Delete(zip);
+                App.Log("update: signature check failed for " + expected + " sha256=" + hash);
+                throw new InvalidDataException("签名校验没有通过：下载的文件不是 ClashGuard 发布者签名的版本，可能被替换过，已丢弃");
             }
 
             string dir = Path.Combine(WorkDir, r.Tag);
@@ -240,6 +250,42 @@ namespace ClashGuard
             string src = Path.GetDirectoryName(exes[0]);
             if (!File.Exists(Path.Combine(src, "scripts", "deploy.ps1"))) throw new InvalidDataException("压缩包里缺少 scripts 文件夹");
             return src;
+        }
+
+        /// <summary>The release's signature file (<zip>.sig next to the zip), as text.</summary>
+        static string DownloadSignature(Release r)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                var req = (HttpWebRequest)WebRequest.Create(r.ZipUrl + ".sig");
+                req.Proxy = null;
+                req.Timeout = 30000;
+                req.ReadWriteTimeout = 30000;
+                req.UserAgent = "ClashGuard/" + App.Version;
+                // A fresh connection: the one to github.com from the zip's first request has sat idle
+                // through the whole download, and GitHub may have closed it ("connection closed unexpectedly").
+                req.KeepAlive = false;
+                try
+                {
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (Stream s = resp.GetResponseStream())
+                    {
+                        var buf = new byte[8192];
+                        int got = 0, n;
+                        while (got < buf.Length && (n = s.Read(buf, got, buf.Length - got)) > 0) got += n;
+                        if (got == buf.Length) throw new InvalidDataException("签名文件格式不对，已停止更新");
+                        return Encoding.ASCII.GetString(buf, 0, got);
+                    }
+                }
+                catch (WebException e)
+                {
+                    var resp = e.Response as HttpWebResponse;
+                    if (resp != null && (int)resp.StatusCode == 404)
+                        throw new InvalidDataException("这个版本没有附带签名文件，无法确认它出自 ClashGuard 的发布者，已停止自动更新。需要的话，可以到发布页手动下载");
+                    if (attempt >= 2 || e.Status == WebExceptionStatus.ProtocolError) throw;
+                    App.Log("update: signature download, try again: " + e.Message);
+                }
+            }
         }
 
         /// <summary>Null when this folder can take the new files; otherwise why not.</summary>
@@ -416,7 +462,7 @@ namespace ClashGuard
                         _bar.Value = total > 0 ? (float)got / total : 0;
                         _what.Text = Mb(got) + (total > 0 ? " / " + Mb(total) : "");
                     }), () => _cancel);
-                    Post(() => { _what.Text = "已下载，校验通过。"; DialogResult = DialogResult.OK; Close(); });
+                    Post(() => { _what.Text = "已下载，签名校验通过。"; DialogResult = DialogResult.OK; Close(); });
                 }
                 catch (Exception ex)
                 {

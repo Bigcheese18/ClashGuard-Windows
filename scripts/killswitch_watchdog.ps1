@@ -34,6 +34,13 @@ function Log($m) {
     try {
         $mtx = New-Object System.Threading.Mutex($false, 'ClashGuardLogMutex')
         if ($mtx.WaitOne(10000)) {
+            # Two or three lines a minute: past 1 MB the log moves to watchdog.log.old (replacing the
+            # previous one), so the two stay under 2 MB. Readers only look at the last lines.
+            $fi = New-Object System.IO.FileInfo($log)
+            if ($fi.Exists -and $fi.Length -gt 1MB) {
+                [System.IO.File]::Copy($log, $log + '.old', $true)
+                [System.IO.File]::WriteAllText($log, '', (New-Object System.Text.UTF8Encoding($false)))
+            }
             [System.IO.File]::AppendAllText($log, $line + [Environment]::NewLine, (New-Object System.Text.UTF8Encoding($false)))
         }
     } catch { } finally {

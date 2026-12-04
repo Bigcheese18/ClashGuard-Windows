@@ -25,14 +25,38 @@ function Add-Result($n, $ok, $detail, $skip = $false) {
     $state = if ($skip) { 'SKIP' } elseif ($ok) { 'PASS' } else { 'FAIL' }
     Log ("TEST $n $state $detail")
 }
-function HttpGet($url) {
-    $body = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s -o NUL -w '%{http_code}' --max-time 25 $url 2>$null
-    return [pscustomobject]@{ Code = [string]$body; Body = ''; Exit = $LASTEXITCODE }
+# -Retry is for checks that expect the site to answer: after a failed connection
+# (curl exit not 0) wait 2 s and try once more. One dropped connection on the
+# jump/residential line is not a leak and must not fail acceptance; a real block
+# fails both times. Each retry is noted in $retried and shown by RetryNote.
+# Tests 9-11 expect failures and call these without -Retry.
+$retried = New-Object System.Collections.ArrayList
+function Invoke-Curl([string[]]$curlArgs, [string]$url, [bool]$retry) {
+    for ($try = 1; ; $try++) {
+        $out = & "$env:SystemRoot\System32\curl.exe" @curlArgs $url 2>$null
+        $exit = $LASTEXITCODE
+        if ($exit -eq 0 -or -not $retry -or $try -ge 2) { break }
+        [void]$retried.Add(([uri]$url).Host + ':' + $exit)
+        Start-Sleep -Seconds 2
+    }
+    return [pscustomobject]@{ Out = $out; Exit = $exit }
 }
-function HttpBody($url) {
-    $body = & "$env:SystemRoot\System32\curl.exe" --noproxy '*' -s --max-time 25 $url 2>$null
-    $text = (@($body) -join ' ')
-    return [pscustomobject]@{ Code = ''; Body = [string]$text; Exit = $LASTEXITCODE }
+function HttpGet($url, [switch]$Retry) {
+    $r = Invoke-Curl @('--noproxy', '*', '-s', '-o', 'NUL', '-w', '%{http_code}', '--max-time', '25') $url $Retry.IsPresent
+    return [pscustomobject]@{ Code = [string]$r.Out; Body = ''; Exit = $r.Exit }
+}
+function HttpBody($url, [switch]$Retry) {
+    $r = Invoke-Curl @('--noproxy', '*', '-s', '--max-time', '25') $url $Retry.IsPresent
+    return [pscustomobject]@{ Code = ''; Body = [string](@($r.Out) -join ' '); Exit = $r.Exit }
+}
+# The HTTP code, with curl's exit code when the request failed: "000/35".
+function CodeText($r) { if ($r.Exit -ne 0) { return $r.Code + '/' + $r.Exit } return $r.Code }
+# " retried=host:curlExit,..." for the retries since the last call; '' when none.
+function RetryNote {
+    if ($retried.Count -eq 0) { return '' }
+    $note = ' retried=' + ($retried -join ',')
+    $retried.Clear()
+    return $note
 }
 function Get-ClashPipeName {
     try {
@@ -194,24 +218,24 @@ Add-Result 2 $t2 ("lastRule=" + $lastRule + " proxies=" + ($groupProxies -join '
 
 # Test 3: domestic direct, myip shows a China address; core log proves DIRECT.
 $lc3 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
-$myip = HttpBody 'https://myip.ipip.net'
-$baidu = HttpGet 'https://www.baidu.com'
-$bili = HttpGet 'https://www.bilibili.com'
+$myip = HttpBody 'https://myip.ipip.net' -Retry
+$baidu = HttpGet 'https://www.baidu.com' -Retry
+$bili = HttpGet 'https://www.bilibili.com' -Retry
 $ev3 = if ($lc3) { $t = Read-ClashLogStream $lc3 5; $lc3.Dispose(); $t } else { '' }
 $eBaidu = @(Get-ConnEvidence $ev3 'www.baidu.com')
 $log3 = (-not $clashPipe) -or (($eBaidu.Count -gt 0) -and ($eBaidu[0].Chain -match 'DIRECT'))
 $t3 = ($myip.Body -match '中国') -and ($baidu.Code -match '^(200|301|302)$') -and ($bili.Code -match '^(200|301|302)$') -and $log3
-Add-Result 3 $t3 ("myip=" + ($myip.Body -replace '\s+', ' ').Trim() + " baidu=" + $baidu.Code + " bili=" + $bili.Code + " log=" + $(if ($eBaidu.Count) { $eBaidu[0].Rule + '->' + $eBaidu[0].Chain } else { 'n/a' }))
+Add-Result 3 $t3 ("myip=" + ($myip.Body -replace '\s+', ' ').Trim() + " baidu=" + (CodeText $baidu) + " bili=" + (CodeText $bili) + " log=" + $(if ($eBaidu.Count) { $eBaidu[0].Rule + '->' + $eBaidu[0].Chain } else { 'n/a' }) + (RetryNote))
 
 # Test 4: overseas endpoints all share one exit IP (residential, or the jump with 只用跳板), outside CN/HK/MO.
 $lc4 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
-$ipify = HttpBody 'https://api.ipify.org'
-$ipinfoIp = HttpBody 'https://ipinfo.io/ip'
-$ipinfoCountry = HttpBody 'https://ipinfo.io/country'
-$httpbin = HttpBody 'https://httpbin.org/ip'
-$claude = HttpGet 'https://claude.ai'
-$statsig = HttpGet 'https://statsig.com'
-$gtm = HttpGet 'https://www.googletagmanager.com'
+$ipify = HttpBody 'https://api.ipify.org' -Retry
+$ipinfoIp = HttpBody 'https://ipinfo.io/ip' -Retry
+$ipinfoCountry = HttpBody 'https://ipinfo.io/country' -Retry
+$httpbin = HttpBody 'https://httpbin.org/ip' -Retry
+$claude = HttpGet 'https://claude.ai' -Retry
+$statsig = HttpGet 'https://statsig.com' -Retry
+$gtm = HttpGet 'https://www.googletagmanager.com' -Retry
 $ev4 = if ($lc4) { $t = Read-ClashLogStream $lc4 5; $lc4.Dispose(); $t } else { '' }
 $eClaude = @(Get-ConnEvidence $ev4 'claude.ai')
 $eIpinfo = @(Get-ConnEvidence $ev4 'ipinfo.io')
@@ -222,7 +246,7 @@ $same = ($ips.Count -eq 3) -and (($ips | Select-Object -Unique).Count -eq 1)
 $country = ($ipinfoCountry.Body -replace '\s+', '').Trim()
 $bad = ($country -eq '') -or ($country -in @('CN', 'HK', 'MO'))
 $t4 = $same -and (-not $bad) -and ($claude.Code -match '^(200|301|302|403)$') -and ($statsig.Code -match '^(200|301|302|403)$') -and ($gtm.Code -match '^(200|301|302|400|403|404)$') -and $log4
-Add-Result 4 $t4 ("ips=" + ($ips -join ',') + " country=$country claude=" + $claude.Code + " statsig=" + $statsig.Code + " gtm=" + $gtm.Code + " log=" + $(if ($eClaude.Count) { $eClaude[0].Rule + '->' + $eClaude[0].Chain } else { 'n/a' }))
+Add-Result 4 $t4 ("ips=" + ($ips -join ',') + " country=$country claude=" + (CodeText $claude) + " statsig=" + (CodeText $statsig) + " gtm=" + (CodeText $gtm) + " log=" + $(if ($eClaude.Count) { $eClaude[0].Rule + '->' + $eClaude[0].Chain } else { 'n/a' }) + (RetryNote))
 
 # Test 5: DNS is fake-ip, no AAAA, DoH via 海外出口, random name hits the core log.
 Clear-DnsClientCache -ErrorAction SilentlyContinue
@@ -246,7 +270,7 @@ Add-Result 5 $t5 ("rand=$rand A=" + (($dns | Where-Object IPAddress | Select-Obj
 
 # Test 6: raw IP through TUN, egress is the overseas exit IP (the residential, or the jump with 只用跳板), location not CN.
 $lc6 = if ($clashPipe) { Start-ClashLogStream $clashPipe $clashSecret } else { $null }
-$trace = HttpBody 'https://1.1.1.1/cdn-cgi/trace'
+$trace = HttpBody 'https://1.1.1.1/cdn-cgi/trace' -Retry
 $ev6 = if ($lc6) { $t = Read-ClashLogStream $lc6 5; $lc6.Dispose(); $t } else { '' }
 $eTrace = @(Get-ConnEvidence $ev6 '1.1.1.1')
 $log6 = (-not $clashPipe) -or (($eTrace.Count -gt 0) -and ($eTrace[0].Chain -notmatch 'DIRECT'))
@@ -255,7 +279,7 @@ $traceLoc = ''
 if ($trace.Body -match 'ip=([0-9.]+)') { $traceIp = $Matches[1] }
 if ($trace.Body -match 'loc=([A-Z]+)') { $traceLoc = $Matches[1] }
 $t6 = ($trace.Exit -eq 0) -and ($traceIp -ne '') -and ($traceIp -eq $ipify.Body.Trim()) -and ($traceLoc -ne 'CN') -and $log6
-Add-Result 6 $t6 ("traceIp=$traceIp loc=$traceLoc residential=" + $ipify.Body.Trim() + " log=" + $(if ($eTrace.Count) { $eTrace[0].Rule + '->' + $eTrace[0].Chain } else { 'n/a' }))
+Add-Result 6 $t6 ("traceIp=$traceIp loc=$traceLoc residential=" + $ipify.Body.Trim() + " log=" + $(if ($eTrace.Count) { $eTrace[0].Rule + '->' + $eTrace[0].Chain } else { 'n/a' }) + (RetryNote))
 
 # Test 7: the last install segment is OK and contains no FAIL.
 $klog = Join-Path $guard 'killswitch-install.log'

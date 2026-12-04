@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 中文
 
-[![Release](https://img.shields.io/github/v/release/Bigcheese18/ClashGuard-Windows)](https://github.com/Bigcheese18/ClashGuard-Windows/releases/latest)
+[![Release](https://img.shields.io/github/v/release/liuyun-c/ClashGuard-Windows)](https://github.com/liuyun-c/ClashGuard-Windows/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
 
@@ -66,7 +66,8 @@ ClashGuard 是 Windows 上配合 [Clash Verge Rev](https://github.com/clash-verg
 **验收与维护**
 
 - 自动验收分两组：普通验收 1-9 不断网，约 1 分钟；破坏性验收 1-3 主动模拟故障，验证出口失效、服务停止时不会泄漏。
-- 一键关闭与开启保护、恢复到部署前、桌面「恢复网络」快捷方式、导出脱敏的诊断包、在线检查和安装更新。
+- 一键关闭与开启保护、恢复到部署前、桌面「恢复网络」快捷方式、导出脱敏的诊断包、在线检查和安装更新（安装前核对发布者签名，未签名或签名不符的版本不会安装）。
+- 程序文件夹只允许管理员、系统和当前用户修改：ClashGuard 会以管理员身份运行其中的脚本，其他账户能改动它就能借机提权。部署和开启保护时自动收紧，设置中也可以手动收紧。
 
 ## 工作原理
 
@@ -122,7 +123,7 @@ ClashGuard 是 Windows 上配合 [Clash Verge Rev](https://github.com/clash-verg
 
 ## 安装与部署
 
-1. 从 [Releases](https://github.com/Bigcheese18/ClashGuard-Windows/releases/latest) 下载 `ClashGuard-v*.zip`，解压到 `D:\ClashGuard` 这类固定位置。请勿放在桌面：部分安全软件会限制桌面上的程序及其启动的脚本。
+1. 从 [Releases](https://github.com/liuyun-c/ClashGuard-Windows/releases/latest) 下载 `ClashGuard-v*.zip`，解压到 `D:\ClashGuard` 这类固定位置，单独一个文件夹，名字以 ClashGuard 开头。请勿放在桌面：部分安全软件会限制桌面上的程序及其启动的脚本。部署时会收紧这个文件夹的权限，只允许管理员、系统和你的账户修改。
 2. 双击 `ClashGuard.exe`。程序没有代码签名，如出现 SmartScreen 提示，选择「更多信息 → 仍要运行」。
 3. 首次运行会打开部署向导，按页面提示完成以下步骤，全程约 10 分钟：
 
@@ -166,7 +167,7 @@ ClashGuard 常驻系统托盘，盾牌图标的颜色表示当前状态：
 | 管理节点 | 添加或删除跳板、更换住宅出口、测速、切换连接方式 |
 | Clash Verge | 打开 Clash Verge 自身的窗口 |
 | 遇到问题 | 断网时按顺序处理的步骤，以及导出诊断包 |
-| 设置 | 开机自启、IP 变化提醒、自动检查更新、恢复网络快捷方式、部署向导、恢复到部署前、关于 |
+| 设置 | 开机自启、IP 变化提醒、自动检查更新、恢复网络快捷方式、部署向导、程序文件夹权限、恢复到部署前、关于 |
 
 <p align="center">
   <img src="docs/images/ui-accept.png" alt="验收" width="760">
@@ -250,6 +251,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard
 | 注册表 | Chrome 策略 `WebRtcIPHandling`、Edge 策略 `WebRtcLocalhostIpHandling`；Clash Verge 与 ClashGuard 的开机自启 |
 | Firefox | 每个配置文件的 `user.js` 末尾加一段 `media.peerconnection.ice.relay_only`（以 ClashGuard 注释标记，保留文件中原有的内容） |
 | 桌面 | 「ClashGuard 恢复网络」快捷方式 |
+| 程序文件夹（如 `D:\ClashGuard`） | 权限改为管理员和 SYSTEM 完全控制、当前用户可修改、其他账户只读（不再继承上级文件夹的权限）；只改名字以 ClashGuard 开头、且只有发布包内容的文件夹 |
 | `%USERPROFILE%\clash-guard-backup\` | 部署前的完整备份，以及该备份专用的 `restore.ps1` |
 | `%APPDATA%\ClashGuard\` | 托盘程序的日志、验收与操作记录、保护记录（最近 31 天） |
 
@@ -265,7 +267,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File app\test.ps1       # 回归�
 powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1 # 用示例数据重新生成截图
 ```
 
-每次推送都会由 GitHub Actions 编译并运行回归测试；推送 `v*` 标签时自动打包并上传到对应的 Release。
+每次推送都会由 GitHub Actions 编译并运行回归测试；推送 `v*` 标签时自动打包并上传到对应的 Release。发布前，维护者在本机用自己的私钥运行 `app\sign-release.ps1 -Tag vX.Y.Z`，为 zip 生成签名文件并上传；应用内更新只安装签名有效的版本。
 
 ```
 ClashGuard-Windows/
@@ -288,7 +290,7 @@ ClashGuard-Windows/
 ## 已知限制
 
 - 断网保护会阻止程序绕过代理直接联网：ToDesk、Steam 等依赖直连的应用可能无法使用。可以把它们设为直连程序（使用真实 IP），或临时关闭保护。
-- 直连程序按路径放行：程序更新后换了安装位置，需要重新添加。程序如果通过其他进程（例如单独的更新程序或服务）联网，那些进程也要分别添加。
+- 直连程序按路径放行：程序更新后换了安装位置，需要在「直连程序」中点击「重新选择」（找不到文件时托盘会提醒）。程序如果通过其他进程（例如单独的更新程序或服务）联网，那些进程也要分别添加。
 - Firefox 的 WebRTC 设置为只经中继服务器：没有配置 TURN 服务器的网页视频通话在 Firefox 中可能无法建立连接；Chrome 和 Edge 不受影响。
 - 住宅代理只支持 TCP，去海外的 UDP 一律拒绝：海外游戏、语音和视频通话等必须使用 UDP 的功能不可用（浏览器会自动改用 TCP，国内 UDP 不受影响）。
 - 程序没有代码签名，首次运行可能出现 SmartScreen 提示。

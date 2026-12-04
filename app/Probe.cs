@@ -43,6 +43,10 @@ namespace ClashGuard
         public int FirefoxProfiles;    // this user's Firefox profiles
         public int FirefoxRelayOnly;   // of them, with relay_only in user.js
         public List<string> DirectApps = new List<string>(); // programs set to go direct (direct-apps.txt)
+        public FolderAcl.Result Folder;   // who else can change the program folder; null for a dev build
+
+        /// <summary>Direct programs whose file is gone (an update moved them): they cannot go direct now.</summary>
+        public List<string> MissingDirectApps { get { return DirectApps.Where(p => !ClashGuard.DirectApps.Exists(p)).ToList(); } }
 
         /// <summary>The Windows Firewall kill switch of ClashGuard 0.4 and earlier (outbound Block plus its rule group).</summary>
         public bool LegacyFirewall { get { return FirewallBlock && GuardRules > 0; } }
@@ -325,6 +329,8 @@ namespace ClashGuard
             s.FirefoxProfiles = ff.Count;
             s.FirefoxRelayOnly = Browsers.FirefoxRelayOnly(ff);
             s.DirectApps = DirectApps.Read();
+            try { s.Folder = FolderAcl.Cached(); }
+            catch (Exception e) { App.Log("folder acl: " + e.Message); }
             return s;
         }
 
@@ -957,7 +963,32 @@ namespace ClashGuard
                 v.Severity = Severity.Info;
                 v.Advice += "\n自愈任务已超过 " + WatchdogStaleMinutes + " 分钟未运行：请先运行普通验收；如需重新部署，关闭再重新开启「断网保护」即可。";
             }
+            List<string> missing = l.MissingDirectApps;
+            if (missing.Count > 0)
+            {
+                v.Severity = Severity.Info;
+                v.Advice += "\n" + MissingDirectText(missing);
+            }
+            if (l.Folder != null && l.Folder.Writers.Count > 0)
+            {
+                v.Severity = Severity.Info;
+                v.Advice += "\n" + FolderText(l.Folder);
+            }
             return v;
+        }
+
+        /// <summary>The direct programs whose file is gone, and what to do.</summary>
+        public static string MissingDirectText(List<string> missing)
+        {
+            return "直连程序 " + string.Join("、", missing.Take(3).Select(p => "「" + Path.GetFileName(p) + "」")) + (missing.Count > 3 ? " 等" : "") +
+                   " 的文件已不存在（可能更新后换了位置），目前不能直连。请在概览的「直连程序」中点击「重新选择」。";
+        }
+
+        /// <summary>Other accounts can change the program folder, and what to do.</summary>
+        public static string FolderText(FolderAcl.Result f)
+        {
+            return "其他账户（" + string.Join("、", f.Writers.Take(3)) + (f.Writers.Count > 3 ? " 等" : "") + "）也能修改程序文件夹 " + f.Dir +
+                   "，而 ClashGuard 会以管理员身份运行其中的脚本。请在「设置」中点击「收紧权限」。";
         }
     }
 }

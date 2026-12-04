@@ -2,7 +2,7 @@
 
 **English** | [中文](README.md)
 
-[![Release](https://img.shields.io/github/v/release/Bigcheese18/ClashGuard-Windows)](https://github.com/Bigcheese18/ClashGuard-Windows/releases/latest)
+[![Release](https://img.shields.io/github/v/release/liuyun-c/ClashGuard-Windows)](https://github.com/liuyun-c/ClashGuard-Windows/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
 
@@ -66,7 +66,8 @@ It consists of a tray app and a set of PowerShell scripts that handle deployment
 **Acceptance and maintenance**
 
 - Automated acceptance tests in two groups: the regular tests 1-9 never go offline and take about a minute; the disruptive tests 1-3 deliberately cause failures to prove that a dead exit or a stopped service does not leak.
-- One-click off/on, restore to the pre-deployment state, a desktop "restore network" shortcut, a redacted diagnostics zip, and in-app updates.
+- One-click off/on, restore to the pre-deployment state, a desktop "restore network" shortcut, a redacted diagnostics zip, and in-app updates (the publisher's signature is checked first; an unsigned or wrongly signed release is not installed).
+- Only administrators, SYSTEM and the current user may change the program folder: ClashGuard runs the scripts in it with admin rights, so another account that could change them could gain those rights. Deploying and turning protection on tighten it; Settings can do it as well.
 
 ## How it works
 
@@ -122,7 +123,7 @@ The kill switch, DNS and routing rules are identical in all three modes; only th
 
 ## Installation
 
-1. Download `ClashGuard-v*.zip` from [Releases](https://github.com/Bigcheese18/ClashGuard-Windows/releases/latest) and extract it to a fixed location such as `D:\ClashGuard`. Do not run it from the Desktop: some security software restricts programs there and the scripts they start.
+1. Download `ClashGuard-v*.zip` from [Releases](https://github.com/liuyun-c/ClashGuard-Windows/releases/latest) and extract it to a fixed location such as `D:\ClashGuard`: a folder of its own, with a name that starts with ClashGuard. Do not run it from the Desktop: some security software restricts programs there and the scripts they start. Deployment tightens this folder's permissions so that only administrators, SYSTEM and you can change it.
 2. Double-click `ClashGuard.exe`. The exe is not code-signed; if SmartScreen warns, choose "More info → Run anyway".
 3. On first run the deploy wizard opens. Follow its pages; the whole process takes about 10 minutes:
 
@@ -166,7 +167,7 @@ Click the icon to open the main window; the side bar switches pages:
 | 管理节点 Nodes | Add or remove jumps, change the residential exit, latency tests, connection mode |
 | Clash Verge | Opens Clash Verge's own window |
 | 遇到问题 Troubleshooting | Step-by-step help when offline, and the diagnostics zip |
-| 设置 Settings | Autostart, IP change alerts, update checks, the restore-network shortcut, deploy wizard, restore to pre-deployment state, about |
+| 设置 Settings | Autostart, IP change alerts, update checks, the restore-network shortcut, deploy wizard, program folder permissions, restore to pre-deployment state, about |
 
 <p align="center">
   <img src="docs/images/ui-accept.png" alt="Acceptance" width="760">
@@ -250,6 +251,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Program Files\ClashGuard
 | Registry | Chrome policy `WebRtcIPHandling`, Edge policy `WebRtcLocalhostIpHandling`; autostart entries for Clash Verge and ClashGuard |
 | Firefox | A block setting `media.peerconnection.ice.relay_only` at the end of each profile's `user.js` (marked with ClashGuard comments; the rest of the file is kept) |
 | Desktop | The "ClashGuard 恢复网络" (restore network) shortcut |
+| The program folder (such as `D:\ClashGuard`) | Administrators and SYSTEM full control, the current user modify, other accounts read only (nothing inherited from the parent folder); only a folder whose name starts with ClashGuard and that holds just the release |
 | `%USERPROFILE%\clash-guard-backup\` | A full backup of the pre-deployment state, with a `restore.ps1` for that backup |
 | `%APPDATA%\ClashGuard\` | Tray logs, acceptance and action records, the protection record (last 31 days) |
 
@@ -265,7 +267,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File app\test.ps1        # regres
 powershell -NoProfile -ExecutionPolicy Bypass -File app\screenshots.ps1 # regenerate the screenshots from sample data
 ```
 
-GitHub Actions builds and runs the regression tests on every push; pushing a `v*` tag packages the zip and uploads it to that release.
+GitHub Actions builds and runs the regression tests on every push; pushing a `v*` tag packages the zip and uploads it to that release. Before publishing, the maintainer runs `app\sign-release.ps1 -Tag vX.Y.Z` with their own private key to sign the zip and upload the signature; the in-app updater installs only releases with a valid signature.
 
 ```
 ClashGuard-Windows/
@@ -288,7 +290,7 @@ ClashGuard-Windows/
 ## Known limitations
 
 - The kill switch stops programs from connecting around the proxy: ToDesk, Steam and other apps that rely on direct connections may not work. Set them as direct programs (they then use the real IP), or turn protection off for a while.
-- Direct programs are permitted by path: a program that moves to a new folder after an update has to be added again, and helper processes it connects through (a separate updater or service) have to be added as well.
+- Direct programs are permitted by path: when an update moves a program to a new folder, click 重新选择 (choose again) in the 直连程序 card (the tray says when a file is gone); helper processes it connects through (a separate updater or service) have to be added as well.
 - Firefox is set to use WebRTC relay servers only: video calls on pages that configure no TURN server may fail to connect in Firefox; Chrome and Edge are not affected.
 - The residential proxy is TCP only, so overseas UDP is refused: overseas games and voice or video calls that require UDP do not work (browsers fall back to TCP; domestic UDP is unaffected).
 - The exe is not code-signed, so SmartScreen may warn on first run.

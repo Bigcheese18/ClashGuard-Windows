@@ -474,6 +474,71 @@ $got = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $ffCheck -Src (Join-Pat
 $want = 'profiles=2 before=False after=True,True same=True kept=1 relay=1'
 if ($got -eq $want) { Write-Host 'PASS browsers.ps1 Firefox user.js' } else { Write-Host "FAIL browsers.ps1 : $got"; $fail++ }
 
+function Invoke-Exe([string]$arguments) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo($exe, $arguments)
+    $psi.UseShellExecute = $false
+    $p = [System.Diagnostics.Process]::Start($psi)
+    if (-not $p.WaitForExit(60000)) { $p.Kill(); return -1 }
+    return $p.ExitCode
+}
+
+# Release signatures: the app's own checks, then sign-release.ps1 (what the maintainer runs)
+# against the app's check, with a throwaway key.
+$signOut = Join-Path $work 'sign-selftest.txt'
+$code = Invoke-Exe ('--sign-selftest "' + $signOut + '"')
+$got = if (Test-Path -LiteralPath $signOut) { (Get-Content -LiteralPath $signOut -Raw -Encoding UTF8).Trim() } else { '(no output)' }
+if ($code -eq 0 -and $got -like 'PASS *') { Write-Host "PASS sign-selftest ($got)" } else { Write-Host "FAIL sign-selftest : $got"; $fail++ }
+
+$signDir = Join-Path $work 'sign'
+New-Item -ItemType Directory -Force -Path $signDir | Out-Null
+$key = Join-Path $signDir 'test-key.xml'
+$zip = Join-Path $signDir 'ClashGuard-v1.2.3.zip'
+[IO.File]::WriteAllBytes($zip, [byte[]](1..200))
+$signer = Join-Path $app 'sign-release.ps1'
+& $ps51 -NoProfile -ExecutionPolicy Bypass -File $signer -NewKey -KeyFile $key *> $null
+& $ps51 -NoProfile -ExecutionPolicy Bypass -File $signer -Zip $zip -KeyFile $key -AnyKey *> $null
+$signed = $LASTEXITCODE
+$good = Invoke-Exe ('--verify-release "' + $zip + '" "' + $zip + '.sig" "' + $key + '"')
+$builtIn = Invoke-Exe ('--verify-release "' + $zip + '" "' + $zip + '.sig"')
+$renamed = Join-Path $signDir 'ClashGuard-v9.9.9.zip'
+Copy-Item -LiteralPath $zip -Destination $renamed
+$otherName = Invoke-Exe ('--verify-release "' + $renamed + '" "' + $zip + '.sig" "' + $key + '"')
+[IO.File]::WriteAllBytes($zip, [byte[]](2..201))
+$tampered = Invoke-Exe ('--verify-release "' + $zip + '" "' + $zip + '.sig" "' + $key + '"')
+$got = "signed=$signed good=$good builtIn=$builtIn otherName=$otherName tampered=$tampered"
+if ($got -eq 'signed=0 good=0 builtIn=1 otherName=1 tampered=1') { Write-Host 'PASS sign-release.ps1 signatures verify in the app' } else { Write-Host "FAIL sign-release.ps1 : $got"; $fail++ }
+
+# Program folder permissions: a release-like folder that Authenticated Users may change. The app's
+# check and harden_appdir.ps1 must agree; the fix runs without admin rights here (we own the folder).
+$aclDir = Join-Path $work 'ClashGuard-acl'
+New-Item -ItemType Directory -Force -Path (Join-Path $aclDir 'scripts'), (Join-Path $aclDir 'docs') | Out-Null
+Set-Content -LiteralPath (Join-Path $aclDir 'ClashGuard.exe') -Value 'x'
+Set-Content -LiteralPath (Join-Path $aclDir 'scripts\deploy.ps1') -Value 'x'
+$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+& icacls.exe $aclDir /inheritance:r /grant:r "*${me}:(OI)(CI)F" '*S-1-5-11:(OI)(CI)M' /T /Q | Out-Null
+$harden = Join-Path (Split-Path $app -Parent) 'scripts\harden_appdir.ps1'
+$aclOut = Join-Path $work 'folder-acl.txt'
+function Get-FolderAcl { $null = Invoke-Exe ('--folder-acl "' + $aclDir + '" "' + $aclOut + '"'); return ((Get-Content -LiteralPath $aclOut -Raw -Encoding UTF8) -replace '\s+', ' ').Trim() }
+$appBefore = Get-FolderAcl
+$checkOut = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $harden -Dir $aclDir -UserSid $me -CheckOnly 2>&1 | Out-String)
+$checkCode = $LASTEXITCODE
+New-Item -ItemType Directory -Force -Path (Join-Path $aclDir 'other') | Out-Null
+$appRefuse = Get-FolderAcl
+& $ps51 -NoProfile -ExecutionPolicy Bypass -File $harden -Dir $aclDir -UserSid $me *> $null
+$refuseCode = $LASTEXITCODE
+Remove-Item -LiteralPath (Join-Path $aclDir 'other') -Force
+& $ps51 -NoProfile -ExecutionPolicy Bypass -File $harden -Dir $aclDir -UserSid $me *> $null
+$fixCode = $LASTEXITCODE
+$appAfter = Get-FolderAcl
+& $ps51 -NoProfile -ExecutionPolicy Bypass -File $harden -Dir $aclDir -UserSid $me -CheckOnly *> $null
+$recheckCode = $LASTEXITCODE
+$inherited = @((Get-Acl -LiteralPath (Join-Path $aclDir 'scripts\deploy.ps1')).Access | Where-Object { -not $_.IsInherited }).Count
+# (the app's reason is in Chinese; this file has no BOM, so only look for the folder's name in it)
+$appRefuse = $appRefuse -replace 'refuse=.+other.*$', 'refuse=<names other>'
+$got = "before=[$appBefore] check=$checkCode named=$($checkOut -match 'Authenticated Users') refuse=[$appRefuse] refused=$refuseCode fixed=$fixCode after=[$appAfter] recheck=$recheckCode explicit=$inherited"
+$want = 'before=[writers=NT AUTHORITY\Authenticated Users refuse=] check=3 named=True refuse=[writers=NT AUTHORITY\Authenticated Users refuse=<names other>] refused=2 fixed=0 after=[writers= refuse=] recheck=0 explicit=0'
+if ($got -eq $want) { Write-Host 'PASS harden_appdir.ps1 and the app agree on the program folder' } else { Write-Host "FAIL program folder : $got"; $fail++ }
+
 if ($fail -gt 0) { Write-Host "$fail failed"; exit 1 }
 Write-Host 'all passed'
 exit 0

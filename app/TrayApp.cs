@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Net.NetworkInformation;
 using System.Text;
 using System.Threading;
@@ -400,8 +401,47 @@ namespace ClashGuard
             _tray.Icon = IconFor(_verdict, SystemInformation.SmallIconSize.Width);
             string tip = "ClashGuard · " + _verdict.Headline;
             _tray.Text = tip.Length > 63 ? tip.Substring(0, 62) + "…" : tip;
-            Notify();
+            if (!Notify()) NotifyOnce();
             if (_form != null && _form.Visible) Render();
+        }
+
+        static string DirectMissingNotifiedPath { get { return Path.Combine(Paths.DataDir, "direct-missing-notified.txt"); } }
+        static string FolderNotifiedPath { get { return Path.Combine(Paths.DataDir, "folder-acl-notified.txt"); } }
+
+        /// <summary>
+        /// Things to fix that do not change the state, one balloon each: a direct program whose
+        /// file is gone (again after it came back), and other accounts able to change the program
+        /// folder (once per folder). Not while protection is off or broken: that has its own.
+        /// </summary>
+        void NotifyOnce()
+        {
+            LocalState l = _local;
+            if (l == null || _runner != null || _verdict.State != Overall.Protected) return;
+            try
+            {
+                List<string> missing = l.MissingDirectApps;
+                var told = new List<string>(File.Exists(DirectMissingNotifiedPath) ? File.ReadAllLines(DirectMissingNotifiedPath, Encoding.UTF8) : new string[0]);
+                List<string> fresh = missing.Where(p => !told.Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
+                // Forget the ones that are back, so they are mentioned again if they go missing again.
+                List<string> keep = told.Where(p => missing.Contains(p, StringComparer.OrdinalIgnoreCase)).ToList();
+                if (fresh.Count > 0 || keep.Count != told.Count)
+                    File.WriteAllLines(DirectMissingNotifiedPath, keep.Concat(fresh), new UTF8Encoding(false));
+                if (fresh.Count > 0)
+                {
+                    App.Log("direct apps missing: " + string.Join(", ", fresh));
+                    _tray.ShowBalloonTip(10000, "直连程序找不到了", Probe.MissingDirectText(fresh), ToolTipIcon.Warning);
+                    return;
+                }
+
+                FolderAcl.Result f = l.Folder;
+                if (f == null || f.Writers.Count == 0) return;
+                string key = f.Dir + "|" + string.Join(",", f.Writers);
+                if (File.Exists(FolderNotifiedPath) && File.ReadAllText(FolderNotifiedPath, Encoding.UTF8).Trim() == key) return;
+                File.WriteAllText(FolderNotifiedPath, key, new UTF8Encoding(false));
+                App.Log("program folder writable by others: " + key);
+                _tray.ShowBalloonTip(10000, "程序文件夹的权限需要收紧", Probe.FolderText(f), ToolTipIcon.Warning);
+            }
+            catch (Exception e) { App.Log("notify once: " + e.Message); }
         }
 
         void Render()
@@ -409,30 +449,33 @@ namespace ClashGuard
             _form.Render(_local, _exits, _verdict, _exitBusy == 1, Restricted, _exitNotice);
         }
 
-        void Notify()
+        /// <summary>A balloon when the state changes; true when one was shown.</summary>
+        bool Notify()
         {
             Overall s = _verdict.State;
-            if (s == Overall.Checking || _notified == s) return;
+            if (s == Overall.Checking || _notified == s) return false;
             Overall? prev = _notified;
             _notified = s;
-            if (_runner != null) return; // the runner window already tells the story
+            if (_runner != null) return false; // the runner window already tells the story
             switch (s)
             {
                 case Overall.Leak:
                 case Overall.Abnormal:
                     _tray.ShowBalloonTip(10000, _verdict.Headline, FirstLine(_verdict.Advice), ToolTipIcon.Error);
-                    break;
+                    return true;
                 case Overall.TunDown:
                 case Overall.OverseasDown:
                 case Overall.AllDown:
                 case Overall.Off:
-                    if (prev.HasValue) _tray.ShowBalloonTip(8000, _verdict.Headline, FirstLine(_verdict.Advice), ToolTipIcon.Warning);
-                    break;
+                    if (!prev.HasValue) return false;
+                    _tray.ShowBalloonTip(8000, _verdict.Headline, FirstLine(_verdict.Advice), ToolTipIcon.Warning);
+                    return true;
                 case Overall.Protected:
-                    if (prev.HasValue && prev.Value != Overall.Checking && prev.Value != Overall.NotDeployed)
-                        _tray.ShowBalloonTip(5000, "已恢复：保护中", _verdict.Advice, ToolTipIcon.Info);
-                    break;
+                    if (!prev.HasValue || prev.Value == Overall.Checking || prev.Value == Overall.NotDeployed) return false;
+                    _tray.ShowBalloonTip(5000, "已恢复：保护中", _verdict.Advice, ToolTipIcon.Info);
+                    return true;
             }
+            return false;
         }
 
         static string FirstLine(string s)
@@ -661,6 +704,7 @@ namespace ClashGuard
             }
             _runner.Finished += r =>
             {
+                if (a.Key == "harden" || a.Key == "on") FolderAcl.Forget(); // deploy.ps1 tightens the folder too
                 RefreshNow();
                 if (done != null)
                 {
@@ -671,6 +715,26 @@ namespace ClashGuard
             ShowStatus();
             _form.OpenRunner(_runner);
             return true;
+        }
+
+        /// <summary>
+        /// 设置 → 收紧权限: only administrators, SYSTEM and this user may change the program folder
+        /// (scripts\harden_appdir.ps1, elevated).
+        /// </summary>
+        public void HardenFolder(IWin32Window owner)
+        {
+            string dir = FolderAcl.ReleaseDir;
+            if (dir == null) return;
+            DialogResult r = Dialog.Show(owner,
+                "将把程序文件夹的权限改为：\n\n" +
+                "• 管理员和系统：完全控制\n" +
+                "• 你的账户（" + Environment.UserName + "）：可以修改\n" +
+                "• 其他账户：只能读取和运行\n\n" +
+                dir + "\n\n" +
+                "日常使用和自动更新不受影响。接下来会弹出管理员确认（UAC）。",
+                "ClashGuard · 收紧程序文件夹权限？", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1,
+                "收紧权限", "取消");
+            if (r == DialogResult.Yes) RunAction(ScriptAction.HardenFolder(dir), owner);
         }
 
         /// <summary>The 导出诊断包 page, exporting right away.</summary>
@@ -850,7 +914,7 @@ namespace ClashGuard
             string notes = Updater.Summary(r);
             DialogResult go = Dialog.Show(owner,
                 "当前版本为 " + App.Version + "。" + (notes.Length > 0 ? "本次更新内容：\n" + notes : "更新内容见 GitHub 发布页。") + "\n\n" +
-                "将从 GitHub 下载新版本，校验后替换程序文件夹中的文件，并自动重新启动 ClashGuard，约需半分钟。期间断网保护持续有效，节点和设置均会保留。",
+                "将从 GitHub 下载新版本，核对发布者的签名后替换程序文件夹中的文件，并自动重新启动 ClashGuard，约需半分钟。期间断网保护持续有效，节点和设置均会保留。",
                 "ClashGuard · 更新到 " + r.Tag + "？", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1,
                 "下载并更新", "稍后再说");
             if (go != DialogResult.Yes) return;

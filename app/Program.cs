@@ -24,6 +24,37 @@ namespace ClashGuard
                 return r.StartsWith("PASS", StringComparison.Ordinal) ? 0 : 1;
             }
 
+            // ClashGuard.exe --sign-selftest <out.txt>: the release signature checks with a throwaway key
+            // (no network). Writes "PASS ..." or "FAIL ..."; exit code 0 or 1.
+            if (args.Length >= 2 && args[0] == "--sign-selftest")
+            {
+                string r = ReleaseSignature.SelfTest();
+                File.WriteAllText(args[1], r, new System.Text.UTF8Encoding(false));
+                return r.StartsWith("PASS", StringComparison.Ordinal) ? 0 : 1;
+            }
+
+            // ClashGuard.exe --verify-release <ClashGuard-vX.Y.Z.zip> <its .sig> [<public key .xml>]: what the
+            // updater would decide about this zip (the built-in key unless one is given). Exit 0 valid, 1 not.
+            if (args.Length >= 3 && args[0] == "--verify-release")
+            {
+                try
+                {
+                    var key = args.Length >= 4 ? ReleaseSignature.ParseXml(File.ReadAllText(args[3])) : ReleaseSignature.PublicKey;
+                    return ReleaseSignature.Verify(Path.GetFileName(args[1]), ReleaseSignature.Sha256File(args[1]), File.ReadAllText(args[2]), key) ? 0 : 1;
+                }
+                catch { return 1; }
+            }
+
+            // ClashGuard.exe --folder-acl <dir> <out.txt>: who else can change <dir>, and whether
+            // harden_appdir.ps1 would fix it ("writers=a|b" and "refuse=..." lines).
+            if (args.Length >= 3 && args[0] == "--folder-acl")
+            {
+                FolderAcl.Result r = FolderAcl.Check(args[1]);
+                File.WriteAllText(args[2], "writers=" + string.Join("|", r.Writers) + "\r\nrefuse=" + (r.Refuse ?? "") +
+                    (r.Error != null ? "\r\nerror=" + r.Error : ""), new System.Text.UTF8Encoding(false));
+                return r.Error == null ? 0 : 1;
+            }
+
             // ClashGuard.exe --make-profile <input.txt> <out.yaml>: build a profile without installing it.
             // input.txt lines: mode=chain|direct|jump, jump=<share link> (0-2), residential=<host:port:user:pass> (not with mode=jump)
             if (args.Length >= 3 && args[0] == "--make-profile") return MakeProfile(args[1], args[2]);
@@ -377,6 +408,7 @@ namespace ClashGuard
                               " source=" + l.FirewallSource + (l.FirewallError != null ? " error=" + l.FirewallError : ""));
                 sb.AppendLine("tun=" + l.TunUp + " svc_installed=" + l.ServiceInstalled + " svc_running=" + l.ServiceRunning + " client=" + l.ClientRunning);
                 sb.AppendLine("watchdog_last=" + l.WatchdogLast + " failed=" + l.WatchdogFailed + " stale=" + Probe.WatchdogStale(l));
+                sb.AppendLine("folder=" + FolderAcl.Describe(l.Folder) + " direct=" + l.DirectApps.Count + " direct_missing=" + l.MissingDirectApps.Count);
                 sb.AppendLine("domestic ok=" + x.Domestic.Ok + " ip=" + x.Domestic.Ip + " where=" + x.Domestic.Where + " err=" + x.Domestic.Error);
                 sb.AppendLine("overseas ok=" + x.Overseas.Ok + " ip=" + x.Overseas.Ip + " country=" + x.Overseas.Country + " err=" + x.Overseas.Error);
                 sb.AppendLine("leak=" + Probe.IsLeak(x));

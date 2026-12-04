@@ -50,7 +50,7 @@
 
 6. 反馈问题
    在「遇到问题」页导出诊断包，把桌面上的 zip 发到 GitHub Issues：
-   https://github.com/Bigcheese18/ClashGuard-Windows/issues
+   https://github.com/liuyun-c/ClashGuard-Windows/issues
    诊断包不含节点配置，密码、节点地址和用户名已替换，公网 IP 只保留前两段。
 
 完整说明见同目录的 README.md。

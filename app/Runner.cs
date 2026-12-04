@@ -88,7 +88,8 @@ namespace ClashGuard
             {
                 Key = "on", Title = "开启断网保护",
                 Script = RepoScript("deploy.ps1"),
-                Args = "-Mode " + mode + " -UserAppData " + Quote(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)),
+                Args = "-Mode " + mode + " -UserAppData " + Quote(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)) +
+                       " -UserSid " + Quote(FolderAcl.UserSid),
                 Elevated = true, MustNotInterrupt = true, ParseTests = true,
                 Running = "正在开启断网保护（备份 → 浏览器 WebRTC 设置 → 写入过滤规则 → 普通验收），约需 1-2 分钟…",
                 Success = "断网保护已开启，普通验收全部通过。",
@@ -117,6 +118,19 @@ namespace ClashGuard
                 Running = "正在运行普通验收（不会断网），约需 30-60 秒…",
                 Success = "普通验收全部通过。",
                 Failure = "有项目未通过，请查看下方标红的项目。",
+            };
+        }
+
+        /// <summary>设置 → 收紧权限: only administrators, SYSTEM and this user may change the program folder.</summary>
+        public static ScriptAction HardenFolder(string dir)
+        {
+            return new ScriptAction
+            {
+                Key = "harden", Title = "收紧程序文件夹权限", Script = RepoScript("harden_appdir.ps1"),
+                Args = "-Dir " + Quote(dir) + " -UserSid " + Quote(FolderAcl.UserSid), Elevated = true,
+                Running = "正在收紧程序文件夹的权限：管理员和系统完全控制，你的账户可以修改，其他账户只能读取和运行…",
+                Success = "程序文件夹的权限已收紧：其他账户只能读取和运行其中的文件，不能再修改。",
+                Failure = "没有完成，请查看日志中的 FAIL 或 REFUSED 行。",
             };
         }
 

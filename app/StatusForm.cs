@@ -767,6 +767,22 @@ namespace ClashGuard
             FlatButton wizard = Btn("打开部署向导", ButtonKind.Secondary, Theme.GlyphRocket, OpenWizard);
             wizard.Enabled = Paths.ScriptsDir != null;
             deploy.Add(Setting(dw, "部署向导", "电脑环境变化或需要从头配置时使用。如果只是添加跳板、更换住宅，使用「管理节点」即可。", wizard, false));
+            FolderAcl.Result folder = _l != null ? _l.Folder : null;
+            if (FolderAcl.ReleaseDir != null || folder != null) // a dev build has no release folder (previews pass one)
+            {
+                bool bad = folder != null && folder.Writers.Count > 0;
+                FlatButton fix = Btn("收紧权限", bad ? ButtonKind.Primary : ButtonKind.Secondary, Theme.GlyphLock,
+                    () => { if (_app != null) _app.HardenFolder(this); });
+                fix.Enabled = bad && folder.Refuse == null && Paths.ScriptsDir != null;
+                string text =
+                    folder == null ? "正在检查…" :
+                    folder.Error != null ? "检查失败：" + folder.Error :
+                    !bad ? "只有管理员、系统和你的账户可以修改程序文件夹，其他账户只能读取和运行。" :
+                    "其他账户（" + string.Join("、", folder.Writers) + "）也能修改程序文件夹。ClashGuard 会以管理员身份运行其中的脚本，" +
+                    "开启保护时还会把其中的脚本交给系统任务定时运行，因此应只允许管理员、系统和你的账户修改。" +
+                    (folder.Refuse != null ? "\n无法自动收紧：" + folder.Refuse + "。请把 ClashGuard 移到单独的文件夹（例如 D:\\ClashGuard）后重新打开。" : "");
+                deploy.Add(Setting(dw, "程序文件夹权限", text, fix, false));
+            }
             bool canRestore = _app == null || _app.RestoreAvailable;
             FlatButton restoreBtn = Btn("恢复到部署前…", ButtonKind.Danger, Theme.GlyphUndo, () => { if (_app != null) _app.ConfirmRestore(this); });
             restoreBtn.Enabled = canRestore;
@@ -1789,7 +1805,15 @@ namespace ClashGuard
             pic.Disposed += (s, e) => { if (pic.Image != null) pic.Image.Dispose(); };
             var remove = new FlatButton("移除", ButtonKind.Ghost, Theme.GlyphDelete) { Margin = Padding.Empty, Enabled = can };
             remove.Click += (s, e) => RemoveDirectApp(path);
-            int tx = icon + Ui.Px(12), tw = w - tx - remove.Width - Ui.Px(12);
+            // Gone (an update moved it): point the entry at the new file in one step.
+            FlatButton reselect = null;
+            if (!exists)
+            {
+                reselect = new FlatButton("重新选择…", ButtonKind.Secondary, Theme.GlyphFolder) { Margin = Padding.Empty, Enabled = can };
+                reselect.Click += (s, e) => ReselectDirectApp(path);
+            }
+            int buttons = remove.Width + (reselect != null ? reselect.Width + Ui.Px(8) : 0);
+            int tx = icon + Ui.Px(12), tw = w - tx - buttons - Ui.Px(12);
             var name = new Label
             {
                 Text = exists ? DirectApps.Name(path) : Path.GetFileName(path), AutoSize = false, AutoEllipsis = true, UseMnemonic = false,
@@ -1798,19 +1822,61 @@ namespace ClashGuard
             };
             var where = new Label
             {
-                Text = exists ? path : path + "（文件不存在，未放行）", AutoSize = false, AutoEllipsis = true, UseMnemonic = false,
+                Text = exists ? path : "文件不存在，未放行", AutoSize = false, AutoEllipsis = true, UseMnemonic = false,
                 Font = Theme.Small, ForeColor = exists ? Theme.Muted : Theme.WarnText, BackColor = Color.Transparent,
                 Width = tw, Height = TextRenderer.MeasureText("中", Theme.Small).Height, Location = new Point(tx, name.Bottom + Ui.Px(2)),
             };
             _pageTips.SetToolTip(where, path);
             row.Height = Math.Max(Math.Max(where.Bottom, icon), remove.Height) + Ui.Px(2);
             pic.Location = new Point(0, (row.Height - icon) / 2);
+            row.Height = Math.Max(row.Height, (reselect != null ? reselect.Height : 0) + Ui.Px(2));
             remove.Location = new Point(w - remove.Width, (row.Height - remove.Height) / 2);
             row.Controls.Add(pic);
             row.Controls.Add(name);
             row.Controls.Add(where);
             row.Controls.Add(remove);
+            if (reselect != null)
+            {
+                reselect.Location = new Point(remove.Left - Ui.Px(8) - reselect.Width, (row.Height - reselect.Height) / 2);
+                row.Controls.Add(reselect);
+            }
             return row;
+        }
+
+        /// <summary>A direct program whose file is gone: pick where it is now, and put that in its place.</summary>
+        void ReselectDirectApp(string oldPath)
+        {
+            if (_app == null || _l == null) return;
+            string path;
+            using (var d = new OpenFileDialog
+            {
+                Title = "「" + Path.GetFileName(oldPath) + "」现在在哪里？", Filter = "程序 (*.exe)|*.exe", CheckFileExists = true, DereferenceLinks = true,
+                FileName = Path.GetFileName(oldPath),
+            })
+            {
+                // Start where it used to be, or as close to that as still exists.
+                string near = Path.GetDirectoryName(oldPath);
+                while (!string.IsNullOrEmpty(near) && !Directory.Exists(near)) near = Path.GetDirectoryName(near);
+                if (!string.IsNullOrEmpty(near)) d.InitialDirectory = near;
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                path = Path.GetFullPath(d.FileName);
+            }
+            string why = DirectApps.Refuse(path);
+            if (why != null)
+            {
+                Dialog.Show(this, why, "ClashGuard · 无法添加这个程序", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            List<string> list = _l.DirectApps
+                .Select(p => string.Equals(p, oldPath, StringComparison.OrdinalIgnoreCase) ? path : p)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            DialogResult r = Dialog.Show(this,
+                "「" + DirectApps.Name(path) + "」\n" + path + "\n\n" +
+                "将用它替换已找不到的 " + oldPath + "。\n设为直连后，这个程序不再受断网保护限制：它绕过代理联网时，或代理断开时，对方看到的是你的真实 IP。\n\n" +
+                "接下来会弹出管理员确认（UAC）。",
+                "ClashGuard · 更换直连程序的位置？", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1, "更换", "取消");
+            if (r != DialogResult.Yes) return;
+            _app.SetDirectApps(this, list);
         }
 
         void AddDirectApp()

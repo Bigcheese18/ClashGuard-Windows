@@ -165,6 +165,6 @@ namespace ClashGuard
             return null;
         }
 
-        public const string RepoUrl = "https://github.com/Bigcheese18/ClashGuard-Windows";
+        public const string RepoUrl = "https://github.com/liuyun-c/ClashGuard-Windows";
     }
 }
