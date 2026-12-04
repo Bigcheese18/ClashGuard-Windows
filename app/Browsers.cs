@@ -128,14 +128,14 @@ namespace ClashGuard
         /// <summary>Why this file cannot go direct; null when it can.</summary>
         public static string Refuse(string path)
         {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return "找不到这个文件。";
-            if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return "只能选择程序文件（.exe）。";
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return L.T("找不到这个文件。", "This file does not exist.");
+            if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return L.T("只能选择程序文件（.exe）。", "Only program files (.exe) can be chosen.");
             string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\') + "\\";
             if (path.StartsWith(windows, StringComparison.OrdinalIgnoreCase))
-                return "Windows 自带的程序不能设为直连：svchost.exe、powershell.exe 这类程序会替很多别的程序联网，放行它们等于关闭断网保护。";
+                return L.T("Windows 自带的程序不能设为直连：svchost.exe、powershell.exe 这类程序会替很多别的程序联网，放行它们等于关闭断网保护。", "Windows' own programs cannot go direct: programs like svchost.exe and powershell.exe connect on behalf of many others, so letting them through would turn protection off.");
             string name = Path.GetFileName(path).ToLowerInvariant();
             if (name == "clashguard.exe" || name.StartsWith("verge-mihomo") || name.StartsWith("clash-verge"))
-                return "Clash Verge 和 ClashGuard 自己的程序不需要设置，断网保护本来就放行代理内核。";
+                return L.T("Clash Verge 和 ClashGuard 自己的程序不需要设置，断网保护本来就放行代理内核。", "Clash Verge and ClashGuard's own programs need no setting: protection always lets the proxy core through.");
             return null;
         }
 

@@ -192,7 +192,7 @@ if ($legacy) {
 
 # 3c. Only now remove the guard rules and helper scripts.
 Get-NetFirewallRule -Group 'ClashGuard' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1', 'wfp.cs', 'direct-apps.txt') {
+foreach ($f in 'off.ps1', 'watchdog.ps1', 'install.ps1', 'wfp.cs', 'direct-apps.txt', 'pause-until.txt') {
     $p = Join-Path $guardDir $f
     if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
 }

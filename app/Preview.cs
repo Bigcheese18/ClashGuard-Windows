@@ -165,6 +165,8 @@ namespace ClashGuard
             switch (state)
             {
                 case "off": l.OffFlag = true; l.Wfp = new ClashGuardWfp.State { Known = true, Slots = 22 }; break;
+                // 暂停保护: the filters are off until 23 minutes from now.
+                case "paused": l.PauseUntil = DateTime.Now.AddMinutes(23); l.Wfp = new ClashGuardWfp.State { Known = true, Slots = 22 }; break;
                 case "new":
                     l.Deployed = false; l.RestoreAvailable = false; l.Wfp = new ClashGuardWfp.State { Known = true, Slots = 22 }; l.WatchdogLast = null;
                     l.DirectApps.Clear(); l.ChromeWebRtc = l.EdgeWebRtc = null; l.FirefoxRelayOnly = 0;
@@ -323,7 +325,7 @@ namespace ClashGuard
             {
                 if (t == "-") { strip.Items.Add(new ToolStripSeparator()); continue; }
                 var mi = new ToolStripMenuItem(t) { Image = Theme.GlyphBitmap(Theme.GlyphHome, Theme.Muted, Ui.Px(16)) };
-                if (t == "更多") mi.DropDownItems.Add("x");
+                if (t == L.T("更多", "More")) mi.DropDownItems.Add("x");
                 strip.Items.Add(mi);
                 MenuRenderer.Item(mi);
             }

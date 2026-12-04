@@ -74,7 +74,7 @@ namespace ClashGuard
                 s.SetPath(Paths.PowerShellExe);
                 s.SetArguments("-NoProfile -ExecutionPolicy Bypass -NoExit -File \"" + Paths.OffScript + "\"");
                 s.SetWorkingDirectory(Paths.GuardDir);
-                s.SetDescription("ClashGuard：关闭断网保护，恢复网络");
+                s.SetDescription(L.T("ClashGuard：关闭断网保护，恢复网络", "ClashGuard: turn protection off and get the network back"));
                 string icon = RestoreIcon();
                 if (icon != null) s.SetIconLocation(icon, 0);
                 ((IPersistFile)s).Save(lnk, true);

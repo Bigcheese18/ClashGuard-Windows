@@ -126,6 +126,8 @@ try {
     Log 'watchdog tasks registered'
 
     Remove-Item -LiteralPath (Join-Path $guard 'off.flag') -Force -ErrorAction SilentlyContinue
+    # Turned on again: a pause from before is over.
+    Remove-Item -LiteralPath (Join-Path $guard 'pause-until.txt') -Force -ErrorAction SilentlyContinue
     Log 'killswitch install OK'
 } catch {
     Log ("FAIL: " + $_)

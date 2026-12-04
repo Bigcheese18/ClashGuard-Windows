@@ -312,11 +312,11 @@ namespace ClashGuard
         {
             var cells = new List<FootCell>();
             bool chain = _jump != null && _res != null;
-            cells.Add(new FootCell { Label = "线路", Value = chain ? "链式代理" : _jump != null ? "直连" : "只用住宅" });
+            cells.Add(new FootCell { Label = L.T("线路", "Route"), Value = chain ? L.T("链式代理", "Chained") : _jump != null ? L.T("直连", "Direct") : L.T("只用住宅", "Residential only") });
             if (_jump != null)
-                cells.Add(new FootCell { Label = chain ? "跳板" : "出口节点", Value = _jump, Tag = Protocol(_jumpType), Dot = Theme.Info });
+                cells.Add(new FootCell { Label = chain ? L.T("跳板", "Jump") : L.T("出口节点", "Exit node"), Value = _jump, Tag = Protocol(_jumpType), Dot = Theme.Info });
             if (_res != null)
-                cells.Add(new FootCell { Label = "住宅出口", Value = _res, Tag = "SOCKS5", Dot = Theme.GoodText });
+                cells.Add(new FootCell { Label = L.T("住宅出口", "Residential exit"), Value = _res, Tag = "SOCKS5", Dot = Theme.GoodText });
             return cells;
         }
 
@@ -639,7 +639,7 @@ namespace ClashGuard
             _what = new Label { Text = what, AutoSize = true, ForeColor = Theme.Text, Location = new Point(0, Ui.Px(10)), BackColor = Color.Transparent };
             _source = new Label { Text = source, AutoSize = true, ForeColor = Theme.Faint, Font = Theme.Small, BackColor = Color.Transparent, UseMnemonic = false };
             Value = new StatusLine(width - _labelW) { AutoHide = false, QuietTail = true, Margin = Padding.Empty, Location = new Point(_labelW, Ui.Px(10)) };
-            Value.Set(Mark.Wait, "检查中…");
+            Value.Set(Mark.Wait, L.T("检查中…", "Checking…"));
             Controls.Add(_what);
             Controls.Add(_source);
             Controls.Add(Value);

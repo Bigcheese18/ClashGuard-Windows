@@ -84,9 +84,9 @@ namespace ClashGuard
             };
             _title = new Label { Text = site.Name, AutoSize = true, Font = Theme.H2, ForeColor = Theme.Text, BackColor = Color.Transparent, UseMnemonic = false };
             _sub = new Label { Text = site.Blurb, AutoSize = true, Font = Theme.Small, ForeColor = Theme.Muted, BackColor = Color.Transparent, UseMnemonic = false, AutoEllipsis = true };
-            _reload = new FlatButton("重新检测", ButtonKind.Secondary, Theme.GlyphRefresh) { Margin = Padding.Empty };
+            _reload = new FlatButton(L.T("重新检测", "Check again"), ButtonKind.Secondary, Theme.GlyphRefresh) { Margin = Padding.Empty };
             _reload.Click += (s, e) => Reload();
-            _browser = new FlatButton("在浏览器打开", ButtonKind.Ghost, Theme.GlyphOpen) { Margin = Padding.Empty };
+            _browser = new FlatButton(L.T("在浏览器打开", "Open in browser"), ButtonKind.Ghost, Theme.GlyphOpen) { Margin = Padding.Empty };
             _browser.Click += (s, e) => Shell.Open(_web != null && _web.CoreWebView2 != null ? _web.CoreWebView2.Source : Info.Url);
             _bar.Controls.Add(_title);
             _bar.Controls.Add(_sub);
@@ -102,9 +102,9 @@ namespace ClashGuard
             _error = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Visible = false, BackColor = Theme.Bg };
             _errorText = new Callout(Ui.Px(520));
             var errorRow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty };
-            var retry = new FlatButton("重试", ButtonKind.Primary, Theme.GlyphRefresh);
+            var retry = new FlatButton(L.T("重试", "Retry"), ButtonKind.Primary, Theme.GlyphRefresh);
             retry.Click += (s, e) => { Unload(); Load(); };
-            var open = new FlatButton("在浏览器打开", ButtonKind.Secondary, Theme.GlyphOpen);
+            var open = new FlatButton(L.T("在浏览器打开", "Open in browser"), ButtonKind.Secondary, Theme.GlyphOpen);
             open.Click += (s, e) => Shell.Open(Start);
             errorRow.Controls.Add(retry);
             errorRow.Controls.Add(open);
@@ -196,8 +196,8 @@ namespace ClashGuard
                 App.Log("webview2 " + Info.Key + ": " + e.GetType().Name + " " + e.Message);
                 bool missing = e is WebView2RuntimeNotFoundException;
                 Fail(missing
-                    ? "没有找到 WebView2（Edge 浏览器内核），所以没法在这里打开 " + Info.Name + "。\n安装或更新 Microsoft Edge 后再试，或者先在浏览器里打开。"
-                    : "打开 " + Info.Name + " 失败：" + e.Message);
+                    ? L.T("没有找到 WebView2（Edge 浏览器内核），所以没法在这里打开 ", "WebView2 (the Microsoft Edge engine) was not found, so ") + Info.Name + L.T("。\n安装或更新 Microsoft Edge 后再试，或者先在浏览器里打开。", " cannot open here.\nInstall or update Microsoft Edge and try again, or open it in your browser.")
+                    : L.T("打开 ", "Could not open ") + Info.Name + L.T(" 失败：", ": ") + e.Message);
                 return;
             }
             if (gen != _gen || web.IsDisposed || web.CoreWebView2 == null) return;
@@ -228,7 +228,7 @@ namespace ClashGuard
                 if (gen != _gen) return;
                 App.Log("webview2 " + Info.Key + " process failed: " + e.ProcessFailedKind);
                 if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
-                    BeginInvoke(new Action(() => { Unload(); Fail(Info.Name + " 的页面意外关闭了。点「重试」重新打开。"); }));
+                    BeginInvoke(new Action(() => { Unload(); Fail(Info.Name + L.T(" 的页面意外关闭了。点「重试」重新打开。", "'s page closed unexpectedly. Click Retry to open it again.")); }));
             };
             if (Info.Zoom > 0) web.ZoomFactor = Info.Zoom;
             core.Navigate(Start);

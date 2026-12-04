@@ -53,9 +53,31 @@ function Log($m) {
 function Stop-IfOff {
     if (Test-Path -LiteralPath $flag) { Log 'off.flag present; exit'; exit 0 }
 }
+# 暂停保护: pause.ps1 wrote when the pause ends (UTC, round-trip format). Until then every run
+# leaves the filters off. Once that time has passed, or the file makes no sense, or it says more
+# than a day ahead, the file goes and the filters are put back below.
+$pauseFile = Join-Path $guard 'pause-until.txt'
+$script:pauseOver = $false
+function Stop-IfPaused {
+    if (-not (Test-Path -LiteralPath $pauseFile)) { return }
+    $until = $null
+    try {
+        $text = ([System.IO.File]::ReadAllText($pauseFile)).Trim()
+        $until = [datetime]::Parse($text, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+    } catch { $until = $null }
+    $now = [datetime]::UtcNow
+    if ($until -and $until -gt $now -and $until -le $now.AddHours(24)) {
+        Log ('paused until ' + $until.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss') + '; filters left off')
+        exit 0
+    }
+    Remove-Item -LiteralPath $pauseFile -Force -ErrorAction SilentlyContinue
+    Log ('pause over' + $(if ($until) { ' (it was until ' + $until.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss') + ')' } else { ' (pause-until.txt unreadable)' }))
+    $script:pauseOver = $true
+}
 
 try {
     Stop-IfOff
+    Stop-IfPaused
     if (-not ('ClashGuardWfp.Guard' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'wfp.cs') }
 
     # 1. The WFP filters. The plan has the existing core programs and the TUN address (from the
@@ -77,12 +99,14 @@ try {
     $plan = [ClashGuardWfp.Guard]::MakePlan([string[]]$paths, 'Meta', [string[]]$direct)
     $diff = [ClashGuardWfp.Guard]::Verify($plan)
     if ($diff) {
-        # Last look at the flag: off.ps1 may have started meanwhile.
+        # Last look at the flag and the pause: off.ps1 or pause.ps1 may have started meanwhile.
         Stop-IfOff
+        Stop-IfPaused
         [ClashGuardWfp.Guard]::Apply($plan)
         $after = [ClashGuardWfp.Guard]::Verify($plan)
         if ($after) { throw ('WFP filters repaired but still not right: ' + $after) }
-        Log ('WFP filters repaired (' + $diff + '); now ' + $plan)
+        if ($script:pauseOver) { Log ('WFP filters back after the pause; now ' + $plan) }
+        else { Log ('WFP filters repaired (' + $diff + '); now ' + $plan) }
     } else {
         Log 'WFP filters verified'
     }

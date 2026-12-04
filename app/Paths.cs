@@ -16,6 +16,8 @@ namespace ClashGuard
         public static string RestoreLog { get { return Path.Combine(GuardDir, "restore.log"); } }
         public static string WatchdogScript { get { return Path.Combine(GuardDir, "watchdog.ps1"); } }
         public static string OffFlag { get { return Path.Combine(GuardDir, "off.flag"); } }
+        /// <summary>When a pause (暂停保护, scripts\pause.ps1) ends, in UTC; the watchdog puts the filters back then.</summary>
+        public static string PauseFile { get { return Path.Combine(GuardDir, "pause-until.txt"); } }
         public static string WatchdogLog { get { return Path.Combine(GuardDir, "watchdog.log"); } }
         /// <summary>The programs set to go direct (written by scripts\direct_apps.ps1, read by the watchdog).</summary>
         public static string DirectAppsFile { get { return Path.Combine(GuardDir, "direct-apps.txt"); } }

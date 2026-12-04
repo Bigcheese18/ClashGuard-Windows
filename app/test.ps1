@@ -539,6 +539,36 @@ $got = "before=[$appBefore] check=$checkCode named=$($checkOut -match 'Authentic
 $want = 'before=[writers=NT AUTHORITY\Authenticated Users refuse=] check=3 named=True refuse=[writers=NT AUTHORITY\Authenticated Users refuse=<names other>] refused=2 fixed=0 after=[writers= refuse=] recheck=0 explicit=0'
 if ($got -eq $want) { Write-Host 'PASS harden_appdir.ps1 and the app agree on the program folder' } else { Write-Host "FAIL program folder : $got"; $fail++ }
 
+# Pause: the watchdog's Stop-IfPaused, cut out of the script and run against a scratch guard dir.
+# A pause still to come keeps the filters off (the run stops); one that is over, unreadable or more
+# than a day ahead is removed and the run goes on to put the filters back.
+$wd = [IO.File]::ReadAllText((Join-Path (Split-Path $app -Parent) 'scripts\killswitch_watchdog.ps1'), [Text.Encoding]::UTF8)
+$fn = [regex]::Match($wd, '(?s)\$pauseFile = .*?\r?\n\}\r?\n').Value
+$pauseDir = Join-Path $work 'pause'
+New-Item -ItemType Directory -Force -Path $pauseDir | Out-Null
+$pauseCases = [ordered]@{
+    future = [datetime]::UtcNow.AddMinutes(10).ToString('o')
+    past   = [datetime]::UtcNow.AddMinutes(-2).ToString('o')
+    junk   = 'not a time'
+    far    = [datetime]::UtcNow.AddDays(3).ToString('o')
+    none   = $null
+}
+$pauseGot = @()
+foreach ($k in $pauseCases.Keys) {
+    $pf = Join-Path $pauseDir 'pause-until.txt'
+    Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue
+    if ($pauseCases[$k]) { [IO.File]::WriteAllText($pf, $pauseCases[$k]) }
+    $case = Join-Path $pauseDir "case-$k.ps1"
+    $body = "`$guard = '" + $pauseDir + "'`nfunction Log(`$m) { Write-Host ('LOG ' + `$m) }`n" + $fn +
+            "Stop-IfPaused`nWrite-Host ('GOON pauseOver=' + `$script:pauseOver + ' file=' + (Test-Path -LiteralPath `$pauseFile))`n"
+    [IO.File]::WriteAllText($case, $body, (New-Object Text.UTF8Encoding($true))) # BOM: the path may hold non-ASCII
+    $o = (& $ps51 -NoProfile -ExecutionPolicy Bypass -File $case 2>&1 | Out-String)
+    $pauseGot += $k + ':' + $(if ($o -match 'GOON pauseOver=(\w+) file=(\w+)') { 'on/' + $Matches[1] + '/' + $Matches[2] } elseif ($o -match 'LOG paused until') { 'paused' } else { 'error' })
+}
+$got = $pauseGot -join ' '
+$want = 'future:paused past:on/True/False junk:on/True/False far:on/True/False none:on/False/False'
+if ($got -eq $want) { Write-Host 'PASS watchdog pause handling' } else { Write-Host "FAIL watchdog pause : $got"; $fail++ }
+
 if ($fail -gt 0) { Write-Host "$fail failed"; exit 1 }
 Write-Host 'all passed'
 exit 0

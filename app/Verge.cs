@@ -40,7 +40,7 @@ namespace ClashGuard
         public static string Restart(Action whileStopped = null, Action<string> progress = null)
         {
             string exe = Paths.FindClashVergeExe();
-            if (exe == null) return "没找到 Clash Verge";
+            if (exe == null) return L.T("没找到 Clash Verge", "Clash Verge not found");
             List<int> before = CorePids();
             DateTime started = DateTime.Now;
             string err = StopAndStart(exe, whileStopped);
@@ -51,19 +51,19 @@ namespace ClashGuard
             if (stuck > 0)
             {
                 App.Log("verge: old core pid " + stuck + " still running, Clash Verge cannot start a new one; ending it");
-                if (progress != null) progress("旧的 Clash 内核卡住了，新内核起不来。正在结束旧内核（Windows 会弹出管理员授权，请点「是」）…");
+                if (progress != null) progress(L.T("旧的 Clash 内核卡住了，新内核起不来。正在结束旧内核（Windows 会弹出管理员授权，请点「是」）…", "The old Clash core is stuck and the new one cannot start. Ending the old core (Windows asks for administrator approval: click Yes)…"));
                 err = EndCore(stuck);
                 if (err != null) return err;
             }
             else App.Log("verge: the core did not start, and what blocked it is gone; starting Clash Verge again");
-            if (progress != null) progress("正在重新打开 Clash Verge…");
+            if (progress != null) progress(L.T("正在重新打开 Clash Verge…", "Opening Clash Verge again…"));
             started = DateTime.Now;
             err = StopAndStart(exe, null);
             if (err != null) return err;
             stuck = WaitForCore(started, before);
             if (stuck == 0) return null;
             App.Log("verge: the core still does not start after the retry (pid " + stuck + ")");
-            return StuckText(stuck, "结束后新内核还是起不来");
+            return StuckText(stuck, L.T("结束后新内核还是起不来", "the new core still cannot start after ending it"));
         }
 
         /// <summary>The Clash cores running now (verge-mihomo, verge-mihomo-alpha), any user.</summary>
@@ -198,7 +198,7 @@ namespace ClashGuard
             catch (Win32Exception e) when (e.NativeErrorCode == 1223) // ERROR_CANCELLED: 否 in the UAC prompt
             {
                 App.Log("verge: ending core " + pid + ": admin rights declined");
-                return StuckText(pid, "要管理员权限才能结束它，刚才的授权没有通过");
+                return StuckText(pid, L.T("要管理员权限才能结束它，刚才的授权没有通过", "ending it needs administrator rights, and that approval was not given"));
             }
             catch (Exception e) { App.Log("verge: taskkill " + pid + ": " + e.Message); }
             var sw = Stopwatch.StartNew();
@@ -207,14 +207,14 @@ namespace ClashGuard
                 if (!IsCore(pid)) { App.Log("verge: old core " + pid + " ended"); return null; }
                 Thread.Sleep(300);
             }
-            return StuckText(pid, "结束不掉");
+            return StuckText(pid, L.T("结束不掉", "it cannot be ended"));
         }
 
         static string StuckText(int pid, string what)
         {
-            return "旧的 Clash 内核（verge-mihomo.exe" + (pid > 0 ? "，进程 " + pid : "") + "）卡住了，" + what + "。" +
-                   "断网保护一直开着，不会漏出真实 IP。\n可以打开任务管理器 →「详细信息」，右键 verge-mihomo.exe →「结束任务」，" +
-                   "再从开始菜单打开 Clash Verge；还不行就重启电脑。";
+            return L.T("旧的 Clash 内核（verge-mihomo.exe", "The old Clash core (verge-mihomo.exe") + (pid > 0 ? L.T("，进程 ", ", process ") + pid : "") + L.T("）卡住了，", ") is stuck: ") + what + L.T("。", ". ") +
+                   L.T("断网保护一直开着，不会漏出真实 IP。\n可以打开任务管理器 →「详细信息」，右键 verge-mihomo.exe →「结束任务」，", "Protection stays on, so your real IP does not leak.\nOpen Task Manager → Details, right-click verge-mihomo.exe → End task, ") +
+                   L.T("再从开始菜单打开 Clash Verge；还不行就重启电脑。", "then open Clash Verge from the Start menu. If that does not help, restart the PC.");
         }
 
         static string StopAndStart(string exe, Action whileStopped)
@@ -230,7 +230,7 @@ namespace ClashGuard
             bool stuck = left.Length > 0;
             foreach (Process p in left) p.Dispose();
             if (stuck)
-                return "Clash Verge 关不掉（可能是以管理员身份运行的）。请右键它的托盘图标选「退出」，再从开始菜单打开它，新配置就会生效。";
+                return L.T("Clash Verge 关不掉（可能是以管理员身份运行的）。请右键它的托盘图标选「退出」，再从开始菜单打开它，新配置就会生效。", "Clash Verge cannot be closed (it may be running as administrator). Right-click its tray icon, choose Quit, then open it from the Start menu, and the new profile takes effect.");
             if (whileStopped != null)
             {
                 try { whileStopped(); }
@@ -240,7 +240,7 @@ namespace ClashGuard
             {
                 Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) });
             }
-            catch (Exception e) { return "Clash Verge 没能重新打开：" + e.Message + "。请从开始菜单打开它，新配置就会生效。"; }
+            catch (Exception e) { return L.T("Clash Verge 没能重新打开：", "Clash Verge did not open again: ") + e.Message + L.T("。请从开始菜单打开它，新配置就会生效。", ". Open it from the Start menu, and the new profile takes effect."); }
             return null;
         }
 
@@ -354,8 +354,68 @@ namespace ClashGuard
             string json = new JavaScriptSerializer().Serialize(new Dictionary<string, string> { { "name", member } });
             string body = Call("PUT", "/proxies/" + Uri.EscapeDataString(group), json, 8000, out status);
             if (status == 204 || status == 200) return null;
-            if (body == null && status == 0) return "无法连接 Clash 内核";
-            return "Clash 内核拒绝了（HTTP " + status + (string.IsNullOrEmpty(body) ? "" : "：" + body.Trim()) + "）";
+            if (body == null && status == 0) return L.T("无法连接 Clash 内核", "Cannot reach the Clash core");
+            return L.T("Clash 内核拒绝了（HTTP ", "The Clash core refused (HTTP ") + status + (string.IsNullOrEmpty(body) ? "" : L.T("：", ": ") + body.Trim()) + L.T("）", ")");
+        }
+
+        /// <summary>A rule provider as the running core reports it.</summary>
+        public sealed class RuleProvider
+        {
+            public string Name = "", Vehicle = "", UpdatedAt = "";
+            public int Rules;
+        }
+
+        /// <summary>The core's rule providers (GET /providers/rules), or null when the API is unreachable.</summary>
+        public static List<RuleProvider> RuleProviders()
+        {
+            int status;
+            Dictionary<string, object> j = Get("/providers/rules", 5000, out status);
+            object p;
+            if (j == null || !j.TryGetValue("providers", out p) || !(p is Dictionary<string, object>)) return null;
+            var list = new List<RuleProvider>();
+            foreach (KeyValuePair<string, object> kv in (Dictionary<string, object>)p)
+            {
+                var d = kv.Value as Dictionary<string, object>;
+                if (d == null) continue;
+                object v;
+                var r = new RuleProvider { Name = kv.Key };
+                if (d.TryGetValue("vehicleType", out v)) r.Vehicle = Convert.ToString(v);
+                if (d.TryGetValue("updatedAt", out v)) r.UpdatedAt = Convert.ToString(v);
+                if (d.TryGetValue("ruleCount", out v)) { try { r.Rules = Convert.ToInt32(v); } catch { } }
+                list.Add(r);
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// Has the core download its empty HTTP rule providers again (PUT /providers/rules/&lt;name&gt;,
+        /// what 更新 on Clash Verge's 规则 page does). Mihomo does not retry a first download that
+        /// failed (say, while TUN was still coming up): the provider stays empty for its whole
+        /// interval, a day here. Returns null when all of them loaded, else what went wrong.
+        /// </summary>
+        public static string RefetchEmptyRuleProviders()
+        {
+            List<RuleProvider> all = RuleProviders();
+            if (all == null) return L.T("无法连接 Clash 内核", "Cannot reach the Clash core");
+            var errors = new List<string>();
+            foreach (RuleProvider r in all.Where(x => x.Rules == 0 && string.Equals(x.Vehicle, "HTTP", StringComparison.OrdinalIgnoreCase)))
+            {
+                int status;
+                string body = Call("PUT", "/providers/rules/" + Uri.EscapeDataString(r.Name), null, 60000, out status);
+                App.Log("rule provider " + r.Name + " refetch: HTTP " + status + (string.IsNullOrEmpty(body) ? "" : " " + body.Trim()));
+                if (status == 204 || status == 200) continue;
+                string why = status == 0 ? L.T("内核没有回应", "the core did not answer") : "HTTP " + status;
+                try
+                {
+                    var j = new JavaScriptSerializer().DeserializeObject(body ?? "") as Dictionary<string, object>;
+                    object m;
+                    // "Get \"https://cdn.jsdelivr.net/...\": net/http: TLS handshake timeout": the URL is in the profile already.
+                    if (j != null && j.TryGetValue("message", out m)) why = Regex.Replace(Convert.ToString(m), @"^Get ""[^""]*"":\s*", "");
+                }
+                catch { }
+                errors.Add(r.Name + L.T("：", ": ") + why);
+            }
+            return errors.Count == 0 ? null : string.Join("; ", errors);
         }
 
         /// <summary>
@@ -445,7 +505,7 @@ namespace ClashGuard
             if (SelectedEntry(check, group, out key, out count, out now, out again) != null || again)
             {
                 File.Copy(backup, path, true);
-                throw new InvalidOperationException("profiles.yaml 改完对不上，已恢复原样");
+                throw new InvalidOperationException(L.T("profiles.yaml 改完对不上，已恢复原样", "profiles.yaml did not read back as written, so it was put back as it was"));
             }
             if (!test) App.Log("profiles.yaml: dropped a group's recorded selection (backup " + Path.GetFileName(backup) + ")");
             return true;
@@ -592,8 +652,8 @@ namespace ClashGuard
                 if (ms > 0) return ms;
             }
             object msg;
-            error = j == null ? (status == 0 ? "无法连接 Clash 内核" : "HTTP " + status)
-                  : j.TryGetValue("message", out msg) ? Convert.ToString(msg) : "超时";
+            error = j == null ? (status == 0 ? L.T("无法连接 Clash 内核", "Cannot reach the Clash core") : "HTTP " + status)
+                  : j.TryGetValue("message", out msg) ? Convert.ToString(msg) : L.T("超时", "timed out");
             return null;
         }
     }

@@ -103,7 +103,7 @@ namespace ClashGuard
                     break;
                 }
             }
-            if (r.Version == null) throw new InvalidDataException("GitHub 返回的版本号看不懂：" + r.Tag);
+            if (r.Version == null) throw new InvalidDataException(L.T("GitHub 返回的版本号看不懂：", "GitHub returned a version number that cannot be read: ") + r.Tag);
             if (!r.Page.StartsWith(Paths.RepoUrl, StringComparison.OrdinalIgnoreCase)) r.Page = ReleasesPage;
             Save(r);
             return r;
@@ -193,11 +193,11 @@ namespace ClashGuard
         /// </summary>
         public static string Download(Release r, Action<long, long> progress, Func<bool> cancel)
         {
-            if (r.ZipUrl.Length == 0) throw new InvalidDataException("这个版本没有附带 ClashGuard 的 zip");
+            if (r.ZipUrl.Length == 0) throw new InvalidDataException(L.T("这个版本没有附带 ClashGuard 的 zip", "This release has no ClashGuard zip"));
             // The signature covers the file name, and the name carries the version.
             string expected = "ClashGuard-" + r.Tag + ".zip";
             if (!string.Equals(r.ZipName, expected, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("发布页上的文件名（" + r.ZipName + "）和版本号 " + r.Tag + " 对不上，已停止更新");
+                throw new InvalidDataException(L.T("发布页上的文件名（", "The file name on the release page (") + r.ZipName + L.T("）和版本号 ", ") does not match the version ") + r.Tag + L.T(" 对不上，已停止更新", "; the update was stopped"));
             Directory.CreateDirectory(WorkDir);
             string zip = Path.Combine(WorkDir, expected);
             var req = (HttpWebRequest)WebRequest.Create(r.ZipUrl);
@@ -223,19 +223,19 @@ namespace ClashGuard
 
             long len = new FileInfo(zip).Length;
             if (r.ZipSize > 0 && len != r.ZipSize)
-                throw new InvalidDataException("下载不完整（" + len + " / " + r.ZipSize + " 字节），再试一次");
+                throw new InvalidDataException(L.T("下载不完整（", "The download is incomplete (") + len + L.T(" / ", " / ") + r.ZipSize + L.T(" 字节），再试一次", " bytes). Try again"));
             string hash = ReleaseSignature.Sha256File(zip);
             if (r.Sha256 != null && hash != r.Sha256)
             {
                 File.Delete(zip);
-                throw new InvalidDataException("下载的文件和发布页登记的校验值不一样，已丢弃");
+                throw new InvalidDataException(L.T("下载的文件和发布页登记的校验值不一样，已丢弃", "The downloaded file does not match the checksum on the release page and was discarded"));
             }
             string sig = DownloadSignature(r);
             if (!ReleaseSignature.Verify(expected, hash, sig))
             {
                 File.Delete(zip);
                 App.Log("update: signature check failed for " + expected + " sha256=" + hash);
-                throw new InvalidDataException("签名校验没有通过：下载的文件不是 ClashGuard 发布者签名的版本，可能被替换过，已丢弃");
+                throw new InvalidDataException(L.T("签名校验没有通过：下载的文件不是 ClashGuard 发布者签名的版本，可能被替换过，已丢弃", "The signature check failed: the download was not signed by ClashGuard's publisher and may have been replaced. It was discarded"));
             }
 
             string dir = Path.Combine(WorkDir, r.Tag);
@@ -243,12 +243,12 @@ namespace ClashGuard
             ZipFile.ExtractToDirectory(zip, dir); // refuses entries that point outside dir
             File.Delete(zip);
             string[] exes = Directory.GetFiles(dir, "ClashGuard.exe", SearchOption.AllDirectories);
-            if (exes.Length != 1) throw new InvalidDataException("压缩包里没有找到 ClashGuard.exe");
+            if (exes.Length != 1) throw new InvalidDataException(L.T("压缩包里没有找到 ClashGuard.exe", "ClashGuard.exe was not found in the zip"));
             Version v = ParseVersion(FileVersionInfo.GetVersionInfo(exes[0]).ProductVersion);
             if (v == null || v != r.Version)
-                throw new InvalidDataException("压缩包里的程序版本（" + v + "）和发布的版本（" + r.Tag + "）对不上");
+                throw new InvalidDataException(L.T("压缩包里的程序版本（", "The program version in the zip (") + v + L.T("）和发布的版本（", ") does not match the release (") + r.Tag + L.T("）对不上", ")"));
             string src = Path.GetDirectoryName(exes[0]);
-            if (!File.Exists(Path.Combine(src, "scripts", "deploy.ps1"))) throw new InvalidDataException("压缩包里缺少 scripts 文件夹");
+            if (!File.Exists(Path.Combine(src, "scripts", "deploy.ps1"))) throw new InvalidDataException(L.T("压缩包里缺少 scripts 文件夹", "The zip has no scripts folder"));
             return src;
         }
 
@@ -273,7 +273,7 @@ namespace ClashGuard
                         var buf = new byte[8192];
                         int got = 0, n;
                         while (got < buf.Length && (n = s.Read(buf, got, buf.Length - got)) > 0) got += n;
-                        if (got == buf.Length) throw new InvalidDataException("签名文件格式不对，已停止更新");
+                        if (got == buf.Length) throw new InvalidDataException(L.T("签名文件格式不对，已停止更新", "The signature file is malformed; the update was stopped"));
                         return Encoding.ASCII.GetString(buf, 0, got);
                     }
                 }
@@ -281,7 +281,7 @@ namespace ClashGuard
                 {
                     var resp = e.Response as HttpWebResponse;
                     if (resp != null && (int)resp.StatusCode == 404)
-                        throw new InvalidDataException("这个版本没有附带签名文件，无法确认它出自 ClashGuard 的发布者，已停止自动更新。需要的话，可以到发布页手动下载");
+                        throw new InvalidDataException(L.T("这个版本没有附带签名文件，无法确认它出自 ClashGuard 的发布者，已停止自动更新。需要的话，可以到发布页手动下载", "This release has no signature file, so it cannot be confirmed to come from ClashGuard's publisher. The automatic update was stopped. You can download it from the release page yourself"));
                     if (attempt >= 2 || e.Status == WebExceptionStatus.ProtocolError) throw;
                     App.Log("update: signature download, try again: " + e.Message);
                 }
@@ -293,7 +293,7 @@ namespace ClashGuard
         {
             string dir = Paths.ExeDir;
             if (Paths.ScriptsDir == null || !string.Equals(Path.GetDirectoryName(Paths.ScriptsDir), dir, StringComparison.OrdinalIgnoreCase))
-                return "这不是发布包解压出来的文件夹（开发版本），请手动更新。";
+                return L.T("这不是发布包解压出来的文件夹（开发版本），请手动更新。", "This folder is not an unpacked release (a development build). Update it by hand.");
             try
             {
                 string probe = Path.Combine(dir, ".update-write-test");
@@ -304,7 +304,7 @@ namespace ClashGuard
             catch (Exception e)
             {
                 App.Log("update: folder not writable: " + e.Message);
-                return "程序所在的文件夹（" + dir + "）没有写入权限。把整个 ClashGuard 文件夹移到 D:\\ClashGuard 这类位置，或者手动下载新版解压覆盖。";
+                return L.T("程序所在的文件夹（", "The program's folder (") + dir + L.T("）没有写入权限。把整个 ClashGuard 文件夹移到 D:\\ClashGuard 这类位置，或者手动下载新版解压覆盖。", ") cannot be written to. Move the whole ClashGuard folder somewhere like D:\\ClashGuard, or download the new version and unpack it over the old one yourself.");
             }
         }
 
@@ -384,16 +384,16 @@ namespace ClashGuard
             if (we != null)
             {
                 var resp = we.Response as HttpWebResponse;
-                if (resp != null && (int)resp.StatusCode == 404) return "GitHub 上还没有发布版本";
-                if (resp != null && (int)resp.StatusCode == 403) return "GitHub 暂时拒绝了请求（访问太频繁），过一会儿再试";
+                if (resp != null && (int)resp.StatusCode == 404) return L.T("GitHub 上还没有发布版本", "There is no release on GitHub yet");
+                if (resp != null && (int)resp.StatusCode == 403) return L.T("GitHub 暂时拒绝了请求（访问太频繁），过一会儿再试", "GitHub turned the request down for now (too many requests). Try again later");
                 switch (we.Status)
                 {
-                    case WebExceptionStatus.Timeout: return "连接 GitHub 超时";
-                    case WebExceptionStatus.NameResolutionFailure: return "解析不了 GitHub 的域名";
-                    case WebExceptionStatus.ConnectFailure: return "连不上 GitHub";
-                    case WebExceptionStatus.TrustFailure: return "GitHub 的证书验证没通过";
+                    case WebExceptionStatus.Timeout: return L.T("连接 GitHub 超时", "Connecting to GitHub timed out");
+                    case WebExceptionStatus.NameResolutionFailure: return L.T("解析不了 GitHub 的域名", "Cannot resolve GitHub's domain name");
+                    case WebExceptionStatus.ConnectFailure: return L.T("连不上 GitHub", "Cannot connect to GitHub");
+                    case WebExceptionStatus.TrustFailure: return L.T("GitHub 的证书验证没通过", "GitHub's certificate did not verify");
                 }
-                return "网络错误：" + we.Message;
+                return L.T("网络错误：", "Network error: ") + we.Message;
             }
             return e.Message;
         }
@@ -413,7 +413,7 @@ namespace ClashGuard
         {
             _r = r;
             Theme.Window(this);
-            Text = "ClashGuard · 更新";
+            Text = L.T("ClashGuard · 更新", "ClashGuard · Update");
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
             ShowIcon = false;
@@ -421,13 +421,13 @@ namespace ClashGuard
             int pad = Ui.Px(24), w = Ui.Px(420);
             var title = new Label
             {
-                Text = "正在下载 ClashGuard " + r.Tag, Font = new Font("Microsoft YaHei UI", 12f, FontStyle.Bold), AutoSize = true,
+                Text = L.T("正在下载 ClashGuard ", "Downloading ClashGuard ") + r.Tag, Font = new Font("Microsoft YaHei UI", 12f, FontStyle.Bold), AutoSize = true,
                 Location = new Point(pad, pad), ForeColor = Theme.Text, BackColor = Color.Transparent,
             };
             _bar = new ProgressStrip { Location = new Point(pad, title.Bottom + Ui.Px(40)), Size = new Size(w - pad * 2, Ui.Px(6)) };
             _what = new Label
             {
-                Text = "正在连接 GitHub…", AutoSize = true, Font = Theme.Small, ForeColor = Theme.Muted, BackColor = Color.Transparent,
+                Text = L.T("正在连接 GitHub…", "Connecting to GitHub…"), AutoSize = true, Font = Theme.Small, ForeColor = Theme.Muted, BackColor = Color.Transparent,
                 Location = new Point(pad, _bar.Bottom + Ui.Px(8)),
             };
             var body = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
@@ -435,10 +435,10 @@ namespace ClashGuard
             body.Controls.Add(_bar);
             body.Controls.Add(_what);
             var bar = new Panel { Dock = DockStyle.Bottom, Height = Ui.Px(64), BackColor = Theme.Rail };
-            var cancel = new FlatButton("取消") { MinimumSize = new Size(Ui.Px(84), 0) };
+            var cancel = new FlatButton(L.T("取消", "Cancel")) { MinimumSize = new Size(Ui.Px(84), 0) };
             cancel.Size = cancel.GetPreferredSize(Size.Empty);
             cancel.Location = new Point(w - pad - cancel.Width, (bar.Height - cancel.Height) / 2);
-            cancel.Click += (s, e) => { _cancel = true; cancel.Enabled = false; _what.Text = "正在取消…"; };
+            cancel.Click += (s, e) => { _cancel = true; cancel.Enabled = false; _what.Text = L.T("正在取消…", "Cancelling…"); };
             bar.Controls.Add(cancel);
             CancelButton = cancel;
             Controls.Add(body);
@@ -460,9 +460,9 @@ namespace ClashGuard
                     Folder = Updater.Download(_r, (got, total) => Post(() =>
                     {
                         _bar.Value = total > 0 ? (float)got / total : 0;
-                        _what.Text = Mb(got) + (total > 0 ? " / " + Mb(total) : "");
+                        _what.Text = Mb(got) + (total > 0 ? L.T(" / ", " / ") + Mb(total) : "");
                     }), () => _cancel);
-                    Post(() => { _what.Text = "已下载，签名校验通过。"; DialogResult = DialogResult.OK; Close(); });
+                    Post(() => { _what.Text = L.T("已下载，签名校验通过。", "Downloaded; the signature checks out."); DialogResult = DialogResult.OK; Close(); });
                 }
                 catch (Exception ex)
                 {
@@ -476,7 +476,7 @@ namespace ClashGuard
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             // the × while downloading: stop it, and close once the thread notices
-            if (DialogResult == DialogResult.None) { _cancel = true; e.Cancel = true; _what.Text = "正在取消…"; return; }
+            if (DialogResult == DialogResult.None) { _cancel = true; e.Cancel = true; _what.Text = L.T("正在取消…", "Cancelling…"); return; }
             base.OnFormClosing(e);
         }
 

@@ -555,8 +555,9 @@ namespace ClashGuard
                 string part = _route[i];
                 Color fore, back;
                 if (!on) { fore = Theme.Faint; back = Theme.Hover; }
-                else if (part.Contains("跳板") || part.Contains("节点")) { fore = Theme.Info; back = Theme.InfoSoft2; }
-                else if (part.Contains("住宅")) { fore = Theme.GoodText; back = Theme.GoodSoft2; }
+                // (the route's words in either language: "本机 → 跳板 → 住宅" / "PC → Jump → Residential → Site")
+                else if (part.Contains("跳板") || part.Contains("节点") || part.Contains("Jump") || part.Contains("Node")) { fore = Theme.Info; back = Theme.InfoSoft2; }
+                else if (part.Contains("住宅") || part.Contains("Residential")) { fore = Theme.GoodText; back = Theme.GoodSoft2; }
                 else { fore = Theme.Text2; back = Theme.Hover; }
                 Rectangle r = chips[i];
                 Theme.FillRound(g, r, r.Height / 2, back);
@@ -920,7 +921,7 @@ namespace ClashGuard
     sealed class EntryList : ListBox
     {
         public Func<object, EntryRow> Describe;
-        public string EmptyText = "（空）";
+        public string EmptyText = L.T("（空）", "(empty)");
         readonly ToolTip _tip = NewTip();
 
         static ToolTip NewTip() { var t = new ToolTip(); Theme.Tips(t); return t; }

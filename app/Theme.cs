@@ -120,7 +120,7 @@ namespace ClashGuard
             GlyphHistory = '', GlyphPin = '', GlyphGlobe = '', GlyphServer = '', GlyphSpeed = '',
             GlyphView = '', GlyphHide = '',
             GlyphChat = '', GlyphDashboard = '', GlyphDiagnostic = '\uE9D9', GlyphPc = '\uE7F8', GlyphLock = '\uE72E', GlyphPin2 = '\uE707',
-            GlyphDownload = '\uE896';
+            GlyphDownload = '\uE896', GlyphPause = '\uE769';
 
         static Font _iconFont;
         static bool _iconFontChecked;

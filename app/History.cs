@@ -172,22 +172,22 @@ namespace ClashGuard
         /// <summary>"3 分钟", "1 小时 20 分", "40 秒".</summary>
         public static string Duration(TimeSpan t)
         {
-            if (t.TotalSeconds < 60) return Math.Max(1, (int)t.TotalSeconds) + " 秒";
-            if (t.TotalMinutes < 60) return (int)Math.Round(t.TotalMinutes) + " 分钟";
+            if (t.TotalSeconds < 60) { int s = Math.Max(1, (int)t.TotalSeconds); return L.T(s + " 秒", s + " s"); }
+            if (t.TotalMinutes < 60) { int mi = (int)Math.Round(t.TotalMinutes); return L.T(mi + " 分钟", mi + " min"); }
             int h = (int)t.TotalHours, m = t.Minutes;
-            return h + " 小时" + (m > 0 ? " " + m + " 分" : "");
+            return L.T(h + " 小时" + (m > 0 ? " " + m + " 分" : ""), h + " h" + (m > 0 ? " " + m + " min" : ""));
         }
 
         public static string Describe(string kind)
         {
             switch (kind)
             {
-                case Ok: return "保护中";
-                case Cut: return "断网（保护生效，未泄漏 IP）";
-                case Leak: return "IP 泄漏：海外网站看到了国内 IP";
-                case Warn: return "保护不完整";
-                case Off: return "断网保护已关闭";
-                default: return "ClashGuard 未运行，或电脑处于睡眠状态";
+                case Ok: return L.T("保护中", "Protected");
+                case Cut: return L.T("断网（保护生效，未泄漏 IP）", "Cut off (protection worked, the IP did not leak)");
+                case Leak: return L.T("IP 泄漏：海外网站看到了国内 IP", "IP leak: overseas sites saw the domestic IP");
+                case Warn: return L.T("保护不完整", "Protection incomplete");
+                case Off: return L.T("断网保护已关闭", "Protection off");
+                default: return L.T("ClashGuard 未运行，或电脑处于睡眠状态", "ClashGuard not running, or the PC asleep");
             }
         }
 
@@ -304,8 +304,9 @@ namespace ClashGuard
                 leaks += d.Leaks;
                 changed += d.Changed;
             }
-            if (running.TotalSeconds <= 0) return "近 30 天：暂无记录";
-            return "近 30 天：保护正常 " + Percent(ok, running) + " · 断网 " + cuts + " 次 · IP 泄漏 " + leaks + " 次 · 出口 IP 变化 " + changed + " 次";
+            if (running.TotalSeconds <= 0) return L.T("近 30 天：暂无记录", "Last 30 days: no record yet");
+            return L.T("近 30 天：保护正常 " + Percent(ok, running) + " · 断网 " + cuts + " 次 · IP 泄漏 " + leaks + " 次 · 出口 IP 变化 " + changed + " 次",
+                       "Last 30 days: protected " + Percent(ok, running) + " · " + L.N("", cuts, "cut", "cuts") + " · " + L.N("", leaks, "IP leak", "IP leaks") + " · " + L.N("", changed, "exit IP change", "exit IP changes"));
         }
 
         RectangleF Cell(int i)
@@ -322,6 +323,7 @@ namespace ClashGuard
 
         static string DayName(DateTime d)
         {
+            if (L.English) return d.ToString("ddd, MMM d", CultureInfo.InvariantCulture);
             string[] w = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
             return d.Month + " 月 " + d.Day + " 日 " + w[(int)d.DayOfWeek];
         }
@@ -356,10 +358,11 @@ namespace ClashGuard
 
             // dates under the strip: every seventh day back from today, and 今天
             int ty = StripH + Ui.Px(6);
-            Size todayS = TextRenderer.MeasureText("今天", Theme.Small, huge, one);
+            string todayT = L.T("今天", "Today");
+            Size todayS = TextRenderer.MeasureText(todayT, Theme.Small, huge, one);
             RectangleF last = Cell(Days - 1);
             int todayX = (int)Math.Min(Width - todayS.Width, last.X + last.Width / 2 - todayS.Width / 2f);
-            TextRenderer.DrawText(g, "今天", Theme.Small, new Point(todayX, ty), _sel == Days - 1 ? Theme.Text : Theme.Muted, one);
+            TextRenderer.DrawText(g, todayT, Theme.Small, new Point(todayX, ty), _sel == Days - 1 ? Theme.Text : Theme.Muted, one);
             for (int i = Days - 1 - 7; i >= 0; i -= 7)
             {
                 RectangleF r = Cell(i);
@@ -373,7 +376,7 @@ namespace ClashGuard
 
             // the picked day: its name, and the 30 days in one line on the right
             HistoryDay d = _days[_sel];
-            string title = DayName(d.From) + (_sel == Days - 1 ? " · 今天" : _sel == Days - 2 ? " · 昨天" : "");
+            string title = DayName(d.From) + (_sel == Days - 1 ? L.T(" · 今天", " · today") : _sel == Days - 2 ? L.T(" · 昨天", " · yesterday") : "");
             Size ts = TextRenderer.MeasureText(title, Theme.Strong, huge, one);
             TextRenderer.DrawText(g, title, Theme.Strong, new Point(0, TitleTop), Theme.Text, one);
             string sum = Summary();
@@ -421,7 +424,8 @@ namespace ClashGuard
                 nowX = X(d, _now);
                 using (var pen = new Pen(Theme.Text, Ui.Px(2))) g.DrawLine(pen, nowX, BarTop - Ui.Px(3), nowX, BarTop + BarH + Ui.Px(3));
             }
-            Size nowS = TextRenderer.MeasureText("现在", Theme.Small, huge, one);
+            string nowT = L.T("现在", "Now");
+            Size nowS = TextRenderer.MeasureText(nowT, Theme.Small, huge, one);
             int nowL = nowX < 0 ? -1 : (int)Math.Max(0, Math.Min(Width - nowS.Width, nowX - nowS.Width / 2f));
             foreach (KeyValuePair<float, string> m in marks)
             {
@@ -430,7 +434,7 @@ namespace ClashGuard
                 if (nowL >= 0 && lx < nowL + nowS.Width + Ui.Px(6) && lx + ls.Width + Ui.Px(6) > nowL) continue;
                 TextRenderer.DrawText(g, m.Value, Theme.Small, new Point(lx, hy), Theme.Faint, one);
             }
-            if (nowL >= 0) TextRenderer.DrawText(g, "现在", Theme.Small, new Point(nowL, hy), Theme.Muted, one);
+            if (nowL >= 0) TextRenderer.DrawText(g, nowT, Theme.Small, new Point(nowL, hy), Theme.Muted, one);
 
             // the day's figures
             TimeSpan running = d.Running, ok = d.Ok;
@@ -439,13 +443,16 @@ namespace ClashGuard
             bool any = d.Any;
             var stats = new List<Tuple<Color, string, string>>
             {
-                Tuple.Create(any ? Theme.Accent : Theme.Faint, !any ? "—" : Percent(ok, running), !any ? "这一天没有记录" : "运行 " + History.Duration(running) + "，期间保护正常"),
-                Tuple.Create(cuts.Count > 0 ? Theme.Warn : any ? Theme.Accent : Theme.Faint, cuts.Count + " 次断网",
-                    cuts.Count > 0 ? "最长 " + History.Duration(cuts.Max(c => c.Length)) + "，未泄漏 IP" : any ? "代理始终可用" : "—"),
-                Tuple.Create(leaks > 0 ? Theme.Bad : any ? Theme.Accent : Theme.Faint, leaks + " 次 IP 泄漏", leaks > 0 ? "海外网站看到过国内 IP" : any ? "海外网站未看到国内 IP" : "—"),
-                Tuple.Create(changed > 0 ? Theme.Info : any ? Theme.Accent : Theme.Faint, changed + " 次出口 IP 变化",
-                    changed > 0 ? "非手动切换" + (switched > 0 ? "；手动切换 " + switched + " 次" : "")
-                                : switched > 0 ? "在管理节点中手动切换 " + switched + " 次" : any ? "出口 IP 未变化" : "—"),
+                Tuple.Create(any ? Theme.Accent : Theme.Faint, !any ? "—" : Percent(ok, running),
+                    !any ? L.T("这一天没有记录", "No record this day") : L.T("运行 " + History.Duration(running) + "，期间保护正常", "Protected through " + History.Duration(running) + " of running")),
+                Tuple.Create(cuts.Count > 0 ? Theme.Warn : any ? Theme.Accent : Theme.Faint, L.N(cuts.Count + " 次断网", cuts.Count, "cut", "cuts"),
+                    cuts.Count > 0 ? L.T("最长 " + History.Duration(cuts.Max(c => c.Length)) + "，未泄漏 IP", "Longest " + History.Duration(cuts.Max(c => c.Length)) + ", the IP did not leak")
+                                   : any ? L.T("代理始终可用", "The proxy worked throughout") : "—"),
+                Tuple.Create(leaks > 0 ? Theme.Bad : any ? Theme.Accent : Theme.Faint, L.N(leaks + " 次 IP 泄漏", leaks, "IP leak", "IP leaks"),
+                    leaks > 0 ? L.T("海外网站看到过国内 IP", "Overseas sites saw the domestic IP") : any ? L.T("海外网站未看到国内 IP", "Overseas sites did not see the domestic IP") : "—"),
+                Tuple.Create(changed > 0 ? Theme.Info : any ? Theme.Accent : Theme.Faint, L.N(changed + " 次出口 IP 变化", changed, "exit IP change", "exit IP changes"),
+                    changed > 0 ? L.T("非手动切换", "Not switched by hand") + (switched > 0 ? L.T("；手动切换 " + switched + " 次", "; switched by hand " + switched + "×") : "")
+                                : switched > 0 ? L.T("在管理节点中手动切换 " + switched + " 次", "Switched by hand in Nodes " + switched + "×") : any ? L.T("出口 IP 未变化", "The exit IP did not change") : "—"),
             };
             int per = Per, cw = Width / per, y0 = StatsTop;
             for (int i = 0; i < stats.Count; i++)
@@ -505,14 +512,19 @@ namespace ClashGuard
             if (day >= 0)
             {
                 HistoryDay d = _days[day];
-                string text = DayName(d.From) + (day == Days - 1 ? "（今天）" : "") + "\n";
-                if (!d.Any) text += "没有记录：ClashGuard 未运行，或电脑处于睡眠状态";
+                string text = DayName(d.From) + (day == Days - 1 ? L.T("（今天）", " (today)") : "") + "\n";
+                if (!d.Any) text += L.T("没有记录：ClashGuard 未运行，或电脑处于睡眠状态", "No record: ClashGuard was not running, or the PC was asleep");
                 else
                 {
                     List<HistorySpan> cuts = d.Cuts;
-                    text += "运行 " + History.Duration(d.Running) + "，保护正常 " + Percent(d.Ok, d.Running) + "\n" +
-                            "断网 " + cuts.Count + " 次" + (cuts.Count > 0 ? "（最长 " + History.Duration(cuts.Max(c => c.Length)) + "）" : "") +
-                            "，IP 泄漏 " + d.Leaks + " 次，出口 IP 变化 " + d.Changed + " 次";
+                    if (L.English)
+                        text += "Ran " + History.Duration(d.Running) + ", protected " + Percent(d.Ok, d.Running) + "\n" +
+                                L.N("", cuts.Count, "cut", "cuts") + (cuts.Count > 0 ? " (longest " + History.Duration(cuts.Max(c => c.Length)) + ")" : "") +
+                                ", " + L.N("", d.Leaks, "IP leak", "IP leaks") + ", " + L.N("", d.Changed, "exit IP change", "exit IP changes");
+                    else
+                        text += "运行 " + History.Duration(d.Running) + "，保护正常 " + Percent(d.Ok, d.Running) + "\n" +
+                                "断网 " + cuts.Count + " 次" + (cuts.Count > 0 ? "（最长 " + History.Duration(cuts.Max(c => c.Length)) + "）" : "") +
+                                "，IP 泄漏 " + d.Leaks + " 次，出口 IP 变化 " + d.Changed + " 次";
                 }
                 RectangleF r = Cell(day);
                 _tip.Show(text, this, (int)r.X, StripH + Ui.Px(8));
@@ -520,8 +532,8 @@ namespace ClashGuard
             else if (span != null)
             {
                 HistoryDay d = _days[_sel];
-                string text = span.From.ToString("HH:mm") + " – " + (span.To >= _now.AddSeconds(-1) ? "现在" : span.To >= d.From.AddDays(1) ? "24:00" : span.To.ToString("HH:mm")) +
-                              "  " + History.Describe(span.Kind) + "，" + History.Duration(span.Length);
+                string text = span.From.ToString("HH:mm") + " – " + (span.To >= _now.AddSeconds(-1) ? L.T("现在", "now") : span.To >= d.From.AddDays(1) ? "24:00" : span.To.ToString("HH:mm")) +
+                              "  " + History.Describe(span.Kind) + L.T("，", ", ") + History.Duration(span.Length);
                 _tip.Show(text, this, e.X + Ui.Px(12), BarTop + BarH + Ui.Px(6));
             }
             else _tip.Hide(this);

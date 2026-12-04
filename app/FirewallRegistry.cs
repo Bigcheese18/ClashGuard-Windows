@@ -99,10 +99,10 @@ namespace ClashGuard
             {
                 bool block = p.Enabled && p.OutboundBlock;
                 if (!block) allBlock = false;
-                parts.Add(Chinese(p.Name) + (p.Enabled ? (p.OutboundBlock ? "阻断" : "放行") : "防火墙关"));
+                parts.Add(Chinese(p.Name) + (p.Enabled ? (p.OutboundBlock ? L.T("阻断", "block") : L.T("放行", "allow")) : L.T("防火墙关", "firewall off")));
             }
             s.FirewallBlock = allBlock;
-            s.FirewallDetail = string.Join("，", parts);
+            s.FirewallDetail = string.Join(L.T("，", ", "), parts);
             int guard = 0, other = 0;
             foreach (Rule r in Rules())
             {
@@ -115,7 +115,7 @@ namespace ClashGuard
 
         static string Chinese(string profile)
         {
-            return profile == "Domain" ? "域" : profile == "Private" ? "专用" : "公用";
+            return profile == "Domain" ? L.T("域", "Domain") : profile == "Private" ? L.T("专用", "Private") : L.T("公用", "Public");
         }
 
         static int Dword(RegistryKey k, string name, int fallback)

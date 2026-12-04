@@ -44,6 +44,14 @@ namespace ClashGuard
         public int FirefoxRelayOnly;   // of them, with relay_only in user.js
         public List<string> DirectApps = new List<string>(); // programs set to go direct (direct-apps.txt)
         public FolderAcl.Result Folder;   // who else can change the program folder; null for a dev build
+        public DateTime? PauseUntil;      // local time a pause (暂停保护) ends; null when there is none
+        public string VergeVersion = "";  // clash-verge.exe's file version; "" when not found
+
+        /// <summary>
+        /// Paused (暂停保护): a pause is set and the filters are off. Once the time has come the
+        /// watchdog puts them back within a minute; until then this still reads true.
+        /// </summary>
+        public bool Paused { get { return PauseUntil.HasValue && !OffFlag && !KillSwitchOn; } }
 
         /// <summary>Direct programs whose file is gone (an update moved them): they cannot go direct now.</summary>
         public List<string> MissingDirectApps { get { return DirectApps.Where(p => !ClashGuard.DirectApps.Exists(p)).ToList(); } }
@@ -63,8 +71,8 @@ namespace ClashGuard
             get
             {
                 if (KillSwitchOn) return null;
-                if (Wfp == null || !Wfp.Known) return "WFP：" + (Wfp == null ? "没有读" : Wfp.Error);
-                if (FirewallError != null) return "防火墙：" + FirewallError;
+                if (Wfp == null || !Wfp.Known) return L.T("WFP：", "WFP: ") + (Wfp == null ? L.T("没有读", "not read") : Wfp.Error);
+                if (FirewallError != null) return L.T("防火墙：", "Firewall: ") + FirewallError;
                 return null;
             }
         }
@@ -75,10 +83,10 @@ namespace ClashGuard
             get
             {
                 if (Wfp != null && Wfp.On)
-                    return "WFP 过滤规则 " + Wfp.Filters + "/" + Wfp.Slots + " 条，开机副本 " + Wfp.BootFilters + " 条";
-                if (LegacyFirewall) return "旧版防火墙方案：出站默认阻断 · 放行规则 " + GuardRules + " 条";
-                if (Wfp != null && Wfp.Known && (Wfp.SubLayer || Wfp.Filters > 0)) return "WFP 过滤规则不全（" + Wfp.Filters + "/" + Wfp.Slots + " 条）";
-                return "未找到断网保护的过滤规则";
+                    return L.T("WFP 过滤规则 ", "WFP filters ") + Wfp.Filters + "/" + Wfp.Slots + L.T(" 条，开机副本 ", ", boot copies ") + Wfp.BootFilters + L.T(" 条", "");
+                if (LegacyFirewall) return L.T("旧版防火墙方案：出站默认阻断 · 放行规则 ", "Old firewall scheme: outbound blocked by default · allow rules ") + GuardRules + L.T(" 条", "");
+                if (Wfp != null && Wfp.Known && (Wfp.SubLayer || Wfp.Filters > 0)) return L.T("WFP 过滤规则不全（", "WFP filters incomplete (") + Wfp.Filters + "/" + Wfp.Slots + L.T(" 条）", ")");
+                return L.T("未找到断网保护的过滤规则", "No protection filters found");
             }
         }
     }
@@ -145,7 +153,7 @@ namespace ClashGuard
         public bool Risky { get { return Ok && Score >= RiskyScore; } }
 
         /// <summary>纯净 / 一般 / 高风险 for the score; "" without one.</summary>
-        public string ScoreWord { get { return Score < 0 ? "" : Score < 30 ? "纯净" : Score < RiskyScore ? "一般" : "高风险"; } }
+        public string ScoreWord { get { return Score < 0 ? "" : Score < 30 ? L.T("纯净", "clean") : Score < RiskyScore ? L.T("一般", "fair") : L.T("高风险", "high risk"); } }
 
         /// <summary>City, region (the country is shown as a code elsewhere).</summary>
         public string Place
@@ -182,7 +190,7 @@ namespace ClashGuard
         /// <summary>The site's own words for the score.</summary>
         public string ScoreWord
         {
-            get { return Score < 0 ? "" : Score >= 95 ? "极度纯净" : Score >= 80 ? "纯净" : Score >= 50 ? "良好" : Score >= 25 ? "中性" : "可疑"; }
+            get { return Score < 0 ? "" : Score >= 95 ? L.T("极度纯净", "very clean") : Score >= 80 ? L.T("纯净", "clean") : Score >= 50 ? L.T("良好", "good") : Score >= 25 ? L.T("中性", "neutral") : L.T("可疑", "suspicious"); }
         }
 
         /// <summary>VPN / 代理 / Tor / 爬虫 / 滥用记录: what the site flagged, or an empty list.</summary>
@@ -192,10 +200,10 @@ namespace ClashGuard
             {
                 var f = new List<string>();
                 if (Vpn) f.Add("VPN");
-                if (Proxy) f.Add("代理");
+                if (Proxy) f.Add(L.T("代理", "proxy"));
                 if (Tor) f.Add("Tor");
-                if (Crawler) f.Add("爬虫");
-                if (Abuser) f.Add("滥用记录");
+                if (Crawler) f.Add(L.T("爬虫", "crawler"));
+                if (Abuser) f.Add(L.T("滥用记录", "abuse record"));
                 return f;
             }
         }
@@ -281,7 +289,7 @@ namespace ClashGuard
                 catch (Exception e2)
                 {
                     s.FirewallError = inner.GetType().Name + " " + inner.Message + " / 注册表: " + e2.Message;
-                    s.FirewallDetail = "读取失败";
+                    s.FirewallDetail = L.T("读取失败", "could not read");
                 }
             }
 
@@ -331,7 +339,45 @@ namespace ClashGuard
             s.DirectApps = DirectApps.Read();
             try { s.Folder = FolderAcl.Cached(); }
             catch (Exception e) { App.Log("folder acl: " + e.Message); }
+            s.PauseUntil = ReadPause();
+            s.VergeVersion = VergeVersion();
             return s;
+        }
+
+        /// <summary>When the pause in pause-until.txt ends (local time), or null.</summary>
+        static DateTime? ReadPause()
+        {
+            try
+            {
+                if (!File.Exists(Paths.PauseFile)) return null;
+                DateTime t;
+                if (DateTime.TryParse(File.ReadAllText(Paths.PauseFile).Trim(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out t))
+                    return t.ToLocalTime();
+                return DateTime.Now; // unreadable: the watchdog ends it at its next run
+            }
+            catch { return null; }
+        }
+
+        static string _vergeExe, _vergeVersion = "";
+        static DateTime _vergeChecked;
+
+        /// <summary>Clash Verge's version (clash-verge.exe's file version), looked up at most once a minute.</summary>
+        static string VergeVersion()
+        {
+            if ((DateTime.Now - _vergeChecked).TotalSeconds < 60 && _vergeExe != null) return _vergeVersion;
+            _vergeChecked = DateTime.Now;
+            try
+            {
+                _vergeExe = Paths.FindClashVergeExe() ?? "";
+                _vergeVersion = _vergeExe.Length > 0 ? (FileVersionInfo.GetVersionInfo(_vergeExe).FileVersion ?? "").Trim() : "";
+            }
+            catch (Exception e)
+            {
+                App.Log("clash verge version: " + e.Message);
+                _vergeExe = "";
+                _vergeVersion = "";
+            }
+            return _vergeVersion;
         }
 
         static object GetProp(Type t, object o, string name, params object[] args)
@@ -381,15 +427,15 @@ namespace ClashGuard
                 bool allBlock = true;
                 var sb = new StringBuilder();
                 int[] ids = { 1, 2, 4 };
-                string[] names = { "域", "专用", "公用" };
+                string[] names = { L.T("域", "Domain"), L.T("专用", "Private"), L.T("公用", "Public") };
                 for (int i = 0; i < ids.Length; i++)
                 {
                     bool en = Convert.ToBoolean(GetProp(t, pol, "FirewallEnabled", ids[i]));
                     int outAct = Convert.ToInt32(GetProp(t, pol, "DefaultOutboundAction", ids[i]));
                     bool block = en && outAct == 0; // NET_FW_ACTION_BLOCK = 0
                     if (!block) allBlock = false;
-                    if (sb.Length > 0) sb.Append("，");
-                    sb.Append(names[i]).Append(en ? (outAct == 0 ? "阻断" : "放行") : "防火墙关");
+                    if (sb.Length > 0) sb.Append(L.T("，", ", "));
+                    sb.Append(names[i]).Append(en ? (outAct == 0 ? L.T("阻断", "block") : L.T("放行", "allow")) : L.T("防火墙关", "firewall off"));
                 }
                 s.FirewallBlock = allBlock;
                 s.FirewallDetail = sb.ToString();
@@ -585,7 +631,7 @@ namespace ClashGuard
             {
                 string body = HttpGet(IpPureUrl, 8000);
                 p.Ip = JsonField(body, "ip");
-                if (p.Ip.Length == 0) { p.Error = "返回内容无法识别"; return p; }
+                if (p.Ip.Length == 0) { p.Error = L.T("返回内容无法识别", "Unrecognized response"); return p; }
                 p.Ok = true;
                 p.CountryCode = JsonField(body, "countryCode");
                 p.Country = JsonField(body, "country");
@@ -611,7 +657,7 @@ namespace ClashGuard
                 int n;
                 if (!int.TryParse(JsonField(body, "trust_score"), out n) && JsonField(body, "cidr").Length == 0)
                 {
-                    t.Error = "返回内容无法识别";
+                    t.Error = L.T("返回内容无法识别", "Unrecognized response");
                     return t;
                 }
                 t.Ok = true;
@@ -647,7 +693,7 @@ namespace ClashGuard
                 if (JsonField(body, "status") != "success")
                 {
                     t.Error = JsonField(body, "message");
-                    if (t.Error.Length == 0) t.Error = "返回内容无法识别";
+                    if (t.Error.Length == 0) t.Error = L.T("返回内容无法识别", "Unrecognized response");
                     return t;
                 }
                 t.Ok = true;
@@ -679,7 +725,7 @@ namespace ClashGuard
             {
                 string body = HttpGet(DomesticUrl, 8000);
                 Match ip = Regex.Match(body, @"\b\d{1,3}(?:\.\d{1,3}){3}\b");
-                if (!ip.Success) { e.Error = "返回内容无法识别"; return e; }
+                if (!ip.Success) { e.Error = L.T("返回内容无法识别", "Unrecognized response"); return e; }
                 e.Ok = true;
                 e.Ip = ip.Value;
                 Match where = Regex.Match(body, "来自于[：:](.*)");
@@ -698,7 +744,7 @@ namespace ClashGuard
                 string body = HttpGet(url, 8000);
                 Match ip = Regex.Match(body, @"(?m)^ip=(\S+)");
                 Match loc = Regex.Match(body, @"(?m)^loc=([A-Z]{2})");
-                if (!ip.Success) { e.Error = "返回内容无法识别"; return e; }
+                if (!ip.Success) { e.Error = L.T("返回内容无法识别", "Unrecognized response"); return e; }
                 e.Ok = true;
                 e.Ip = ip.Groups[1].Value;
                 e.Country = loc.Success ? loc.Groups[1].Value : "";
@@ -732,17 +778,17 @@ namespace ClashGuard
             {
                 switch (we.Status)
                 {
-                    case WebExceptionStatus.Timeout: return "超时";
-                    case WebExceptionStatus.NameResolutionFailure: return "域名解析失败";
-                    case WebExceptionStatus.ConnectFailure: return "连接失败";
+                    case WebExceptionStatus.Timeout: return L.T("超时", "timed out");
+                    case WebExceptionStatus.NameResolutionFailure: return L.T("域名解析失败", "DNS lookup failed");
+                    case WebExceptionStatus.ConnectFailure: return L.T("连接失败", "connection failed");
                     case WebExceptionStatus.ConnectionClosed:
                     case WebExceptionStatus.ReceiveFailure:
-                    case WebExceptionStatus.SendFailure: return "连接被断开";
+                    case WebExceptionStatus.SendFailure: return L.T("连接被断开", "connection dropped");
                     case WebExceptionStatus.TrustFailure:
-                    case WebExceptionStatus.SecureChannelFailure: return "TLS 失败";
+                    case WebExceptionStatus.SecureChannelFailure: return L.T("TLS 失败", "TLS failed");
                     case WebExceptionStatus.ProtocolError:
                         var r = we.Response as HttpWebResponse;
-                        return r != null ? "HTTP " + (int)r.StatusCode : "HTTP 错误";
+                        return r != null ? "HTTP " + (int)r.StatusCode : L.T("HTTP 错误", "HTTP error");
                 }
             }
             return ex.GetType().Name;
@@ -819,16 +865,16 @@ namespace ClashGuard
         {
             var why = new List<string>();
             IpType type = CurrentType(x);
-            if (type != null && type.Suspect) why.Add("ip-api.com 将其识别为" + (type.Hosting ? "机房 IP" : "代理 / VPN"));
+            if (type != null && type.Suspect) why.Add(L.T("ip-api.com 将其识别为", "ip-api.com sees it as ") + (type.Hosting ? L.T("机房 IP", "a datacenter IP") : L.T("代理 / VPN", "a proxy / VPN")));
             IpPure pure = CurrentPure(x);
             if (pure != null && pure.Ok && pure.Ip == pure.ForIp)
             {
-                if (!pure.Residential) why.Add("IPPure 将其识别为机房 IP");
-                if (pure.Risky) why.Add("IPPure 风险系数 " + pure.Score + "（" + pure.ScoreWord + "）");
+                if (!pure.Residential) why.Add(L.T("IPPure 将其识别为机房 IP", "IPPure sees it as a datacenter IP"));
+                if (pure.Risky) why.Add(L.T("IPPure 风险系数 ", "IPPure risk score ") + pure.Score + L.T("（", " (") + pure.ScoreWord + L.T("）", ")"));
             }
             IpTrust trust = CurrentTrust(x);
-            if (trust != null && trust.Risky) why.Add("ip.net.coffee 的 Claude 信任评分仅为 " + trust.Score + "（" + trust.ScoreWord + "）");
-            return why.Count == 0 ? null : string.Join("，", why);
+            if (trust != null && trust.Risky) why.Add(L.T("ip.net.coffee 的 Claude 信任评分仅为 ", "ip.net.coffee gives a Claude trust score of only ") + trust.Score + L.T("（", " (") + trust.ScoreWord + L.T("）", ")"));
+            return why.Count == 0 ? null : string.Join(L.T("，", ", "), why);
         }
 
         public static bool WatchdogStale(LocalState l)
@@ -843,7 +889,7 @@ namespace ClashGuard
             var v = new Verdict();
             if (l == null)
             {
-                v.State = Overall.Checking; v.Severity = Severity.Neutral; v.Headline = "正在检查…";
+                v.State = Overall.Checking; v.Severity = Severity.Neutral; v.Headline = L.T("正在检查…", "Checking…");
                 return v;
             }
             bool leak = IsLeak(x);
@@ -851,40 +897,52 @@ namespace ClashGuard
             if (!l.Deployed)
             {
                 v.State = Overall.NotDeployed; v.Severity = Severity.Neutral;
-                v.Headline = "尚未开启断网保护";
-                v.Advice = "点击「开始部署」，按向导的步骤完成配置，约需 10 分钟。\n恢复到部署前之后如需重新开启，同样点击「开始部署」。";
-                if (leak) v.Advice = "海外网站目前看到的是国内 IP。\n" + v.Advice;
+                v.Headline = L.T("尚未开启断网保护", "Protection is not set up yet");
+                v.Advice = L.T("点击「开始部署」，按向导的步骤完成配置，约需 10 分钟。\n恢复到部署前之后如需重新开启，同样点击「开始部署」。", "Click Start setup and follow the wizard; it takes about 10 minutes.\nAfter restoring the pre-install state, click Start setup again to turn it back on.");
+                if (leak) v.Advice = L.T("海外网站目前看到的是国内 IP。\n", "Overseas sites see the domestic IP right now.\n") + v.Advice;
                 return v;
             }
             if (l.OffFlag)
             {
                 v.State = Overall.Off; v.Severity = Severity.Warn;
-                v.Headline = "断网保护已关闭";
-                v.Advice = "此时代理一旦断开，程序会直接使用真实 IP 联网。\n用完后请重新打开「断网保护」开关。";
-                if (leak) v.Advice = "海外网站目前看到的是国内 IP（真实 IP）。\n" + v.Advice;
+                v.Headline = L.T("断网保护已关闭", "Protection is off");
+                v.Advice = L.T("此时代理一旦断开，程序会直接使用真实 IP 联网。\n用完后请重新打开「断网保护」开关。", "Programs now use your real IP as soon as the proxy drops.\nSwitch Protection back on when you are done.");
+                if (leak) v.Advice = L.T("海外网站目前看到的是国内 IP（真实 IP）。\n", "Overseas sites see the domestic IP (your real IP) right now.\n") + v.Advice;
+                return v;
+            }
+            if (l.Paused)
+            {
+                v.State = Overall.Off; v.Severity = Severity.Warn;
+                v.Headline = PauseHeadline(l.PauseUntil.Value);
+                v.Advice = L.T("暂停期间，代理一旦断开，程序会直接使用真实 IP 联网。\n", "While paused, programs use your real IP as soon as the proxy drops.\n") +
+                           ((DateTime.Now - l.PauseUntil.Value).TotalMinutes > 3
+                               ? L.T("自愈任务没有按时恢复保护：请点击「立即恢复」。", "The watchdog did not bring protection back on time: click Resume now.")
+                               : L.T("到时间后自愈任务会自动恢复保护（最多晚 1 分钟），也可以随时点击「立即恢复」。",
+                                     "The watchdog turns it back on by then (at most a minute late). You can also click Resume now at any time."));
+                if (leak) v.Advice = L.T("海外网站目前看到的是国内 IP（真实 IP）。\n", "Overseas sites currently see your domestic (real) IP.\n") + v.Advice;
                 return v;
             }
             // Unreadable is not the same as open: judge by the other signals instead of alarming.
             if (l.KillSwitchMissing)
             {
                 v.State = Overall.Abnormal; v.Severity = Severity.Bad;
-                v.Headline = "保护异常：断网保护的过滤规则缺失";
-                v.Advice = "自愈任务每分钟检查并补全一次。如果 2 分钟后仍是这样，请关闭再重新开启「断网保护」。";
+                v.Headline = L.T("保护异常：断网保护的过滤规则缺失", "Protection fault: the protection filters are missing");
+                v.Advice = L.T("自愈任务每分钟检查并补全一次。如果 2 分钟后仍是这样，请关闭再重新开启「断网保护」。", "The watchdog checks and repairs them every minute. If it is still like this after 2 minutes, turn Protection off and on again.");
                 return v;
             }
             if (leak)
             {
                 v.State = Overall.Leak; v.Severity = Severity.Bad;
-                v.Headline = "检测到泄漏：海外网站看到的是国内 IP";
-                v.Advice = "请暂时不要登录重要账号。点击「导出诊断包」，并将诊断包提交到 GitHub Issues。";
+                v.Headline = L.T("检测到泄漏：海外网站看到的是国内 IP", "Leak: overseas sites see the domestic IP");
+                v.Advice = L.T("请暂时不要登录重要账号。点击「导出诊断包」，并将诊断包提交到 GitHub Issues。", "Hold off on signing in to important accounts. Click Export diagnostics and send the package to GitHub Issues.");
                 return v;
             }
             if (ClaudeLeak(x))
             {
                 v.State = Overall.Leak; v.Severity = Severity.Bad;
-                v.Headline = "检测到泄漏：Claude 看到的是国内 IP";
-                v.Advice = "Claude 的流量没有经过住宅出口（其他海外网站正常）。请暂时不要登录 Claude。\n" +
-                           "打开「管理节点」，点击「保存并生效」重新写入规则；如果仍然如此，请导出诊断包并提交到 GitHub Issues。";
+                v.Headline = L.T("检测到泄漏：Claude 看到的是国内 IP", "Leak: Claude sees the domestic IP");
+                v.Advice = L.T("Claude 的流量没有经过住宅出口（其他海外网站正常）。请暂时不要登录 Claude。\n", "Claude's traffic does not go through the residential exit (other overseas sites are fine). Hold off on signing in to Claude.\n") +
+                           L.T("打开「管理节点」，点击「保存并生效」重新写入规则；如果仍然如此，请导出诊断包并提交到 GitHub Issues。", "Open Nodes and click Save and apply to write the rules again. If it stays like this, export diagnostics and send them to GitHub Issues.");
                 return v;
             }
             StunReply udpLeak = UdpLeak(x);
@@ -893,75 +951,75 @@ namespace ClashGuard
                 bool real = (x.Domestic != null && x.Domestic.Ok && x.Domestic.Ip == udpLeak.Mapped) ||
                             x.Udp.Domestic.Any(d => d.Mapped == udpLeak.Mapped);
                 v.State = Overall.Leak; v.Severity = Severity.Bad;
-                v.Headline = "检测到泄漏：海外网站走 UDP 看到的是" + (real ? "真实 IP" : "非住宅 IP");
-                v.Advice = "QUIC（HTTP/3）、WebRTC 等 UDP 流量绕过了住宅出口。请暂时不要登录重要账号。\n" +
-                           "打开「管理节点」：配置缺少 UDP 防泄漏规则时会自动补上，点击「保存并生效」即可。如果补上后仍然如此，请导出诊断包并提交到 GitHub Issues。";
+                v.Headline = L.T("检测到泄漏：海外网站走 UDP 看到的是", "Leak: over UDP, overseas sites see ") + (real ? L.T("真实 IP", "the real IP") : L.T("非住宅 IP", "a non-residential IP"));
+                v.Advice = L.T("QUIC（HTTP/3）、WebRTC 等 UDP 流量绕过了住宅出口。请暂时不要登录重要账号。\n", "UDP traffic such as QUIC (HTTP/3) and WebRTC goes around the residential exit. Hold off on signing in to important accounts.\n") +
+                           L.T("打开「管理节点」：配置缺少 UDP 防泄漏规则时会自动补上，点击「保存并生效」即可。如果补上后仍然如此，请导出诊断包并提交到 GitHub Issues。", "Open Nodes: missing UDP leak rules are added there; click Save and apply. If it stays like this afterwards, export diagnostics and send them to GitHub Issues.");
                 return v;
             }
             DnsState dns = CurrentDns(x);
             if (dns != null && dns.Leak)
             {
                 v.State = Overall.Leak; v.Severity = Severity.Bad;
-                v.Headline = "检测到泄漏：DNS 查询经过了国内服务器";
-                v.Advice = "IP 没有泄漏，但国内的 DNS 服务器能看到你访问了哪些网站，网站也能判断出 DNS 在国内。\n" +
-                           "请在 Clash Verge 中确认「DNS 覆写」已关闭，再打开「管理节点」点击「保存并生效」；如果仍然如此，请导出诊断包并提交到 GitHub Issues。";
+                v.Headline = L.T("检测到泄漏：DNS 查询经过了国内服务器", "Leak: DNS queries go through domestic servers");
+                v.Advice = L.T("IP 没有泄漏，但国内的 DNS 服务器能看到你访问了哪些网站，网站也能判断出 DNS 在国内。\n", "The IP does not leak, but domestic DNS servers see which sites you visit, and sites can tell your DNS is domestic.\n") +
+                           L.T("请在 Clash Verge 中确认「DNS 覆写」已关闭，再打开「管理节点」点击「保存并生效」；如果仍然如此，请导出诊断包并提交到 GitHub Issues。", "Make sure DNS override is off in Clash Verge, then open Nodes and click Save and apply. If it stays like this, export diagnostics and send them to GitHub Issues.");
                 return v;
             }
             if (!l.ServiceRunning || !l.TunUp)
             {
                 v.State = Overall.TunDown; v.Severity = Severity.Warn;
-                v.Headline = l.ServiceRunning ? "虚拟网卡（TUN）未连接" : "Clash Verge 服务未运行";
-                v.Advice = "目前所有程序都无法联网，这是断网保护在起作用，不会泄漏 IP。\n" +
-                           "请打开 Clash Verge → 设置 → 虚拟网卡模式，确认已开启；如提示安装服务，点击「安装服务」。";
+                v.Headline = l.ServiceRunning ? L.T("虚拟网卡（TUN）未连接", "The virtual adapter (TUN) is not connected") : L.T("Clash Verge 服务未运行", "The Clash Verge service is not running");
+                v.Advice = L.T("目前所有程序都无法联网，这是断网保护在起作用，不会泄漏 IP。\n", "No program can get online right now. That is protection at work, and the IP does not leak.\n") +
+                           L.T("请打开 Clash Verge → 设置 → 虚拟网卡模式，确认已开启；如提示安装服务，点击「安装服务」。", "Open Clash Verge → Settings → TUN mode and make sure it is on; if it asks to install the service, click Install service.");
                 return v;
             }
             if (x != null && x.Domestic != null && x.Overseas != null && !x.Domestic.Ok && !x.Overseas.Ok && overseasFailStreak >= 2)
             {
                 v.State = Overall.AllDown; v.Severity = Severity.Warn;
-                v.Headline = "国内外网站均无法连接";
-                v.Advice = "Clash Verge 内核可能已停止响应：请在 Clash Verge 中重启内核，或退出后重新打开。\n断网保护仍在生效，不会泄漏 IP。";
+                v.Headline = L.T("国内外网站均无法连接", "Neither domestic nor overseas sites can be reached");
+                v.Advice = L.T("Clash Verge 内核可能已停止响应：请在 Clash Verge 中重启内核，或退出后重新打开。\n断网保护仍在生效，不会泄漏 IP。", "The Clash Verge core may have stopped responding: restart the core in Clash Verge, or quit and open it again.\nProtection is still on, and the IP does not leak.");
                 return v;
             }
             if (x != null && x.Overseas != null && !x.Overseas.Ok && overseasFailStreak >= 2)
             {
                 v.State = Overall.OverseasDown; v.Severity = Severity.Warn;
-                v.Headline = "海外网站无法连接";
-                v.Advice = "跳板节点或住宅代理可能不可用（或住宅已到期）。断网保护正常，不会泄漏真实 IP。\n请在「管理节点」中更换跳板或住宅，或检查住宅代理的状态。";
+                v.Headline = L.T("海外网站无法连接", "Overseas sites cannot be reached");
+                v.Advice = L.T("跳板节点或住宅代理可能不可用（或住宅已到期）。断网保护正常，不会泄漏真实 IP。\n请在「管理节点」中更换跳板或住宅，或检查住宅代理的状态。", "The jump node or the residential proxy may be down (or the residential has expired). Protection works, and the real IP does not leak.\nChange the jump or the residential in Nodes, or check the residential proxy's status.");
                 return v;
             }
 
             v.State = Overall.Protected;
             v.Severity = Severity.Good;
-            v.Headline = "保护中";
-            if (x == null || x.Overseas == null) v.Advice = "正在检查出口 IP…";
-            else if (!x.Overseas.Ok) v.Advice = "海外检测失败一次，正在复查…";
-            else v.Advice = "海外出口 " + x.Overseas.Country + " " + x.Overseas.Ip;
+            v.Headline = L.T("保护中", "Protected");
+            if (x == null || x.Overseas == null) v.Advice = L.T("正在检查出口 IP…", "Checking the exit IP…");
+            else if (!x.Overseas.Ok) v.Advice = L.T("海外检测失败一次，正在复查…", "One overseas check failed; checking again…");
+            else v.Advice = L.T("海外出口 ", "Overseas exit ") + x.Overseas.Country + " " + x.Overseas.Ip;
 
             string concern = QualityConcern(x);
             if (concern != null)
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n" + concern + "，网站可能也会这样判断。如果使用的是住宅，请咨询服务商，或在「管理节点」中更换；直连（只经跳板）时这属于正常现象（跳板通常是机房 IP）。";
+                v.Advice += "\n" + concern + L.T("，网站可能也会这样判断。如果使用的是住宅，请咨询服务商，或在「管理节点」中更换；直连（只经跳板）时这属于正常现象（跳板通常是机房 IP）。", "; sites may judge it the same way. With a residential, ask the provider or change it in Nodes. Going direct (through the jump only), this is normal: jumps usually have datacenter IPs.");
             }
             if (l.KillSwitchReadError != null)
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n无法读取断网保护规则的状态（" + l.KillSwitchReadError + "），目前根据其他检测结果判断。";
+                v.Advice += L.T("\n无法读取断网保护规则的状态（", "\nThe protection filters cannot be read (") + l.KillSwitchReadError + L.T("），目前根据其他检测结果判断。", "); the state is judged from the other checks for now.");
             }
             else if (l.LegacyFirewall && !(l.Wfp != null && l.Wfp.On))
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n当前仍在使用旧版的防火墙方案。关闭再重新开启「断网保护」，即可切换到新的 WFP 方案。";
+                v.Advice += L.T("\n当前仍在使用旧版的防火墙方案。关闭再重新开启「断网保护」，即可切换到新的 WFP 方案。", "\nThe old firewall scheme is still in use. Turn Protection off and on again to move to the new WFP scheme.");
             }
             else if (l.WatchdogFailed)
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n自愈任务上次运行出错，详情见诊断包。";
+                v.Advice += L.T("\n自愈任务上次运行出错，详情见诊断包。", "\nThe watchdog's last run hit an error; the diagnostics have the details.");
             }
             else if (WatchdogStale(l))
             {
                 v.Severity = Severity.Info;
-                v.Advice += "\n自愈任务已超过 " + WatchdogStaleMinutes + " 分钟未运行：请先运行普通验收；如需重新部署，关闭再重新开启「断网保护」即可。";
+                v.Advice += L.T("\n自愈任务已超过 ", "\nThe watchdog has not run for more than ") + WatchdogStaleMinutes + L.T(" 分钟未运行：请先运行普通验收；如需重新部署，关闭再重新开启「断网保护」即可。", " minutes: run the acceptance first. To set it up again, turn Protection off and on again.");
             }
             List<string> missing = l.MissingDirectApps;
             if (missing.Count > 0)
@@ -977,18 +1035,35 @@ namespace ClashGuard
             return v;
         }
 
+        /// <summary>"断网保护已暂停，16:30 自动恢复", or that it is coming back once the time has passed.</summary>
+        public static string PauseHeadline(DateTime until)
+        {
+            if (until <= DateTime.Now) return L.T("暂停结束，正在恢复断网保护…", "Pause over, turning protection back on…");
+            return L.T("断网保护已暂停，" + until.ToString("HH:mm") + " 自动恢复", "Protection paused until " + until.ToString("HH:mm"));
+        }
+
+        /// <summary>"还剩 23 分钟" / "1 小时 5 分钟".</summary>
+        public static string PauseLeft(DateTime until)
+        {
+            int min = (int)Math.Ceiling(Math.Max(0, (until - DateTime.Now).TotalMinutes));
+            if (min >= 60)
+                return L.T("还剩 " + min / 60 + " 小时" + (min % 60 > 0 ? " " + min % 60 + " 分钟" : ""),
+                           min / 60 + " h" + (min % 60 > 0 ? " " + min % 60 + " min" : "") + " left");
+            return L.T("还剩 " + min + " 分钟", min + " min left");
+        }
+
         /// <summary>The direct programs whose file is gone, and what to do.</summary>
         public static string MissingDirectText(List<string> missing)
         {
-            return "直连程序 " + string.Join("、", missing.Take(3).Select(p => "「" + Path.GetFileName(p) + "」")) + (missing.Count > 3 ? " 等" : "") +
-                   " 的文件已不存在（可能更新后换了位置），目前不能直连。请在概览的「直连程序」中点击「重新选择」。";
+            return L.T("直连程序 ", "The direct program ") + string.Join(L.T("、", ", "), missing.Take(3).Select(p => L.T("「", "\"") + Path.GetFileName(p) + L.T("」", "\""))) + (missing.Count > 3 ? L.T(" 等", " etc.") : "") +
+                   L.T(" 的文件已不存在（可能更新后换了位置），目前不能直连。请在概览的「直连程序」中点击「重新选择」。", " no longer exists (an update may have moved it), so it cannot go direct now. Click Choose again under Direct programs on the overview.");
         }
 
         /// <summary>Other accounts can change the program folder, and what to do.</summary>
         public static string FolderText(FolderAcl.Result f)
         {
-            return "其他账户（" + string.Join("、", f.Writers.Take(3)) + (f.Writers.Count > 3 ? " 等" : "") + "）也能修改程序文件夹 " + f.Dir +
-                   "，而 ClashGuard 会以管理员身份运行其中的脚本。请在「设置」中点击「收紧权限」。";
+            return L.T("其他账户（", "Other accounts (") + string.Join(L.T("、", ", "), f.Writers.Take(3)) + (f.Writers.Count > 3 ? L.T(" 等", " etc.") : "") + L.T("）也能修改程序文件夹 ", ") can change the program folder ") + f.Dir +
+                   L.T("，而 ClashGuard 会以管理员身份运行其中的脚本。请在「设置」中点击「收紧权限」。", ", and ClashGuard runs its scripts as administrator. Click Tighten in Settings.");
         }
     }
 }

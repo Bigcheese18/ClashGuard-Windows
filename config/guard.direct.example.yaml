@@ -28,7 +28,9 @@ proxy-groups:
       - "ResidentialSOCKS5"
 
 # China domain / China IP lists from Loyalsoldier/clash-rules, refreshed daily.
-# Downloaded DIRECT on first start into the ruleset folder of the Clash Verge data dir.
+# Downloaded through the Overseas exit into the ruleset folder of the Clash Verge data dir:
+# from mainland China a DIRECT connection to cdn.jsdelivr.net often times out
+# (TLS handshake timeout), and the lists then stay empty for a whole day.
 rule-providers:
   loyalsoldier-direct:
     type: http
@@ -36,14 +38,14 @@ rule-providers:
     url: "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/direct.txt"
     path: ./ruleset/loyalsoldier-direct.yaml
     interval: 86400
-    proxy: DIRECT
+    proxy: Overseas
   loyalsoldier-cncidr:
     type: http
     behavior: ipcidr
     url: "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/cncidr.txt"
     path: ./ruleset/loyalsoldier-cncidr.yaml
     interval: 86400
-    proxy: DIRECT
+    proxy: Overseas
 
 rules:
   - DOMAIN-SUFFIX,claude.ai,Overseas

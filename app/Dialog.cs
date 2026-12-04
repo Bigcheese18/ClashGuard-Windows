@@ -152,12 +152,12 @@ namespace ClashGuard
             DialogResult[] results;
             switch (buttons)
             {
-                case MessageBoxButtons.OKCancel: labels = new[] { "确定", "取消" }; results = new[] { DialogResult.OK, DialogResult.Cancel }; break;
-                case MessageBoxButtons.YesNo: labels = new[] { "是", "否" }; results = new[] { DialogResult.Yes, DialogResult.No }; break;
-                case MessageBoxButtons.YesNoCancel: labels = new[] { "是", "否", "取消" }; results = new[] { DialogResult.Yes, DialogResult.No, DialogResult.Cancel }; break;
-                case MessageBoxButtons.RetryCancel: labels = new[] { "重试", "取消" }; results = new[] { DialogResult.Retry, DialogResult.Cancel }; break;
-                case MessageBoxButtons.AbortRetryIgnore: labels = new[] { "中止", "重试", "忽略" }; results = new[] { DialogResult.Abort, DialogResult.Retry, DialogResult.Ignore }; break;
-                default: labels = new[] { "确定" }; results = new[] { DialogResult.OK }; break;
+                case MessageBoxButtons.OKCancel: labels = new[] { L.T("确定", "OK"), L.T("取消", "Cancel") }; results = new[] { DialogResult.OK, DialogResult.Cancel }; break;
+                case MessageBoxButtons.YesNo: labels = new[] { L.T("是", "Yes"), L.T("否", "No") }; results = new[] { DialogResult.Yes, DialogResult.No }; break;
+                case MessageBoxButtons.YesNoCancel: labels = new[] { L.T("是", "Yes"), L.T("否", "No"), L.T("取消", "Cancel") }; results = new[] { DialogResult.Yes, DialogResult.No, DialogResult.Cancel }; break;
+                case MessageBoxButtons.RetryCancel: labels = new[] { L.T("重试", "Retry"), L.T("取消", "Cancel") }; results = new[] { DialogResult.Retry, DialogResult.Cancel }; break;
+                case MessageBoxButtons.AbortRetryIgnore: labels = new[] { L.T("中止", "Abort"), L.T("重试", "Retry"), L.T("忽略", "Ignore") }; results = new[] { DialogResult.Abort, DialogResult.Retry, DialogResult.Ignore }; break;
+                default: labels = new[] { L.T("确定", "OK") }; results = new[] { DialogResult.OK }; break;
             }
             if (yes != null) labels[0] = yes;
             if (no != null && labels.Length > 1) labels[1] = no;

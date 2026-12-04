@@ -87,7 +87,7 @@ namespace ClashGuard
                 int colon = server.LastIndexOf(':');
                 int port = int.Parse(server.Substring(colon + 1), CultureInfo.InvariantCulture);
                 IPAddress ip = Dns.GetHostAddresses(server.Substring(0, colon)).FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork);
-                if (ip == null) { r.Error = "解析不到地址"; return r; }
+                if (ip == null) { r.Error = L.T("解析不到地址", "could not resolve the address"); return r; }
                 using (var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp))
                 {
                     s.ReceiveTimeout = timeoutMs;
@@ -101,15 +101,15 @@ namespace ClashGuard
                         int n = s.Receive(buf);
                         string m = Parse(buf, n, txn);
                         if (m != null) { r.Mapped = m; return r; }
-                        if (DateTime.UtcNow >= deadline) { r.Error = "无响应"; return r; }
+                        if (DateTime.UtcNow >= deadline) { r.Error = L.T("无响应", "no response"); return r; }
                     }
                 }
             }
             catch (SocketException e)
             {
-                r.Error = e.SocketErrorCode == SocketError.TimedOut ? "无响应" :
-                          e.SocketErrorCode == SocketError.ConnectionReset ? "被拒绝" : // ICMP port unreachable
-                          e.SocketErrorCode == SocketError.HostNotFound || e.SocketErrorCode == SocketError.NoData ? "域名解析失败" :
+                r.Error = e.SocketErrorCode == SocketError.TimedOut ? L.T("无响应", "no response") :
+                          e.SocketErrorCode == SocketError.ConnectionReset ? L.T("被拒绝", "refused") : // ICMP port unreachable
+                          e.SocketErrorCode == SocketError.HostNotFound || e.SocketErrorCode == SocketError.NoData ? L.T("域名解析失败", "DNS lookup failed") :
                           e.SocketErrorCode.ToString();
             }
             catch (Exception e) { r.Error = e.GetType().Name; }

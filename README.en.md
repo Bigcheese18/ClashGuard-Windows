@@ -14,7 +14,7 @@ It consists of a tray app and a set of PowerShell scripts that handle deployment
   <img src="docs/images/ui-main.png" alt="ClashGuard main window" width="760">
 </p>
 
-> ClashGuard is not an official Clash Verge project and provides no nodes, subscriptions or residential proxies. The UI is in Chinese.
+> ClashGuard is not an official Clash Verge project and provides no nodes, subscriptions or residential proxies. The UI is in English or Chinese: it follows the Windows display language, and Settings → Language changes it.
 
 ---
 
@@ -45,6 +45,7 @@ It consists of a tray app and a set of PowerShell scripts that handle deployment
 - Two scheduled tasks running as SYSTEM verify the filters every minute and restore any that are missing.
 - Programs that must connect directly, such as ToDesk or Steam, can be set as "direct programs": they are permitted by path and connect around the proxy with the real IP, while everything else stays protected.
 - Turning it on or off is atomic, and no Windows Firewall setting is changed.
+- Protection can be paused for 5 minutes to 2 hours. The SYSTEM tasks turn it back on when the time is up, even if the tray app has quit or the PC has restarted; Resume now ends the pause early.
 
 **Leak protection**
 
@@ -66,7 +67,9 @@ It consists of a tray app and a set of PowerShell scripts that handle deployment
 **Acceptance and maintenance**
 
 - Automated acceptance tests in two groups: the regular tests 1-9 never go offline and take about a minute; the disruptive tests 1-3 deliberately cause failures to prove that a dead exit or a stopped service does not leak.
+- After Clash Verge updates itself, the tray waits for it to settle, runs the regular tests 1-9 in the background and reports the result (an update sometimes turns TUN or service mode off). Settings can switch this off.
 - One-click off/on, restore to the pre-deployment state, a desktop "restore network" shortcut, a redacted diagnostics zip, and in-app updates (the publisher's signature is checked first; an unsigned or wrongly signed release is not installed).
+- The UI is in English or Chinese: it follows the Windows display language by default, and Settings → Language switches it.
 - Only administrators, SYSTEM and the current user may change the program folder: ClashGuard runs the scripts in it with admin rights, so another account that could change them could gain those rights. Deploying and turning protection on tighten it; Settings can do it as well.
 
 ## How it works
@@ -115,7 +118,7 @@ Quit v2rayN and other proxy clients before deploying: their virtual adapters and
 | Direct | PC → jump node → site | A jump node | The jump's IP (usually a data-center IP) |
 | Residential only | PC → residential SOCKS5 → site | A residential SOCKS5 that accepts connections from your network | Residential IP |
 
-The kill switch, DNS and routing rules are identical in all three modes; only the way out for overseas traffic differs. Residential only is the simplest, but SOCKS5 itself is unencrypted: the credentials and the domains you visit cross the local network in clear text, the residential provider sees your real IP, and cross-border connections are more easily disrupted. If unsure, choose chained. Without a residential proxy yet, deploy in direct mode first and add a residential later in 管理节点 (node manager), which turns it into chained mode with no redeployment.
+The kill switch, DNS and routing rules are identical in all three modes; only the way out for overseas traffic differs. Residential only is the simplest, but SOCKS5 itself is unencrypted: the credentials and the domains you visit cross the local network in clear text, the residential provider sees your real IP, and cross-border connections are more easily disrupted. If unsure, choose chained. Without a residential proxy yet, deploy in direct mode first and add a residential later in Nodes, which turns it into chained mode with no redeployment.
 
 <p align="center">
   <img src="docs/images/ui-nodes.png" alt="Node manager" width="440">
@@ -161,23 +164,23 @@ Click the icon to open the main window; the side bar switches pages:
 
 | Page | Contents |
 |---|---|
-| 概览 Overview | State and what to do, route map, the three scores, what each site sees, the kill switch card (switch, TUN, Clash Verge service, self-healing tasks, DNS and per-browser WebRTC leak checks), direct programs, and the protection record of the last 30 days |
-| 验收 Acceptance | Run the regular tests 1-9 or the disruptive tests 1-3; the latest result of each test, and the full log |
-| IP 检测 IP checks | The IPSuper, IPPure and ip.net.coffee check pages inside the app |
-| 管理节点 Nodes | Add or remove jumps, change the residential exit, latency tests, connection mode |
+| Overview | State and what to do, route map, the three scores, what each site sees, the kill switch card (switch, Pause…, TUN, Clash Verge service, self-healing tasks, DNS and per-browser WebRTC leak checks), direct programs, and the protection record of the last 30 days |
+| Acceptance | Run the regular tests 1-9 or the disruptive tests 1-3; the latest result of each test, and the full log |
+| IP checks | The IPSuper, IPPure and ip.net.coffee check pages inside the app |
+| Nodes | Add or remove jumps, change the residential exit, latency tests, connection mode |
 | Clash Verge | Opens Clash Verge's own window |
-| 遇到问题 Troubleshooting | Step-by-step help when offline, and the diagnostics zip |
-| 设置 Settings | Autostart, IP change alerts, update checks, the restore-network shortcut, deploy wizard, program folder permissions, restore to pre-deployment state, about |
+| Help | Step-by-step help when offline, and the diagnostics zip |
+| Settings | Autostart, IP change alerts, update checks, acceptance after Clash Verge updates, language, the restore-network shortcut, deploy wizard, program folder permissions, restore to pre-deployment state, about |
 
 <p align="center">
   <img src="docs/images/ui-accept.png" alt="Acceptance" width="760">
 </p>
 
-**Direct programs**: the kill switch blocks every connection around the proxy, so programs that need to connect directly, such as ToDesk or Steam, may stop working. In the 直连程序 card of the overview, click 添加程序… and pick the program's `.exe` to permit it on its own: it then connects around the proxy with the real IP, and every other program stays protected. Programs are matched by path; programs that come with Windows (svchost.exe, powershell.exe and the like) connect for many others and cannot be added. Adding and removing ask for UAC, and the list survives turning protection off and on, restarts and self-healing.
+**Direct programs**: the kill switch blocks every connection around the proxy, so programs that need to connect directly, such as ToDesk or Steam, may stop working. In the Direct programs card of the overview, click Add program… and pick the program's `.exe` to permit it on its own: it then connects around the proxy with the real IP, and every other program stays protected. Programs are matched by path; programs that come with Windows (svchost.exe, powershell.exe and the like) connect for many others and cannot be added. Adding and removing ask for UAC, and the list survives turning protection off and on, restarts and self-healing.
 
 **Protection record**: the bottom of the overview shows the last 30 days, one cell per day; click a day for its timeline from 00:00 to 24:00, with the running time and the number of cut-offs, IP leaks and exit IP changes.
 
-Closing the main window leaves ClashGuard running in the tray; right-click the icon and choose 退出 ClashGuard to quit. The tray app runs with normal rights and asks for UAC only for actions that need it. The kill switch is kept in place by scheduled tasks and stays active even when the tray app is not running.
+Closing the main window leaves ClashGuard running in the tray; right-click the icon and choose Quit ClashGuard to quit. The tray app runs with normal rights and asks for UAC only for actions that need it. The kill switch is kept in place by scheduled tasks and stays active even when the tray app is not running.
 
 ## Checks and privacy
 
@@ -200,7 +203,7 @@ Closing the main window leaves ClashGuard running in the tray; right-click the i
 
 ## Acceptance tests
 
-The tests come in two groups. Run them from the 验收 page of the main window, or run the scripts directly: the regular tests `scripts/acceptance.ps1` (normal rights, never offline) and the disruptive tests `scripts/disruptive.ps1` (admin, briefly offline with automatic recovery). The scripts and logs keep the numbers 1-12; the table maps them.
+The tests come in two groups. Run them from the Acceptance page of the main window, or run the scripts directly: the regular tests `scripts/acceptance.ps1` (normal rights, never offline) and the disruptive tests `scripts/disruptive.ps1` (admin, briefly offline with automatic recovery). The scripts and logs keep the numbers 1-12; the table maps them.
 
 | In the app | In the logs | What it verifies |
 |---|---|---|
@@ -224,11 +227,11 @@ How each test decides is described in [`docs/acceptance.md`](docs/acceptance.md)
 If there is no network while ClashGuard is on, the proxy itself is usually the problem and the kill switch is doing its job. Try in order:
 
 1. Open Clash Verge and wait about a minute.
-2. Turn off the 断网保护 (kill switch) switch in the main window.
+2. Turn off the Protection switch in the main window (or use Pause… to get online for a while).
 3. If the tray app will not open, double-click "ClashGuard 恢复网络" on the Desktop.
 4. If scripts cannot run, run `ClashGuard.exe --wfp-remove`.
 
-The complete steps, including every manual command, are in [`docs/emergency.md`](docs/emergency.md) (Chinese). Take a photo of it after deploying.
+The complete steps, including every manual command, are in [`docs/emergency.en.md`](docs/emergency.en.md). Take a photo of it after deploying.
 
 Or, in an elevated PowerShell:
 
@@ -285,12 +288,12 @@ ClashGuard-Windows/
 | [`docs/INSTALL.en.md`](docs/INSTALL.en.md) | Semi-automatic installation without the tray app |
 | [`docs/manual.md`](docs/manual.md) | Manual steps, adding jumps and changing residentials (Chinese) |
 | [`docs/acceptance.md`](docs/acceptance.md) | How the regular and disruptive tests and the DNS leak check decide (Chinese) |
-| [`docs/emergency.md`](docs/emergency.md) | Emergency guide (Chinese) |
+| [`docs/emergency.en.md`](docs/emergency.en.md) | Emergency guide |
 
 ## Known limitations
 
 - The kill switch stops programs from connecting around the proxy: ToDesk, Steam and other apps that rely on direct connections may not work. Set them as direct programs (they then use the real IP), or turn protection off for a while.
-- Direct programs are permitted by path: when an update moves a program to a new folder, click 重新选择 (choose again) in the 直连程序 card (the tray says when a file is gone); helper processes it connects through (a separate updater or service) have to be added as well.
+- Direct programs are permitted by path: when an update moves a program to a new folder, click Choose again in the Direct programs card (the tray says when a file is gone); helper processes it connects through (a separate updater or service) have to be added as well.
 - Firefox is set to use WebRTC relay servers only: video calls on pages that configure no TURN server may fail to connect in Firefox; Chrome and Edge are not affected.
 - The residential proxy is TCP only, so overseas UDP is refused: overseas games and voice or video calls that require UDP do not work (browsers fall back to TCP; domestic UDP is unaffected).
 - The exe is not code-signed, so SmartScreen may warn on first run.

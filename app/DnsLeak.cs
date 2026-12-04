@@ -55,7 +55,7 @@ namespace ClashGuard
             try
             {
                 string id = Probe.HttpGet(IdUrl, 8000).Trim();
-                if (!Regex.IsMatch(id, "^[0-9a-zA-Z]{6,64}$")) { d.Error = "返回内容无法识别"; return d; }
+                if (!Regex.IsMatch(id, "^[0-9a-zA-Z]{6,64}$")) { d.Error = L.T("返回内容无法识别", "Unrecognized response"); return d; }
                 // The names only have to be looked up: the answers do not matter.
                 Task[] asks = Enumerable.Range(1, 3).Select(i => Task.Run(() =>
                 {
@@ -65,7 +65,7 @@ namespace ClashGuard
                 System.Threading.Thread.Sleep(1000); // its name servers report shortly after the lookups
                 string json = Probe.HttpGet(ResultUrl + id + "?json", 10000);
                 var list = new JavaScriptSerializer().DeserializeObject(json) as object[];
-                if (list == null) { d.Error = "返回内容无法识别"; return d; }
+                if (list == null) { d.Error = L.T("返回内容无法识别", "Unrecognized response"); return d; }
                 foreach (object o in list)
                 {
                     var e = o as Dictionary<string, object>;
@@ -96,9 +96,9 @@ namespace ClashGuard
             try
             {
                 Task<IPAddress[]> t = Dns.GetHostAddressesAsync(name);
-                if (!t.Wait(5000)) { d.FakeIpAnswer = "超时"; return; }
+                if (!t.Wait(5000)) { d.FakeIpAnswer = L.T("超时", "timed out"); return; }
                 IPAddress[] a = t.Result.Where(x => x.AddressFamily == AddressFamily.InterNetwork).ToArray();
-                if (a.Length == 0) { d.FakeIpAnswer = "没有地址"; return; }
+                if (a.Length == 0) { d.FakeIpAnswer = L.T("没有地址", "no address"); return; }
                 byte[] b = a[0].GetAddressBytes();
                 d.FakeIp = b[0] == 198 && (b[1] == 18 || b[1] == 19);
                 d.FakeIpAnswer = a[0].ToString();
@@ -106,7 +106,7 @@ namespace ClashGuard
             catch (Exception ex)
             {
                 Exception inner = ex.GetBaseException();
-                d.FakeIpAnswer = inner is SocketException ? "解析失败" : inner.GetType().Name;
+                d.FakeIpAnswer = inner is SocketException ? L.T("解析失败", "lookup failed") : inner.GetType().Name;
             }
         }
 

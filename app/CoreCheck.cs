@@ -33,7 +33,7 @@ namespace ClashGuard
         public static string Validate(string profilePath)
         {
             string core = FindCore();
-            if (core == null) throw new InvalidOperationException("没找到 verge-mihomo.exe");
+            if (core == null) throw new InvalidOperationException(L.T("没找到 verge-mihomo.exe", "verge-mihomo.exe not found"));
             // Private home dir with the geo databases, so the test never touches
             // Clash Verge's own data dir and does not need to download anything.
             string home = Path.Combine(Paths.DataDir, "core-test");
@@ -57,12 +57,12 @@ namespace ClashGuard
                 if (!p.WaitForExit(60000))
                 {
                     try { p.Kill(); } catch { }
-                    throw new System.TimeoutException("内核校验超时");
+                    throw new System.TimeoutException(L.T("内核校验超时", "The core check timed out"));
                 }
                 output += err.Result;
                 if (output.Contains("test is successful")) return null;
                 Match m = Regex.Matches(output, "level=(?:error|fatal) msg=\"([^\"]*)\"").Cast<Match>().LastOrDefault();
-                string msg = m != null ? m.Groups[1].Value : output.Trim().Split('\n').LastOrDefault() ?? "未知错误";
+                string msg = m != null ? m.Groups[1].Value : output.Trim().Split('\n').LastOrDefault() ?? L.T("未知错误", "Unknown error");
                 // Shown only in the wizard on this machine; never logged.
                 return msg.Length > 300 ? msg.Substring(0, 300) + "…" : msg;
             }
@@ -71,7 +71,11 @@ namespace ClashGuard
         public sealed class Readiness
         {
             public bool Service, Tun, Port, Rules, Egress;
+            /// <summary>clash-verge.exe runs. The core keeps running without it, but a newly written profile only loads when it starts.</summary>
+            public bool Gui;
             public string EgressDetail = "";
+            /// <summary>Why the rule sets are still missing: the core's error from the last retry, or "".</summary>
+            public string RulesDetail = "";
             public bool All { get { return Service && Tun && Port && Rules && Egress; } }
         }
 
@@ -98,9 +102,14 @@ namespace ClashGuard
             catch { }
             try
             {
-                string dir = Path.Combine(Paths.VergeDataDir, "ruleset");
-                r.Rules = Directory.Exists(dir) &&
-                          Directory.GetFiles(dir, "loyalsoldier-*.yaml").Count(f => new FileInfo(f).Length > 100) >= 2;
+                r.Rules = RulesDownloaded();
+            }
+            catch { }
+            try
+            {
+                Process[] gui = Process.GetProcessesByName("clash-verge");
+                r.Gui = gui.Length > 0;
+                foreach (Process x in gui) x.Dispose();
             }
             catch { }
             if (r.Service && r.Tun)
@@ -120,11 +129,23 @@ namespace ClashGuard
                 }
                 catch (WebException e)
                 {
-                    r.EgressDetail = e.Status == WebExceptionStatus.Timeout ? "超时" : e.Status.ToString();
+                    r.EgressDetail = e.Status == WebExceptionStatus.Timeout ? L.T("超时", "timed out") : e.Status.ToString();
                 }
                 catch (Exception e) { r.EgressDetail = e.GetType().Name; }
             }
             return r;
+        }
+
+        /// <summary>Both Loyalsoldier rule sets are in Clash Verge's ruleset folder.</summary>
+        public static bool RulesDownloaded()
+        {
+            try
+            {
+                string dir = Path.Combine(Paths.VergeDataDir, "ruleset");
+                return Directory.Exists(dir) &&
+                       Directory.GetFiles(dir, "loyalsoldier-*.yaml").Count(f => new FileInfo(f).Length > 100) >= 2;
+            }
+            catch { return false; }
         }
 
         // ------------------------------------------------------------ other proxy software

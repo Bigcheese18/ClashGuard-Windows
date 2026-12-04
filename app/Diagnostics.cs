@@ -158,6 +158,8 @@ namespace ClashGuard
                 sb.AppendLine("== 本机状态 (" + l.Time.ToString("HH:mm:ss") + ") ==");
                 sb.AppendLine("已部署(off.ps1): " + l.Deployed + "   restore.ps1: " + l.RestoreAvailable + "   off.flag: " + l.OffFlag);
                 sb.AppendLine("断网保护: " + (l.KillSwitchOn ? "开着" : "没开") + "   " + l.KillSwitchDetail);
+                if (l.PauseUntil.HasValue) sb.AppendLine("暂停到: " + l.PauseUntil.Value.ToString("yyyy-MM-dd HH:mm:ss") + (l.Paused ? "" : "（过滤规则已在，等待自愈任务删除暂停记录）"));
+                sb.AppendLine("Clash Verge 版本: " + (l.VergeVersion.Length > 0 ? l.VergeVersion : "未找到") + "   界面语言: " + (L.English ? "English" : "中文") + "（设置: " + L.Choice + "）");
                 sb.AppendLine("WFP: " + l.Wfp);
                 sb.AppendLine("防火墙: " + l.FirewallDetail + "   全部阻断: " + l.FirewallBlock + "   旧版防火墙方案: " + l.LegacyFirewall);
                 sb.AppendLine("ClashGuard 规则数: " + l.GuardRules + "   其他启用的出站放行规则(持久存储): " + l.OtherOutboundAllow +
@@ -445,6 +447,24 @@ namespace ClashGuard
             sb.AppendLine(Pick(Path.Combine(dir, "verge.yaml"), VergeKeys));
             sb.AppendLine("== config.yaml（只取模式/TUN/DNS 项，不含 secret） ==");
             sb.AppendLine(Pick(Path.Combine(dir, "config.yaml"), ConfigKeys));
+            sb.AppendLine("== clash-verge.yaml（内核实际运行的配置，只取模式/TUN/DNS 项） ==");
+            sb.AppendLine(Pick(Path.Combine(dir, "clash-verge.yaml"), ConfigKeys));
+            sb.AppendLine("== 规则集 ==");
+            string rd = Path.Combine(dir, "ruleset");
+            if (!Directory.Exists(rd)) sb.AppendLine("ruleset 目录不存在");
+            else
+                foreach (string f in Directory.GetFiles(rd))
+                {
+                    var fi = new FileInfo(f);
+                    sb.AppendLine(fi.Name + "  " + fi.Length + " B  " + fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm"));
+                }
+            List<Verge.RuleProvider> providers = null;
+            try { providers = ClashGuard.Verge.RuleProviders(); } catch { }
+            if (providers == null) sb.AppendLine("内核 API: 连不上");
+            else
+                foreach (Verge.RuleProvider r in providers)
+                    sb.AppendLine("内核 API: " + r.Name + " " + r.Vehicle + " 规则 " + r.Rules + " 条，更新于 " + r.UpdatedAt);
+            sb.AppendLine();
             sb.AppendLine("== profiles 目录（只列文件名，不含内容） ==");
             string pd = Path.Combine(dir, "profiles");
             if (Directory.Exists(pd))

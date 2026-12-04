@@ -163,6 +163,19 @@ namespace ClashGuard
             // the code compiled into this exe. Asks for admin rights (UAC) itself.
             if (args.Length >= 1 && args[0] == "--wfp-remove") return WfpRemove();
 
+            // ClashGuard.exe --relaunch <pid>: started by 设置 → 语言's restart. Waits for the old
+            // instance to exit (it holds the tray mutex), then runs as the tray.
+            if (args.Length >= 2 && args[0] == "--relaunch")
+            {
+                int pid;
+                if (int.TryParse(args[1], out pid))
+                {
+                    try { using (var old = System.Diagnostics.Process.GetProcessById(pid)) old.WaitForExit(15000); }
+                    catch { } // gone already
+                }
+                args = new string[0];
+            }
+
             // An unknown or malformed switch must never fall through to tray mode
             // (first run would set autostart and create the desktop shortcut).
             if (args.Length > 0 && args[0].StartsWith("--")) return 64;
@@ -357,7 +370,7 @@ namespace ClashGuard
                 }
                 catch (Exception e)
                 {
-                    MessageBox.Show("需要管理员权限才能删除断网保护规则（" + e.Message + "）。", "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(L.T("需要管理员权限才能删除断网保护规则（", "Removing the protection filters needs administrator rights (") + e.Message + L.T("）。", ")."), "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return 1;
                 }
             }
@@ -378,13 +391,13 @@ namespace ClashGuard
                 ClashGuardWfp.State s = ClashGuardWfp.Guard.Read();
                 bool gone = s.Known && !s.SubLayer && s.Filters == 0 && s.BootFilters == 0;
                 if (!gone) code = 1;
-                msg = gone ? "断网保护已关闭：删除了 " + n + " 条 WFP 过滤规则，自愈任务也已停掉。\n要重新开启，在 ClashGuard 里打开「断网保护」开关。"
-                           : "删除了 " + n + " 条，但还有残留：" + s;
+                msg = gone ? L.T("断网保护已关闭：删除了 ", "Protection is off: removed ") + n + L.T(" 条 WFP 过滤规则，自愈任务也已停掉。\n要重新开启，在 ClashGuard 里打开「断网保护」开关。", " WFP filters and stopped the watchdog.\nTo turn it back on, switch Protection on in ClashGuard.")
+                           : L.T("删除了 ", "Removed ") + n + L.T(" 条，但还有残留：", ", but some are left: ") + s;
             }
             catch (Exception e)
             {
                 code = 1;
-                msg = "删除断网保护规则失败：" + e.Message;
+                msg = L.T("删除断网保护规则失败：", "Could not remove the protection filters: ") + e.Message;
             }
             MessageBox.Show(msg, "ClashGuard", MessageBoxButtons.OK, code == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Error);
             return code;
@@ -409,6 +422,8 @@ namespace ClashGuard
                 sb.AppendLine("tun=" + l.TunUp + " svc_installed=" + l.ServiceInstalled + " svc_running=" + l.ServiceRunning + " client=" + l.ClientRunning);
                 sb.AppendLine("watchdog_last=" + l.WatchdogLast + " failed=" + l.WatchdogFailed + " stale=" + Probe.WatchdogStale(l));
                 sb.AppendLine("folder=" + FolderAcl.Describe(l.Folder) + " direct=" + l.DirectApps.Count + " direct_missing=" + l.MissingDirectApps.Count);
+                sb.AppendLine("paused=" + l.Paused + " pause_until=" + (l.PauseUntil.HasValue ? l.PauseUntil.Value.ToString("yyyy-MM-dd HH:mm:ss") : "") +
+                              " verge=" + l.VergeVersion + " lang=" + (L.English ? "en" : "zh") + " lang_choice=" + L.Choice);
                 sb.AppendLine("domestic ok=" + x.Domestic.Ok + " ip=" + x.Domestic.Ip + " where=" + x.Domestic.Where + " err=" + x.Domestic.Error);
                 sb.AppendLine("overseas ok=" + x.Overseas.Ok + " ip=" + x.Overseas.Ip + " country=" + x.Overseas.Country + " err=" + x.Overseas.Error);
                 sb.AppendLine("leak=" + Probe.IsLeak(x));
@@ -475,9 +490,9 @@ namespace ClashGuard
             App.Log("crash: " + e);
             try
             {
-                Dialog.Show((e == null ? "未知错误" : e.Message) + "\n\n详情记在 " + App.LogPath +
-                                "\n断网保护本身不受影响（它由系统计划任务维持）。",
-                    "ClashGuard · ClashGuard 出错了", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Dialog.Show((e == null ? L.T("未知错误", "Unknown error") : e.Message) + L.T("\n\n详情记在 ", "\n\nDetails are in ") + App.LogPath +
+                                L.T("\n断网保护本身不受影响（它由系统计划任务维持）。", "\nProtection itself is not affected (a system task keeps it in place)."),
+                    L.T("ClashGuard · ClashGuard 出错了", "ClashGuard · Something went wrong"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             catch { }
         }
