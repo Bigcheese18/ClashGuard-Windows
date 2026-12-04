@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -24,13 +25,29 @@ namespace ClashGuard
             Application.DoEvents();
             if (afterShow != null) afterShow();
             for (int i = 0; i < 3; i++) Application.DoEvents();
+            // CLASHGUARD_CLIPCHECK=1: also list what sticks out of its parent (the screen cuts it off), next to the picture.
+            if (Environment.GetEnvironmentVariable("CLASHGUARD_CLIPCHECK") == "1")
+            {
+                var found = new List<string>();
+                Clipped(f, found);
+                File.WriteAllLines(png + ".clip.txt", found);
+            }
             // The window's content only (the title bar renders in an old style off screen), framed.
             Point origin = f.PointToScreen(Point.Empty);
             var client = new Rectangle(origin.X - f.Left, origin.Y - f.Top, f.ClientSize.Width, f.ClientSize.Height);
             using (var whole = new Bitmap(f.Width, f.Height))
             using (var bmp = new Bitmap(client.Width, client.Height))
             {
-                f.DrawToBitmap(whole, new Rectangle(0, 0, f.Width, f.Height));
+                // CLASHGUARD_SHOT=print: as the screen shows it. DrawToBitmap does not clip a control to its parent,
+                // so something cut off at a card's edge looks whole in the default capture.
+                if (Environment.GetEnvironmentVariable("CLASHGUARD_SHOT") == "print")
+                    using (Graphics g = Graphics.FromImage(whole))
+                    {
+                        IntPtr hdc = g.GetHdc();
+                        PrintWindow(f.Handle, hdc, 2); // PW_RENDERFULLCONTENT
+                        g.ReleaseHdc(hdc);
+                    }
+                else f.DrawToBitmap(whole, new Rectangle(0, 0, f.Width, f.Height));
                 using (Graphics g = Graphics.FromImage(bmp))
                 {
                     g.DrawImage(whole, new Rectangle(0, 0, client.Width, client.Height), client, GraphicsUnit.Pixel);
@@ -40,6 +57,36 @@ namespace ClashGuard
             }
             f.Dispose();
             return 0;
+        }
+
+        /// <summary>Visible controls that reach outside their parent's client area (scrolling panels aside).</summary>
+        static void Clipped(Control parent, List<string> found)
+        {
+            var sp = parent as ScrollableControl;
+            bool scrolls = sp != null && sp.AutoScroll;
+            foreach (Control c in parent.Controls)
+            {
+                if (!c.Visible) continue;
+                Rectangle b = c.Bounds, room = parent.ClientRectangle;
+                if (!scrolls && !(parent is Form) && c.Width > 0 && c.Height > 0 && !room.Contains(b))
+                {
+                    var over = new List<string>();
+                    if (b.Left < 0) over.Add("left " + (-b.Left));
+                    if (b.Top < 0) over.Add("top " + (-b.Top));
+                    if (b.Right > room.Width) over.Add("right " + (b.Right - room.Width));
+                    if (b.Bottom > room.Height) over.Add("bottom " + (b.Bottom - room.Height));
+                    found.Add(Name(c) + " in " + Name(parent) + " < " + Name(parent.Parent) + ": " + string.Join(", ", over) + " px");
+                }
+                Clipped(c, found);
+            }
+        }
+
+        static string Name(Control c)
+        {
+            if (c == null) return "-";
+            string t = (c.Text ?? "").Replace("\n", " ");
+            if (t.Length > 24) t = t.Substring(0, 24) + "…";
+            return c.GetType().Name + (t.Length > 0 ? " \"" + t + "\"" : "");
         }
 
         [DllImport("user32.dll")]
@@ -161,6 +208,7 @@ namespace ClashGuard
             x.Route = state == "jumponly" ? new RouteInfo { Jump = "HY2-Tokyo", JumpType = "hysteria2" }
                                           : new RouteInfo { Jump = "HY2-Tokyo", JumpType = "hysteria2", Residential = "US-Residential-NJ" };
             History.PreviewEvents = SampleHistory(state);
+            Records.PreviewExtra = SampleRecords();
             int streak = 0;
             switch (state)
             {
@@ -232,6 +280,7 @@ namespace ClashGuard
                 case "help": open = () => f.OpenHelp(); break;
                 case "settings": open = () => f.OpenSettings(); break;
                 case "accept": open = () => f.OpenAcceptancePage(); break;
+                case "records": open = () => f.OpenRecords(arg == "yesterday" ? DateTime.Today.AddDays(-1) : (DateTime?)null); break;
                 case "end": open = f.PreviewScrollToEnd; break;
             }
             if (web)
@@ -247,6 +296,19 @@ namespace ClashGuard
         /// A month of sample history: most days from morning to late at night, a few days off, short
         /// cuts now and then, an exit change and a switch; today up to now.
         /// </summary>
+        /// <summary>记录: today's script runs and watchdog lines, as SampleHistory's day goes.</summary>
+        static System.Collections.Generic.List<RecordEvent> SampleRecords()
+        {
+            DateTime n = DateTime.Now;
+            return new System.Collections.Generic.List<RecordEvent>
+            {
+                new RecordEvent { Time = n.AddHours(-6.35), Mark = Mark.Ok, Text = L.T("普通验收", "Acceptance"), Detail = L.T("通过 9 项", "9 passed"), LogPath = "run-acceptance.log", Kind = "run:acceptance" },
+                new RecordEvent { Time = n.AddHours(-4.2), Mark = Mark.Ok, Text = L.T("暂停断网保护 15 分钟，" + n.AddHours(-3.95).ToString("HH:mm") + " 自动恢复", "Paused protection for 15 min, back at " + n.AddHours(-3.95).ToString("HH:mm")), LogPath = "run-pause.log", Kind = "run:pause" },
+                new RecordEvent { Time = n.AddHours(-3.95), Mark = Mark.Ok, Text = L.T("暂停结束，自愈任务恢复了断网保护", "The pause ended; the watchdog turned protection back on"), Kind = "wd:back" },
+                new RecordEvent { Time = n.AddHours(-0.7), Mark = Mark.Warn, Text = L.T("自愈任务补回了断网保护的过滤规则", "The watchdog put the protection filters back"), Detail = L.T("发现过滤规则缺失或不完整", "It found them missing or incomplete"), Kind = "wd:repaired" },
+            };
+        }
+
         static System.Collections.Generic.List<HistoryEvent> SampleHistory(string state)
         {
             DateTime n = DateTime.Now, today = n.Date;
@@ -256,7 +318,7 @@ namespace ClashGuard
             {
                 if (k == 23 || k == 16 || k == 9) continue; // the PC stayed off
                 DateTime d = today.AddDays(-k);
-                add(d.AddHours(8 + (k % 3) * 0.5), "start", null);
+                add(d.AddHours(8 + (k % 3) * 0.5), "start", "0.7.0");
                 add(d.AddHours(8.01 + (k % 3) * 0.5), "ok", null);
                 if (k % 5 == 2) { add(d.AddHours(14.2), "cut", null); add(d.AddHours(14.25), "ok", null); }
                 if (k == 12) { add(d.AddHours(20.1), "cut", null); add(d.AddHours(20.4), "ok", null); }
@@ -264,8 +326,11 @@ namespace ClashGuard
                 if (k == 4) add(d.AddHours(16), "exit", "switched");
                 add(d.AddHours(23.5 - (k % 4) * 0.25), "sleep", null);
             }
-            add(today.AddHours(0.02), "start", null);
+            add(today.AddHours(0.02), "start", App.Version);
             add(today.AddHours(0.03), "ok", null);
+            add(n.AddHours(-6.4), "verge", "2.5.11");
+            add(n.AddHours(-4.2), "off", "paused");
+            add(n.AddHours(-3.95), "ok", null);
             add(n.AddHours(-2.05), "cut", null);
             add(n.AddHours(-1.98), "ok", null);
             if (state == "leak") add(n.AddHours(-0.3), "leak", null);

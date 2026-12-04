@@ -97,6 +97,70 @@ namespace ClashGuard
         }
     }
 
+    /// <summary>
+    /// The side bar's status, above 遇到问题: a dot in the state's color, the state in a few words
+    /// and the overseas exit under it, so they show on every page (the dot alone when the side bar
+    /// is collapsed). Clicking it opens the overview.
+    /// </summary>
+    sealed class SideStatus : Painted
+    {
+        Color _dot = Theme.Faint;
+        string _title = "", _sub = "";
+        bool _collapsed;
+
+        public SideStatus()
+        {
+            SetStyle(ControlStyles.StandardClick, true);
+            SetStyle(ControlStyles.StandardDoubleClick, false);
+            Cursor = Cursors.Hand;
+            Margin = Padding.Empty;
+        }
+
+        public bool Collapsed { get { return _collapsed; } set { _collapsed = value; Invalidate(); } }
+
+        /// <summary>The height it wants: one line, or two with the exit.</summary>
+        public int Want { get { return _collapsed ? Ui.Px(40) : Ui.Px(_sub.Length > 0 ? 54 : 40); } }
+
+        public void Set(Color dot, string title, string sub)
+        {
+            if (dot == _dot && title == _title && sub == _sub) return;
+            _dot = dot;
+            _title = title ?? "";
+            _sub = sub ?? "";
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            ClearBack(g);
+            Color fill = Down ? Theme.Pressed : Hot ? Theme.Hover : Theme.Mix(Theme.Rail, Theme.Hover, 0.55f);
+            Theme.FillRound(g, ClientRectangle, Ui.Px(Theme.RadiusSm + 2), fill);
+            int d = Ui.Px(10);
+            SmoothingMode old = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (_collapsed)
+            {
+                using (var b = new SolidBrush(_dot)) g.FillEllipse(b, (Width - d) / 2f, (Height - d) / 2f, d, d);
+                g.SmoothingMode = old;
+                return;
+            }
+            const TextFormatFlags one = TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+            int th = TextRenderer.MeasureText("中", Theme.Strong).Height, sh = TextRenderer.MeasureText("中", Theme.Small).Height;
+            int top = (Height - th - (_sub.Length > 0 ? sh + Ui.Px(1) : 0)) / 2;
+            // the dot in the side bar's glyph column
+            int gx = Ui.Px(14), gs = Ui.Px(20);
+            using (var halo = new SolidBrush(Color.FromArgb(60, _dot)))
+                g.FillEllipse(halo, gx + (gs - d) / 2f - Ui.Px(3), top + (th - d) / 2f - Ui.Px(3), d + Ui.Px(6), d + Ui.Px(6));
+            using (var b = new SolidBrush(_dot)) g.FillEllipse(b, gx + (gs - d) / 2f, top + (th - d) / 2f, d, d);
+            g.SmoothingMode = old;
+            int tx = gx + gs + Ui.Px(12), tw = Width - tx - Ui.Px(8);
+            TextRenderer.DrawText(g, _title, Theme.Strong, new Rectangle(tx, top, tw, th), Theme.Text, one);
+            if (_sub.Length > 0)
+                TextRenderer.DrawText(g, _sub, Theme.Small, new Rectangle(tx, top + th + Ui.Px(1), tw, sh), Theme.Muted, one);
+        }
+    }
+
     /// <summary>The verdict card: the card color with a soft glow of the result's color from the top left.</summary>
     sealed class HeroCard : Card
     {

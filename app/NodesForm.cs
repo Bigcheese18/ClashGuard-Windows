@@ -105,6 +105,8 @@ namespace ClashGuard
                 Location = new Point(Ui.Px(22), Ui.Px(48)),
             };
             header.Controls.Add(_lbInfo);
+            // a problem with the profile takes two lines: the header grows with them instead of cutting the second off
+            _lbInfo.SizeChanged += (s, e) => header.Height = Math.Max(Ui.Px(78), _lbInfo.Bottom + Ui.Px(10));
             var headerLine = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Theme.Border };
 
             _body = new RepaintingFlowPanel

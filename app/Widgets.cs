@@ -613,6 +613,8 @@ namespace ClashGuard
         public bool QuietTail;
         /// <summary>The font of the gray lines (default: the head's).</summary>
         public Font TailFont;
+        /// <summary>Text where it would be after a mark also without one (lines of a list stay aligned).</summary>
+        public bool Indent;
 
         public StatusLine(int width, Font font = null)
         {
@@ -637,7 +639,7 @@ namespace ClashGuard
         }
 
         int MarkSize { get { return Ui.Px(16); } }
-        int TextLeft { get { return _mark == Mark.None ? 0 : MarkSize + Ui.Px(8); } }
+        int TextLeft { get { return _mark == Mark.None && !Indent ? 0 : MarkSize + Ui.Px(8); } }
 
         /// <summary>With <see cref="QuietTail"/>, the text split at its first line break.</summary>
         bool Split(out string head, out string tail)
@@ -812,8 +814,11 @@ namespace ClashGuard
             Controls.Add(Body);
             if (title != null)
             {
-                var head = new Panel { Width = ContentWidth, Height = Ui.Px(28), Margin = Ui.Pad(0, 0, 0, subtitle != null ? 0 : 6) };
-                _title = new Label { Text = title, AutoSize = true, Font = Theme.H2, ForeColor = Theme.Text, Location = new Point(0, Ui.Px(3)) };
+                // as tall as the tallest control on the right (a button is 32 px: in 28 its bottom was cut off), the title centered
+                int hh = Ui.Px(28);
+                foreach (Control c in headerRight) hh = Math.Max(hh, c.Height);
+                var head = new Panel { Width = ContentWidth, Height = hh, Margin = Ui.Pad(0, 0, 0, subtitle != null ? 0 : 6) };
+                _title = new Label { Text = title, AutoSize = true, Font = Theme.H2, ForeColor = Theme.Text, Location = new Point(0, Ui.Px(3) + (hh - Ui.Px(28)) / 2) };
                 head.Controls.Add(_title);
                 int x = ContentWidth;
                 for (int i = headerRight.Length - 1; i >= 0; i--)

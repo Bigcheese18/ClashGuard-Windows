@@ -137,7 +137,7 @@ namespace ClashGuard
                 App.Log("not deployed: opening the deploy wizard");
                 Post(ShowWizard);
             }
-            History.Mark("start");
+            History.Mark("start", App.Version);
             SystemEvents.SessionEnding += OnSessionEnding;
             Tick(true);
             StartUpdateChecks();
@@ -423,7 +423,7 @@ namespace ClashGuard
                 Balloon(10000, L.T("ClashGuard 受到安全软件限制", "ClashGuard is restricted by security software"), FirstLine(RestrictedText.Replace("\n", " ")), ToolTipIcon.Warning);
             }
             _verdict = Probe.Evaluate(_local, _exits, _overseasFailStreak);
-            History.State(_verdict.State);
+            History.State(_verdict.State, _local != null && _local.Paused);
             _tray.Icon = IconFor(_verdict, SystemInformation.SmallIconSize.Width);
             string tip = "ClashGuard · " + _verdict.Headline;
             _tray.Text = tip.Length > 63 ? tip.Substring(0, 62) + "…" : tip;
@@ -478,7 +478,11 @@ namespace ClashGuard
             // The first time, or nothing to check: protection is off or not deployed, the feature is off.
             if (seen.Length == 0 || !VergeAcceptanceOn || s == Overall.Off || s == Overall.NotDeployed || Paths.ScriptsDir == null)
             {
-                if (seen.Length > 0) App.Log("clash verge " + seen + " -> " + l.VergeVersion + ": no acceptance (state " + s + ", auto " + VergeAcceptanceOn + ")");
+                if (seen.Length > 0)
+                {
+                    App.Log("clash verge " + seen + " -> " + l.VergeVersion + ": no acceptance (state " + s + ", auto " + VergeAcceptanceOn + ")");
+                    History.Mark("verge", l.VergeVersion);
+                }
                 SaveVergeSeen(l.VergeVersion);
                 _vergeNew = null;
                 return;
@@ -488,6 +492,7 @@ namespace ClashGuard
                 _vergeNew = l.VergeVersion;
                 _vergeNewSeen = DateTime.Now;
                 App.Log("clash verge " + seen + " -> " + l.VergeVersion + ": acceptance once it has settled");
+                History.Mark("verge", l.VergeVersion);
                 return;
             }
             double waited = (DateTime.Now - _vergeNewSeen).TotalMinutes;

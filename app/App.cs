@@ -54,7 +54,12 @@ namespace ClashGuard
             {
                 if (_scale < 0)
                 {
-                    using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) _scale = g.DpiX / 96f;
+                    // CLASHGUARD_SCALE (previews): lay out as at another display scaling, 1 = 100%. Only what is sized in
+                    // pixels follows it; fonts are in points and keep the real scaling, so text can look too big or small for its room.
+                    float f;
+                    string s = Environment.GetEnvironmentVariable("CLASHGUARD_SCALE");
+                    if (s != null && float.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out f) && f > 0) _scale = f;
+                    else using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) _scale = g.DpiX / 96f;
                 }
                 return _scale;
             }

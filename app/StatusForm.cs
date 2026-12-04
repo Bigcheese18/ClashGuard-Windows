@@ -40,10 +40,9 @@ namespace ClashGuard
         PictureBox _logo;
         Label _brand, _ver, _sitesLabel, _proxyLabel;
         NavItem _navUpdate;
-        Section _histCard;
-        HistoryView _history;
+        SideStatus _sideStatus;           // above 遇到问题: the state and the overseas exit, on every page
         Release _previewUpdate; // preview only: as if a check had found one
-        NavItem _navHome, _navAccept, _navTask, _navWizard, _navNodes, _navVerge, _navHelp, _navSettings;
+        NavItem _navHome, _navAccept, _navRecords, _navTask, _navWizard, _navNodes, _navVerge, _navHelp, _navSettings;
         readonly List<NavItem> _navSites = new List<NavItem>();
         readonly Dictionary<NavItem, string> _navTips = new Dictionary<NavItem, string>();
         bool _collapsed, _sideDone;
@@ -54,7 +53,13 @@ namespace ClashGuard
         readonly Dictionary<string, WebPage> _webPages = new Dictionary<string, WebPage>();
         FormHost _nodesHost, _wizardHost, _runnerHost;
         Control _runnerBack;              // what was shown when the run started; shown again when it closes
-        CardPage _nodesError, _helpPage, _settingsPage, _acceptPage;
+        CardPage _nodesError, _helpPage, _settingsPage, _acceptPage, _recordsPage;
+        // 记录: the 30 days (picking a day shows its events under them)
+        HistoryView _recHistory;
+        Section _recEventsCard;
+        FlowLayoutPanel _recEvents;
+        DateTime _recDay = DateTime.Today;
+        string _recShown;
         string _diagZip, _diagError;
 
         // the overview, built for the current width (see Build)
@@ -192,6 +197,7 @@ namespace ClashGuard
             _navHome = Nav(Theme.GlyphDashboard, L.T("概览", "Overview"), L.T("保护状态、三个网站的评分、各网站看到的出口、断网保护、防泄漏和直连程序", "Protection state, the three sites' scores, the exit each site sees, protection, leak checks and direct programs"), ShowOverview);
             _navHome.Selected = true;
             _navAccept = Nav(Theme.GlyphTasks, L.T("验收", "Acceptance"), L.T("逐项检查保护是否到位：普通验收 1-9（不断网）和破坏性验收 1-3（会短暂断网），以及最近一次的结果", "Checks one by one that protection is in place: acceptance 1-9 (the network stays up) and disruptive acceptance 1-3 (the network drops briefly), with the latest results"), OpenAcceptancePage);
+            _navRecords = Nav(Theme.GlyphHistory, L.T("记录", "Records"), L.T("最近 30 天的保护记录，以及每天发生过的事：断网、暂停、出口变化、验收和自愈任务的修复", "The last 30 days of protection, and what happened each day: cut-offs, pauses, exit changes, acceptance runs and the watchdog's repairs"), OpenRecords);
             // shown while a script run is open (运行验收, 关闭 / 开启保护, 恢复, 部署)
             _navTask = Nav(Theme.GlyphPlay, L.T("执行中", "Running"), L.T("正在执行或刚刚完成的操作", "The task running now or just finished"), () => { if (_runnerHost != null) Show(_runnerHost); });
             _navTask.Visible = false;
@@ -220,6 +226,11 @@ namespace ClashGuard
             _navUpdate = Nav(Theme.GlyphDownload, L.T("更新", "Update"), L.T("有新版本：从 GitHub 下载并替换，完成后自动重新启动", "A new version is out: download it from GitHub and replace this one, then restart"), () => { if (_app != null) _app.StartUpdate(this); });
             _navUpdate.Tint = Theme.Good;
             _navUpdate.Visible = false;
+
+            _sideStatus = new SideStatus();
+            _sideStatus.Click += (s, e) => ShowOverview();
+            _side.Controls.Add(_sideStatus);
+            _sideStatus.Set(Theme.Faint, L.T("正在检查…", "Checking…"), "");
         }
 
         /// <summary>Preview only: the overview scrolled to its end.</summary>
@@ -272,6 +283,7 @@ namespace ClashGuard
             _navTask.Visible = _taskOn;
             if (_wizardOn) Place(_navWizard, x, ref y, w);
             Place(_navAccept, x, ref y, w);
+            Place(_navRecords, x, ref y, w);
             if (_taskOn) Place(_navTask, x, ref y, w);
             Group(_sitesLabel, x, ref y);
             foreach (NavItem n in _navSites) Place(n, x, ref y, w);
@@ -283,6 +295,12 @@ namespace ClashGuard
             _navUpdate.Visible = update != null;
             if (update != null) _navUpdate.Text = L.T("更新到 ", "Update to ") + update.Tag;
             int bottom = Math.Max(y + Ui.Px(12), _side.Height - Ui.Px(14) - Ui.Px(40) * (update != null ? 3 : 2));
+            // the status just above them, when the window is tall enough
+            _sideStatus.Collapsed = _collapsed;
+            int sh = _sideStatus.Want, st = bottom - sh - Ui.Px(10);
+            bool room = st >= y + Ui.Px(12); // (Visible reads false until the window is shown)
+            _sideStatus.Visible = room;
+            if (room) _sideStatus.Bounds = new Rectangle(x, st, w, sh);
             if (update != null) Place(_navUpdate, x, ref bottom, w);
             Place(_navHelp, x, ref bottom, w);
             Place(_navSettings, x, ref bottom, w);
@@ -346,6 +364,7 @@ namespace ClashGuard
             if (page == _runnerHost) return _navTask;
             if (page == _helpPage) return _navHelp;
             if (page == _acceptPage) return _navAccept;
+            if (page == _recordsPage) return _navRecords;
             if (page == _settingsPage) return _navSettings;
             return null;
         }
@@ -610,6 +629,158 @@ namespace ClashGuard
         static string RunKey(LastRun r)
         {
             return r == null ? "none" : r.LogPath + "|" + r.Finished + "|" + r.Running + "|" + string.Join(",", r.Tests.Select(t => t.Number + t.State));
+        }
+
+        // ------------------------------------------------------------ 记录
+
+        public void OpenRecords() { OpenRecords(null); }
+
+        /// <summary>记录, at <paramref name="day"/> when given (previews).</summary>
+        public void OpenRecords(DateTime? day)
+        {
+            if (day.HasValue) _recDay = day.Value.Date;
+            if (_recordsPage == null)
+                _recordsPage = new CardPage(L.T("记录", "Records"), L.T("最近 30 天断网保护的状态，以及每天发生过的事。只保存在这台电脑上。", "Protection over the last 30 days, and what happened each day. Kept on this PC only.")) { Fill = FillRecords };
+            else _recordsPage.Rebuild();
+            Show(_recordsPage);
+        }
+
+        void FillRecords(FlowLayoutPanel col, int w)
+        {
+            // the 30 days, one at a time: when it was protected, cut off, leaking; how often the exit IP changed
+            var hist = new Section(w, L.T("保护记录", "Protection record"), L.T("绿色为保护中，橙色为断网（保护生效，未泄漏 IP），红色为 IP 泄漏，灰色为 ClashGuard 未运行或电脑处于睡眠状态。点击日期查看当天的时间轴和事件，将鼠标移到色条上可查看具体时间。", "Green is protected, orange is cut off (protection worked, the IP did not leak), red is an IP leak, gray is ClashGuard not running or the PC asleep. Click a day for its timeline and events; hover over the bar for the times."));
+            _recHistory = new HistoryView(hist.ContentWidth);
+            _recHistory.Pick(_recDay);
+            _recHistory.DayPicked += d => { _recDay = d; FillEvents(true); };
+            hist.Add(_recHistory);
+            col.Controls.Add(hist);
+
+            // that day's events, newest first
+            _recEventsCard = new Section(w, EventsTitle(_recDay));
+            _recEvents = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = Padding.Empty };
+            _recEventsCard.Add(_recEvents);
+            col.Controls.Add(_recEventsCard);
+            _recShown = null;
+            FillEvents(true);
+
+            // the files they come from
+            var raw = new Section(w, L.T("原始日志", "Raw logs"), L.T("排查问题时使用，内容主要是给协助排查的人看的。", "For troubleshooting; mostly for whoever helps you.")) { Margin = Padding.Empty };
+            var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, MaximumSize = new Size(raw.ContentWidth, 0), Margin = Padding.Empty };
+            var files = new[]
+            {
+                Tuple.Create(L.T("ClashGuard 日志", "ClashGuard log"), App.LogPath, Theme.GlyphLog),
+                Tuple.Create(L.T("自愈任务日志", "Watchdog log"), Records.WatchdogLog, Theme.GlyphLog),
+                Tuple.Create(L.T("验收和操作记录", "Acceptance and task logs"), Paths.RunsDir, Theme.GlyphFolder),
+                Tuple.Create(L.T("Clash Verge 日志", "Clash Verge logs"), Path.Combine(Paths.VergeDataDir, "logs"), Theme.GlyphFolder),
+            };
+            foreach (var f in files)
+            {
+                string path = f.Item2;
+                FlatButton b = Btn(f.Item1, ButtonKind.Secondary, f.Item3, () => Shell.Open(path));
+                b.Margin = Ui.Pad(0, 0, 8, 8);
+                b.Enabled = _app != null && (File.Exists(path) || Directory.Exists(path));
+                buttons.Controls.Add(b);
+            }
+            raw.Add(buttons);
+            col.Controls.Add(raw);
+        }
+
+        static string EventsTitle(DateTime day)
+        {
+            if (day == DateTime.Today) return L.T("今天的事件", "Today's events");
+            if (day == DateTime.Today.AddDays(-1)) return L.T("昨天的事件", "Yesterday's events");
+            return L.English ? "Events on " + HistoryView.DayName(day) : HistoryView.DayName(day) + "的事件";
+        }
+
+        /// <summary>The picked day's events, again when they changed (or always, <paramref name="force"/>).</summary>
+        void FillEvents(bool force)
+        {
+            if (_recEvents == null || _recEvents.IsDisposed) return;
+            List<RecordEvent> events = Records.Day(_recDay);
+            string key = _recDay.Ticks + "#" + _hideIps + "#" + string.Join("|", events.Select(e => e.Time.Ticks + "/" + e.Mark + "/" + e.Text + "/" + e.Detail));
+            if (!force && key == _recShown) return;
+            _recShown = key;
+            _recEventsCard.Title = EventsTitle(_recDay);
+            int w = _recEventsCard.ContentWidth;
+            _recEvents.SuspendLayout();
+            foreach (Control c in _recEvents.Controls.Cast<Control>().ToArray()) c.Dispose();
+            _recEvents.Controls.Clear();
+            if (events.Count == 0)
+                _recEvents.Controls.Add(Line(w, Mark.None, _recDay == DateTime.Today ? L.T("今天还没有事件。", "Nothing yet today.") : L.T("这一天没有记录：ClashGuard 没有运行，或电脑处于关机、睡眠状态。", "No record that day: ClashGuard was not running, or the PC was off or asleep.")));
+            const int most = 200;
+            foreach (RecordEvent e in events.Take(most)) _recEvents.Controls.Add(EventRow(e, w));
+            if (events.Count > most)
+                _recEvents.Controls.Add(Line(w, Mark.None, L.T("还有 " + (events.Count - most) + " 条更早的事件没有显示，完整内容见下面的原始日志。", (events.Count - most) + " earlier events are not shown; the raw logs below have them all.")));
+            _recEvents.ResumeLayout(true);
+        }
+
+        /// <summary>One event: its time, a mark and what happened (details in gray under it), and 日志 for a script run.</summary>
+        Control EventRow(RecordEvent e, int w)
+        {
+            var row = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Ui.Pad(0, 3, 0, 7) };
+            int tw = TextRenderer.MeasureText("00:00", Theme.Body).Width + Ui.Px(16);
+            row.Controls.Add(new Label { Text = e.Time.ToString("HH:mm"), AutoSize = false, Width = tw, Height = Ui.Px(20), Font = Theme.Body, ForeColor = Theme.Muted, Margin = Padding.Empty, TextAlign = ContentAlignment.TopLeft });
+            FlatButton log = null;
+            if (e.LogPath != null)
+            {
+                string path = e.LogPath;
+                log = Btn(L.T("日志", "Log"), ButtonKind.Ghost, Theme.GlyphLog, () => Shell.Open(path));
+                // as tall as the text line, so the row does not grow
+                log.AutoSize = false;
+                log.Font = Theme.Small;
+                log.Padding = Ui.Pad(8, 0, 8, 0);
+                log.Size = new Size(log.GetPreferredSize(Size.Empty).Width, Ui.Px(22));
+                log.Margin = Ui.Pad(8, 0, 0, 0);
+                log.Enabled = _app != null;
+            }
+            var line = new StatusLine(w - tw - (log != null ? log.Width + Ui.Px(8) : 0)) { AutoHide = false, QuietTail = true, TailFont = Theme.Small, Indent = true, Margin = Padding.Empty };
+            line.Set(e.Mark, M(e.Text) + (e.Detail.Length > 0 ? "\n" + M(e.Detail) : ""));
+            row.Controls.Add(line);
+            if (log != null) row.Controls.Add(log);
+            return row;
+        }
+
+        /// <summary>记录 follows new states and runs while it is shown.</summary>
+        void DrawRecords()
+        {
+            if (_recordsPage == null || _current != _recordsPage || _recHistory == null || _recHistory.IsDisposed) return;
+            _recHistory.RefreshDays();
+            FillEvents(false);
+        }
+
+        /// <summary>The side bar's status: the state in a few words, the overseas exit under it.</summary>
+        void DrawSideStatus()
+        {
+            Verdict v = _v;
+            LocalState l = _l;
+            if (v == null) return;
+            string title;
+            switch (v.State)
+            {
+                case Overall.Protected: title = L.T("保护中", "Protected"); break;
+                case Overall.Off:
+                    title = l != null && l.Paused
+                        ? (l.PauseUntil.Value > DateTime.Now ? L.T("已暂停，" + l.PauseUntil.Value.ToString("HH:mm") + " 恢复", "Paused until " + l.PauseUntil.Value.ToString("HH:mm")) : L.T("正在恢复保护…", "Resuming…"))
+                        : L.T("断网保护已关闭", "Protection off");
+                    break;
+                case Overall.Leak: title = L.T("IP 泄漏", "IP leak"); break;
+                case Overall.TunDown:
+                case Overall.OverseasDown:
+                case Overall.AllDown: title = L.T("已断网：代理不可用", "Cut off: proxy down"); break;
+                case Overall.Abnormal: title = L.T("保护异常", "Protection fault"); break;
+                case Overall.NotDeployed: title = L.T("尚未部署", "Not set up"); break;
+                default: title = L.T("正在检查…", "Checking…"); break;
+            }
+            Color c = TrayApp.ColorFor(v);
+            Color dot = c == Icons.Green ? Theme.Good : c == Icons.Amber ? Theme.Warn : c == Icons.Red ? Theme.Bad : c == Icons.Brand ? Theme.Info : Theme.Faint;
+            ExitInfo o = _x != null ? _x.Overseas : null;
+            string sub = "";
+            if (v.State != Overall.NotDeployed && o != null)
+                sub = o.Ok && o.Ip.Length > 0 ? (o.Country.Length > 0 ? o.Country + " · " : "") + M(o.Ip) : !o.Ok ? L.T("海外出口不通", "Overseas exit down") : "";
+            int was = _sideStatus.Want;
+            _sideStatus.Set(dot, title, sub);
+            _tips.SetToolTip(_sideStatus, v.Headline + (sub.Length > 0 ? "\n" + L.T("海外出口：", "Overseas exit: ") + sub : "") + "\n" + L.T("点击打开概览", "Click for the overview"));
+            if (_sideStatus.Want != was) LayoutSide();
         }
 
         // ------------------------------------------------------------ 遇到问题: 断网了怎么办, 导出诊断包
@@ -1136,15 +1307,6 @@ namespace ClashGuard
                 _main.Controls.Add(_directCard);
             }
 
-            // the last 30 days, one day at a time: when it was protected, cut off, leaking; how often the exit IP changed
-            _histCard = new Section(w, L.T("保护记录", "Protection record"), L.T("绿色为保护中，橙色为断网（保护生效，未泄漏 IP），红色为 IP 泄漏，灰色为 ClashGuard 未运行或电脑处于睡眠状态。点击日期查看当天的记录，将鼠标移到色条上可查看具体时间。", "Green is protected, orange is cut off (protection worked, the IP did not leak), red is an IP leak, gray is ClashGuard not running or the PC asleep. Click a day to see its record; hover over the bar for the times."))
-            {
-                Margin = new Padding(0, Gap, 0, 0),
-            };
-            _history = new HistoryView(_histCard.ContentWidth);
-            _histCard.Add(_history);
-            _main.Controls.Add(_histCard);
-
             _scroll.Controls.Add(_main);
             _scroll.ResumeLayout(true);
         }
@@ -1403,7 +1565,8 @@ namespace ClashGuard
 
             DrawProtection(l);
             ShowWizardNav();
-            _history.RefreshDays();
+            DrawSideStatus();
+            DrawRecords();
 
             // runtime
             if (l != null)

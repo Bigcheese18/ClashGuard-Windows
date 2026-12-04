@@ -57,7 +57,7 @@ It consists of a tray app and a set of PowerShell scripts that handle deployment
 
 - Shows the IP that overseas sites, Claude and domestic sites each see, with a route map of "this PC → TUN → proxy exit → overseas sites".
 - Collects the IPSuper safety score, the IPPure purity score and ip.net.coffee's Claude trust score, and tells residential from data-center and native from announced IPs.
-- Alerts when the overseas exit IP changes; the protection record keeps the last 30 days and shows, one day at a time, when the machine was protected, offline or leaking.
+- Alerts when the overseas exit IP changes; the Records page keeps the last 30 days and shows, one day at a time, when the machine was protected, offline or leaking, and what happened that day.
 
 **Node management**
 
@@ -164,8 +164,9 @@ Click the icon to open the main window; the side bar switches pages:
 
 | Page | Contents |
 |---|---|
-| Overview | State and what to do, route map, the three scores, what each site sees, the kill switch card (switch, Pause…, TUN, Clash Verge service, self-healing tasks, DNS and per-browser WebRTC leak checks), direct programs, and the protection record of the last 30 days |
+| Overview | State and what to do, route map, the three scores, what each site sees, the kill switch card (switch, Pause…, TUN, Clash Verge service, self-healing tasks, DNS and per-browser WebRTC leak checks), direct programs |
 | Acceptance | Run the regular tests 1-9 or the disruptive tests 1-3; the latest result of each test, and the full log |
+| Records | The protection record of the last 30 days, the events of the day picked, and the raw logs |
 | IP checks | The IPSuper, IPPure and ip.net.coffee check pages inside the app |
 | Nodes | Add or remove jumps, change the residential exit, latency tests, connection mode |
 | Clash Verge | Opens Clash Verge's own window |
@@ -178,7 +179,9 @@ Click the icon to open the main window; the side bar switches pages:
 
 **Direct programs**: the kill switch blocks every connection around the proxy, so programs that need to connect directly, such as ToDesk or Steam, may stop working. In the Direct programs card of the overview, click Add program… and pick the program's `.exe` to permit it on its own: it then connects around the proxy with the real IP, and every other program stays protected. Programs are matched by path; programs that come with Windows (svchost.exe, powershell.exe and the like) connect for many others and cannot be added. Adding and removing ask for UAC, and the list survives turning protection off and on, restarts and self-healing.
 
-**Protection record**: the bottom of the overview shows the last 30 days, one cell per day; click a day for its timeline from 00:00 to 24:00, with the running time and the number of cut-offs, IP leaks and exit IP changes.
+**Records**: the last 30 days, one cell per day; click a day for its timeline from 00:00 to 24:00, the running time and the number of cut-offs, IP leaks and exit IP changes, and that day's events: cut-offs and recoveries, pauses, exit IP changes, Clash Verge and ClashGuard updates, the results of acceptance runs and other tasks (each with its log), and the watchdog's repairs. The events come from the logs ClashGuard keeps anyway; nothing more is recorded.
+
+**Side bar status**: the bottom of the side bar always shows the protection state and the overseas exit, on every page; click it for the overview.
 
 Closing the main window leaves ClashGuard running in the tray; right-click the icon and choose Quit ClashGuard to quit. The tray app runs with normal rights and asks for UAC only for actions that need it. The kill switch is kept in place by scheduled tasks and stays active even when the tray app is not running.
 

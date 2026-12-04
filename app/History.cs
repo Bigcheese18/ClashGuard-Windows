@@ -14,9 +14,9 @@ namespace ClashGuard
     sealed class HistoryEvent
     {
         public DateTime Time;
-        /// <summary>A state (ok, cut, leak, warn, off), or start, stop, sleep, exit.</summary>
+        /// <summary>A state (ok, cut, leak, warn, off), or start, stop, sleep, exit, verge.</summary>
         public string Kind = "";
-        /// <summary>For exit: "switched" when it was 管理节点, else "".</summary>
+        /// <summary>exit: "switched" when it was 管理节点; start: the ClashGuard version; verge: the new Clash Verge version; off: "paused" for 暂停保护.</summary>
         public string Arg = "";
     }
 
@@ -29,9 +29,9 @@ namespace ClashGuard
     }
 
     /// <summary>
-    /// What the protection did over the last days, for 保护记录 on the overview: a line in
+    /// What the protection did over the last days, for 保护记录 on the 记录 page: a line in
     /// history.log (data folder) each time the state changes, when an exit IP changes, and when
-    /// ClashGuard starts, exits or the PC sleeps. Kept 31 days (the overview shows 30). No IPs and
+    /// ClashGuard starts, exits or the PC sleeps, and when Clash Verge is updated. Kept 31 days (30 are shown). No IPs and
     /// no node names: the state, and for an exit change whether it was switched in 管理节点.
     /// </summary>
     static class History
@@ -65,30 +65,37 @@ namespace ClashGuard
             }
         }
 
-        /// <summary>Records the verdict's state when it differs from the last one.</summary>
-        public static void State(Overall o)
+        /// <summary>Records the verdict's state when it differs from the last one (off while paused is its own state).</summary>
+        public static void State(Overall o, bool paused = false)
         {
             string k = KindOf(o);
             if (k == null) return;
+            string arg = k == Off && paused ? "paused" : "";
             lock (Lock)
             {
                 Load();
-                if (k == _state) return;
-                _state = k;
-                Append(new HistoryEvent { Time = DateTime.Now, Kind = k });
+                if (k + "|" + arg == _state) return;
+                _state = k + "|" + arg;
+                Append(new HistoryEvent { Time = DateTime.Now, Kind = k, Arg = arg });
             }
         }
 
-        /// <summary>start, stop, sleep, or exit (with "switched" when 管理节点 did it).</summary>
+        /// <summary>start (with the version), stop, sleep, exit (with "switched" when 管理节点 did it), or verge (Clash Verge's new version).</summary>
         public static void Mark(string kind, string arg = "")
         {
             lock (Lock)
             {
                 Load();
-                if (kind != "exit") _state = null; // the next state is written again
+                if (IsBreak(kind)) _state = null; // the next state is written again
                 Append(new HistoryEvent { Time = DateTime.Now, Kind = kind, Arg = arg ?? "" });
             }
         }
+
+        /// <summary>A protection state (ok, cut, leak, warn, off).</summary>
+        public static bool IsState(string kind) { return kind == Ok || kind == Cut || kind == Leak || kind == Warn || kind == Off; }
+
+        /// <summary>start, stop or sleep: the timeline has a gap until the next state.</summary>
+        public static bool IsBreak(string kind) { return kind == "start" || kind == "stop" || kind == "sleep"; }
 
         static void Append(HistoryEvent e)
         {
@@ -123,10 +130,12 @@ namespace ClashGuard
                         (e.Arg.Length > 0 ? "\t" + e.Arg : "")), new UTF8Encoding(false));
             }
             catch (Exception ex) { App.Log("history: " + ex.Message); }
-            _events.Sort((a, b) => a.Time.CompareTo(b.Time));
+            // stable: a start and the state checked right after it are often in one second
+            _events = _events.OrderBy(e => e.Time).ToList();
         }
 
-        static List<HistoryEvent> Events()
+        /// <summary>Every event kept (31 days), oldest first.</summary>
+        public static List<HistoryEvent> Events()
         {
             if (PreviewEvents != null) return PreviewEvents;
             lock (Lock)
@@ -149,7 +158,8 @@ namespace ClashGuard
             foreach (HistoryEvent e in Events())
             {
                 if (e.Kind == "exit") { if (e.Time >= from && e.Time <= to) exits.Add(e); continue; }
-                string next = e.Kind == "start" || e.Kind == "stop" || e.Kind == "sleep" ? Gap : e.Kind;
+                if (!IsState(e.Kind) && !IsBreak(e.Kind)) continue; // verge, and kinds of later versions
+                string next = IsBreak(e.Kind) ? Gap : e.Kind;
                 if (e.Time <= from) { kind = next; continue; }
                 if (e.Time >= to) break;
                 if (next == kind) continue;
@@ -253,9 +263,24 @@ namespace ClashGuard
         DateTime _now;
         readonly ToolTip _tip = new ToolTip { InitialDelay = 200, ReshowDelay = 100 };
 
+        /// <summary>A day was clicked in the strip (its midnight).</summary>
+        public event Action<DateTime> DayPicked;
+
+        /// <summary>The picked day (its midnight).</summary>
+        public DateTime PickedDay { get { return _days[_sel].From; } }
+
+        /// <summary>Picks <paramref name="day"/> when it is one of the 30 shown.</summary>
+        public void Pick(DateTime day)
+        {
+            for (int i = 0; i < Days; i++)
+                if (_days[i].From == day.Date) { _sel = i; _hotSpan = null; Invalidate(); return; }
+        }
+
         public HistoryView(int width)
         {
             Theme.Tips(_tip);
+            // No margin: a flow panel would place it 3 px in, and its right edge (with the ring around today) would be cut off.
+            Margin = Padding.Empty;
             Width = width;
             Cursor = Cursors.Default;
             RefreshDays();
@@ -264,6 +289,8 @@ namespace ClashGuard
         static int SmallH { get { return TextRenderer.MeasureText("0", Theme.Small).Height; } }
         int Gap { get { return Width >= Ui.Px(700) ? Ui.Px(4) : Ui.Px(2); } }
         int StripH { get { return Ui.Px(30); } }
+        /// <summary>The ring around the picked day: its line width, and how far it reaches out of the cell.</summary>
+        static float Ring { get { return Ui.Px(2); } }
         int TitleTop { get { return StripH + Ui.Px(6) + SmallH + Ui.Px(18); } }
         int TitleH { get { return TextRenderer.MeasureText("中", Theme.Strong).Height; } }
         int BarTop { get { return TitleTop + TitleH + Ui.Px(10); } }
@@ -311,8 +338,9 @@ namespace ClashGuard
 
         RectangleF Cell(int i)
         {
-            float w = (Width - Gap * (Days - 1)) / (float)Days;
-            return new RectangleF(i * (w + Gap), 0, w, StripH);
+            // In from each side by as much as the ring around the picked day reaches out (Ring), and a pixel of smoothing.
+            float edge = Ring + Ui.Px(1), w = (Width - edge * 2 - Gap * (Days - 1)) / (float)Days;
+            return new RectangleF(edge + i * (w + Gap), edge, w, StripH - edge * 2);
         }
 
         float X(HistoryDay d, DateTime t)
@@ -321,7 +349,8 @@ namespace ClashGuard
             return (float)((t - d.From).TotalSeconds / 86400.0) * Width;
         }
 
-        static string DayName(DateTime d)
+        /// <summary>"12 月 4 日 周四" / "Thu, Dec 4".</summary>
+        public static string DayName(DateTime d)
         {
             if (L.English) return d.ToString("ddd, MMM d", CultureInfo.InvariantCulture);
             string[] w = { "周日", "周一", "周二", "周三", "周四", "周五", "周六" };
@@ -348,7 +377,7 @@ namespace ClashGuard
                     g.FillPath(b, p);
                 if (i == _sel)
                 {
-                    float o = Ui.Px(2);
+                    float o = Ring;
                     using (GraphicsPath p = Theme.Round(new RectangleF(r.X - o / 2, r.Y - o / 2, r.Width + o, r.Height + o), Ui.Px(Theme.RadiusSm) + o / 2))
                     using (var pen = new Pen(Theme.Text, o))
                         g.DrawPath(pen, p);
@@ -547,6 +576,7 @@ namespace ClashGuard
             _sel = day;
             _hotSpan = null;
             Invalidate();
+            if (DayPicked != null) DayPicked(_days[_sel].From);
         }
 
         protected override void OnMouseLeave(EventArgs e)
