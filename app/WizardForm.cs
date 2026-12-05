@@ -31,7 +31,7 @@ namespace ClashGuard
             L.T("选择海外流量的出口方式。不确定时选 A；暂无住宅代理时选 B。", "Choose how overseas traffic exits: A if unsure, B without a residential yet."),
             L.T("粘贴节点信息，每一项下方会显示识别出的内容。", "Paste the node details; what was recognized shows under each."),
             L.T("确认配置无误后，写入 Clash Verge。", "Check the profile, then write it to Clash Verge."),
-            L.T("在 Clash Verge 中完成两步设置，下面五项全部通过后即可继续。", "Make two settings in Clash Verge; continue once all five checks below pass."),
+            L.T("在 Clash Verge 中完成两步设置，下面六项全部通过后即可继续。", "Make two settings in Clash Verge; continue once all six checks below pass."),
             L.T("最后一步：开启断网保护。", "Last step: turn protection on."),
             "",
         };
@@ -82,6 +82,7 @@ namespace ClashGuard
         StatusLine[] _p4Checks;
         string[] _p4Names;
         StatusLine _p4Hint;
+        FlatButton _p4StopOthers;
         // 一直过不去: the diagnostics export on the install, TUN and deploy pages
         Control _p3Help, _p4Help, _p5Help;
         DateTime? _p4FailSince;
@@ -117,7 +118,8 @@ namespace ClashGuard
         }
 
         /// <param name="variant">chain (default), direct, jump, resume (page 0 after an earlier run wrote the profile),
-        /// others (v2rayN / sing-box still running: page 0's check, page 4's hint), stuck, or rules (page 4: the rule sets failing)</param>
+        /// others (v2rayN / sing-box still running: page 0's check, page 4's hint), stuck, rules (page 4: the rule sets failing)
+        /// or unloaded (page 4: Clash Verge runs without the profile written for it)</param>
         public static WizardForm Preview(int page, string variant = null)
         {
             var w = new WizardForm(null);
@@ -138,11 +140,12 @@ namespace ClashGuard
             }
             else if (variant == "stuck") w._fakeOthers = new List<string>(); // page 4 failing for minutes, page 5 failed
             else if (variant == "rules") w._fakeOthers = new List<string>(); // page 4: only the rule sets missing, retry failed
+            else if (variant == "unloaded") w._fakeOthers = new List<string>(); // page 4: profiles.yaml unreadable, Clash Verge has no profile
             w.Go(Math.Max(0, Math.Min(page, Steps.Length - 1)));
             if (variant == "stuck" && w._page == 4)
             {
                 w._p4FailSince = DateTime.Now.AddMinutes(-2);
-                w.RenderTun(new CoreCheck.Readiness { Gui = true, Service = true, Tun = false, Port = true }, w._fakeOthers);
+                w.RenderTun(new CoreCheck.Readiness { Gui = true, Service = true, Tun = false, Port = true, Loaded = true }, w._fakeOthers);
             }
             else if (variant == "stuck" && w._page == 5) w.DeployDone(3);
             if (variant == "stuck" && (w._page == 4 || w._page == 5))
@@ -153,11 +156,15 @@ namespace ClashGuard
             else if (variant == "rules" && w._page == 4)
             {
                 w._p4FailSince = DateTime.Now.AddMinutes(-2);
-                w.RenderTun(new CoreCheck.Readiness { Gui = true, Service = true, Tun = true, Port = true, Egress = true, RulesDetail = "loyalsoldier-direct: net/http: TLS handshake timeout" }, w._fakeOthers);
+                w.RenderTun(new CoreCheck.Readiness { Gui = true, Service = true, Tun = true, Port = true, Loaded = true, Egress = true, RulesDetail = "loyalsoldier-direct: net/http: TLS handshake timeout" }, w._fakeOthers);
                 w.Shown += (s, e) => ((ScrollableControl)w._pages[w._page]).ScrollControlIntoView(w._p4Help);
             }
-            else if (w._fakeOthers != null && w._page == 4)
+            else if (variant == "unloaded" && w._page == 4)
                 w.RenderTun(new CoreCheck.Readiness { Gui = true, Service = true, Tun = true, Port = true, EgressDetail = L.T("超时", "timed out") }, w._fakeOthers);
+            else if (w._fakeOthers != null && w._page == 4)
+                w.RenderTun(new CoreCheck.Readiness { Gui = true, Service = true, Tun = true, Port = true, Loaded = true, EgressDetail = L.T("超时", "timed out") }, w._fakeOthers);
+            if ((variant == "unloaded" || variant == "others") && w._page == 4)
+                w.Shown += (s, e) => ((ScrollableControl)w._pages[w._page]).ScrollControlIntoView(w._p4StopOthers.Visible ? (Control)w._p4StopOthers : w._p4Checks[w._p4Checks.Length - 1]);
             w.Shown += (s, e) => w.ActiveControl = null; // no focused box with its text selected in screenshots
             return w;
         }
@@ -204,8 +211,7 @@ namespace ClashGuard
             _back = new FlatButton(L.T("上一步", "Back"));
             _cancel.Click += (s, e) => Close();
             _next.Click += (s, e) => Next();
-            // Picked up after 写入配置: the steps in between were done by the earlier run.
-            _back.Click += (s, e) => Go(_resume != null && _page == 4 ? 0 : _page - 1);
+            _back.Click += (s, e) => Back();
             bar.Controls.Add(_cancel);
             bar.Controls.Add(_back);
             bar.Controls.Add(_next);
@@ -429,6 +435,24 @@ namespace ClashGuard
             if (_next.Parent != null) LayoutBar((Panel)_next.Parent);
         }
 
+        void Back()
+        {
+            // Picked up after 写入配置: the nodes the earlier run wrote are not in the boxes, so going
+            // back from 服务和 TUN means pasting them again (closing the wizard keeps the resume).
+            if (_resume != null && _page == 4)
+            {
+                DialogResult r = Dialog.Show(this,
+                    L.T("上次写入的节点不会自动填回。返回「节点信息」后，需要重新粘贴节点，再写入一次配置。", "The nodes written last time are not filled back in. Back on Nodes, paste them again and write the profile once more."),
+                    "ClashGuard", MessageBoxButtons.OKCancel, MessageBoxIcon.Information, MessageBoxDefaultButton.Button1,
+                    L.T("返回节点信息", "Back to Nodes"), L.T("取消", "Cancel"));
+                if (r != DialogResult.OK) return;
+                SetResume(null);
+                Go(2);
+                return;
+            }
+            Go(_page - 1);
+        }
+
         void Next()
         {
             if (_page == 6) { Close(); return; }
@@ -565,7 +589,7 @@ namespace ClashGuard
             UpdateButtons();
         }
 
-        /// <summary>「关掉它们」 / 「清掉系统代理」 on the welcome page.</summary>
+        /// <summary>「关闭这些程序」 on the welcome page and on 服务和 TUN.</summary>
         void StopOthers()
         {
             if (_preview) { Dialog.Show(this, L.T("预览模式不执行任何操作（关闭其他代理软件）。", "Preview mode does nothing (closing other proxy software)."), "ClashGuard"); return; }
@@ -577,7 +601,7 @@ namespace ClashGuard
                     string.Join(L.T("、", ", "), left) + L.T(" 仍在运行（它以管理员权限启动，无法自动关闭）。\n\n", " is still running (it was started as administrator, so it cannot be closed automatically).\n\n") +
                     L.T("请右键它的托盘图标（v2rayN 是右下角的 V 字图标），选择「退出」。关闭后本页会自动更新为通过。", "Right-click its tray icon (v2rayN is the V icon at the bottom right) and choose Quit. This page turns to passed once it is closed."),
                     "ClashGuard", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            RefreshPrepare();
+            Poll();
         }
 
         void OpenClashVerge()
@@ -918,7 +942,7 @@ namespace ClashGuard
             p.Controls.Add(how);
 
             Section checks = Card(L.T("检查结果", "Checks"), L.T("每 3 秒自动检查一次", "Checked every 3 seconds"));
-            _p4Names = new[] { L.T("Clash Verge 服务在运行", "The Clash Verge service is running"), L.T("虚拟网卡（TUN）已连接", "The virtual adapter (TUN) is connected"), L.T("代理端口 7897 在监听", "Proxy port 7897 is listening"), L.T("外网测试通过（经 TUN 访问 Google）", "Overseas test passed (Google through TUN)"), L.T("分流规则集已下载", "The routing rule sets are downloaded") };
+            _p4Names = new[] { L.T("Clash Verge 服务在运行", "The Clash Verge service is running"), L.T("虚拟网卡（TUN）已连接", "The virtual adapter (TUN) is connected"), L.T("代理端口 7897 在监听", "Proxy port 7897 is listening"), L.T("Clash Verge 已加载 ClashGuard 的配置", "Clash Verge has loaded ClashGuard's profile"), L.T("外网测试通过（经 TUN 访问 Google）", "Overseas test passed (Google through TUN)"), L.T("分流规则集已下载", "The routing rule sets are downloaded") };
             _p4Checks = new StatusLine[_p4Names.Length];
             for (int i = 0; i < _p4Names.Length; i++)
             {
@@ -929,6 +953,10 @@ namespace ClashGuard
             _p4Hint = new StatusLine(checks.ContentWidth) { Margin = Ui.Pad(0, 8, 0, 0) };
             _p4Hint.Set(null, "");
             checks.Add(_p4Hint);
+            _p4StopOthers = Btn(L.T("关闭这些程序", "Close these programs"), (s, e) => StopOthers(), ButtonKind.Primary, Theme.GlyphPower);
+            _p4StopOthers.Margin = Ui.Pad(24, 6, 0, 0);
+            _p4StopOthers.Visible = false;
+            checks.Add(_p4StopOthers);
             _p4Help = HelpBox(checks.ContentWidth);
             checks.Add(_p4Help);
             p.Controls.Add(checks);
@@ -984,13 +1012,14 @@ namespace ClashGuard
 
         void RenderTun(CoreCheck.Readiness r, List<string> others)
         {
-            bool[] ok = { r.Service, r.Tun, r.Port, r.Egress, r.Rules }; // the rule sets download through the overseas exit
+            bool[] ok = { r.Service, r.Tun, r.Port, r.Loaded, r.Egress, r.Rules }; // the rule sets download through the overseas exit
             // What to do, under the first check that failed only: the later ones mostly fail because of it.
             string[] fix =
             {
                 L.T("在 Clash Verge 中：设置 → 虚拟网卡模式 → 安装服务，弹出 UAC 时选择「是」。", "In Clash Verge: Settings → TUN mode → Install service, and choose Yes when UAC asks."),
                 L.T("在 Clash Verge 设置中打开「虚拟网卡模式」开关。刚安装完服务时，需要重新打开一次。", "Turn the TUN mode switch on in Clash Verge's settings. Right after installing the service, turn it on once more."),
                 L.T("Clash Verge 未打开，或内核尚未启动：点击上方的「打开 Clash Verge」，等待其启动完成。", "Clash Verge is not open, or its core has not started: click Open Clash Verge above and wait for it to start."),
+                L.T("Clash Verge 没有用上写入的配置（它首页的「订阅」显示「导入订阅」）。请点击「上一步」重新写入配置；仍然如此时，请导出诊断包。", "Clash Verge is not running the profile that was written (its home page shows Import subscription). Click Back and write the profile again; if it stays so, export diagnostics."),
                 UsesJumps
                     ? L.T("通常是节点信息有误：请在 Clash Verge 的「代理」页查看 Jump 组节点的延迟。如需修改节点，点击「上一步」返回「节点信息」重新写入。", "Usually the node details are wrong: check the Jump group's node latency on Clash Verge's Proxies page. To change the nodes, click Back to return to Nodes and write them again.")
                     : L.T("请在 Clash Verge 的「代理」页查看 Overseas 组住宅的延迟。如果始终不通，通常是服务商不支持从你的网络直连住宅（跨境 SOCKS5 常受干扰），可以返回「连接方式」改用链式代理，或先使用直连（只经跳板）。", "Check the Overseas group's residential latency on Clash Verge's Proxies page. If it never connects, the provider usually does not accept direct connections from your network (cross-border SOCKS5 often meets interference); go back to Connection and use Chained, or Direct (through the jump only) for now."),
@@ -1001,8 +1030,8 @@ namespace ClashGuard
             for (int i = 0; i < ok.Length; i++)
             {
                 string name = _p4Names[i];
-                if (i == 3 && !r.Egress && r.EgressDetail.Length > 0) name += L.T("：", ": ") + r.EgressDetail;
-                if (i == 4 && !r.Rules && r.RulesDetail.Length > 0) name += L.T("：", ": ") + r.RulesDetail;
+                if (i == 4 && !r.Egress && r.EgressDetail.Length > 0) name += L.T("：", ": ") + r.EgressDetail;
+                if (i == 5 && !r.Rules && r.RulesDetail.Length > 0) name += L.T("：", ": ") + r.RulesDetail;
                 if (!ok[i] && !told)
                 {
                     name += "\n" + (others.Count > 0 ? string.Join(L.T("、", ", "), others) + L.T(" 仍在运行并占用网络。请按下面的提示先将其关闭。", " is still running and holds the network. Close it as described below first.")
@@ -1015,8 +1044,9 @@ namespace ClashGuard
             string hint = "";
             if (!r.All && others.Count > 0)
                 hint = string.Join(L.T("、", ", "), others) + L.T(" 仍在运行，它的虚拟网卡和系统代理会占用 Clash Verge 的网络，导致规则集无法下载、外网无法连通。", " is still running; its virtual adapter and system proxy take Clash Verge's network, so rule sets cannot download and overseas access fails. ") +
-                       L.T("请右键它的托盘图标选择「退出」（v2rayN 是右下角的 V 字图标），或点击「上一步」返回第 1 步，点击「关闭这些程序」。", "Right-click its tray icon and choose Quit (v2rayN is the V icon at the bottom right), or click Back to return to step 1 and click Close these programs.");
+                       L.T("请点击下面的「关闭这些程序」，或右键它的托盘图标选择「退出」（v2rayN 是右下角的 V 字图标）。", "Click Close these programs below, or right-click its tray icon and choose Quit (v2rayN is the V icon at the bottom right).");
             _p4Hint.Set(hint.Length > 0 ? Mark.Info : Mark.None, hint);
+            _p4StopOthers.Visible = hint.Length > 0;
             // Still failing after 45 seconds of checks: offer the diagnostics.
             if (r.All) _p4FailSince = null;
             else if (_p4FailSince == null) _p4FailSince = DateTime.Now;

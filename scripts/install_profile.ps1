@@ -53,25 +53,43 @@ $block = @(
     ('  updated: ' + $epoch)
 ) -join "`n"
 
-if (Test-Path -LiteralPath $py) {
-    $t = Get-Content -LiteralPath $py -Raw -Encoding UTF8
-    if ($t -match '(?m)^current:') {
-        $t = $t -replace '(?m)^current:.*$', ('current: ' + $Name)
-    } else {
-        $t = ('current: ' + $Name + "`n") + $t
-    }
-    if ($t -notmatch ('(?m)^\s*-\s*uid:\s*' + [regex]::Escape($Name) + '\s*$')) {
-        if ($t -match '(?m)^items:\s*$') {
-            $t = $t -replace '(?m)^items:\s*$', ("items:`n" + $block)
-        } else {
-            $t = $t.TrimEnd() + "`nitems:`n" + $block + "`n"
-        }
-    }
-    [IO.File]::WriteAllText($py, $t, (New-Object Text.UTF8Encoding($false)))
-} else {
-    $t = ('current: ' + $Name + "`nitems:`n" + $block + "`n")
-    [IO.File]::WriteAllText($py, $t, (New-Object Text.UTF8Encoding($false)))
+$t = ''
+if (Test-Path -LiteralPath $py) { $t = Get-Content -LiteralPath $py -Raw -Encoding UTF8 }
+if ($null -eq $t) { $t = '' }
+# Clash Verge reads profiles.yaml with a strict YAML parser: a key that appears twice makes the
+# whole file unreadable, and Clash Verge then starts with no profile at all (its home page shows
+# "Import subscription"). A fresh install writes "current: null" and "items: null" (or "items: []"),
+# and ClashGuard up to 0.8.0 added a second "items:" after those. So drop every "current:" line and
+# every empty "items:" header, and put back one of each in front of the list.
+$lines = New-Object 'System.Collections.Generic.List[string]'
+foreach ($l in ($t -replace "`r`n", "`n") -split "`n") {
+    if ($l -match '^current:') { continue }
+    if ($l -match '^items:\s*(null|~|\[\s*\])?\s*$') { continue }
+    $lines.Add($l)
 }
+if (@($lines | Where-Object { $_ -match '^items:' }).Count -gt 0) {
+    throw ('profiles.yaml has an items line this script cannot edit: ' + (@($lines | Where-Object { $_ -match '^items:' })[0]))
+}
+$uidLine = '^\s*-\s*uid:\s*[''"]?' + [regex]::Escape($Name) + '[''"]?\s*$'
+$hasItem = @($lines | Where-Object { $_ -match $uidLine }).Count -gt 0
+$head = @(('current: ' + $Name), 'items:')
+if (-not $hasItem) { $head += ($block -split "`n") }
+$first = -1
+for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*-\s') { $first = $i; break } }
+if ($first -ge 0) {
+    $lines.InsertRange($first, [string[]]$head)
+} else {
+    while ($lines.Count -gt 0 -and $lines[$lines.Count - 1].Trim() -eq '') { $lines.RemoveAt($lines.Count - 1) }
+    $lines.AddRange([string[]]$head)
+}
+$t = ($lines -join "`n").TrimEnd() + "`n"
+# The same check Clash Verge's parser makes: every top-level key once.
+$dup = @($lines | ForEach-Object { if ($_ -match '^([^\s#-][^:]*):') { $Matches[1] } } | Group-Object | Where-Object { $_.Count -gt 1 })
+if ($dup.Count -gt 0) { throw ('profiles.yaml would repeat the key "' + $dup[0].Name + '"; not written') }
+if ($t -notmatch ('(?m)^current: ' + [regex]::Escape($Name) + '$') -or $t -notmatch ('(?m)' + $uidLine)) {
+    throw 'profiles.yaml did not come out with the profile as current; not written'
+}
+[IO.File]::WriteAllText($py, $t, (New-Object Text.UTF8Encoding($false)))
 Log ('profiles.yaml updated; current=' + $Name)
 
 # Make the app start with TUN on and auto-launch, and keep its DNS override off.

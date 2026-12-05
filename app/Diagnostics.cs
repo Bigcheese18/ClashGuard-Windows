@@ -449,6 +449,15 @@ namespace ClashGuard
             sb.AppendLine(Pick(Path.Combine(dir, "config.yaml"), ConfigKeys));
             sb.AppendLine("== clash-verge.yaml（内核实际运行的配置，只取模式/TUN/DNS 项） ==");
             sb.AppendLine(Pick(Path.Combine(dir, "clash-verge.yaml"), ConfigKeys));
+            sb.AppendLine("== 当前配置 ==");
+            try
+            {
+                string perr;
+                string cur = ProfileEditor.CurrentProfilePath(out perr);
+                sb.AppendLine("profiles.yaml: " + (cur != null ? "当前配置 " + Path.GetFileName(cur) : perr));
+            }
+            catch (Exception e) { sb.AppendLine("profiles.yaml: 读取失败 " + e.Message); }
+            sb.AppendLine("内核运行的配置含 Overseas 组（Clash Verge 已加载 ClashGuard 的配置）: " + (CoreCheck.ProfileLoaded() ? "是" : "否"));
             sb.AppendLine("== 规则集 ==");
             string rd = Path.Combine(dir, "ruleset");
             if (!Directory.Exists(rd)) sb.AppendLine("ruleset 目录不存在");

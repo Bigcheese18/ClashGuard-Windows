@@ -71,12 +71,14 @@ namespace ClashGuard
         public sealed class Readiness
         {
             public bool Service, Tun, Port, Rules, Egress;
+            /// <summary>The config the core runs has ClashGuard's Overseas group: Clash Verge loaded the profile written for it.</summary>
+            public bool Loaded;
             /// <summary>clash-verge.exe runs. The core keeps running without it, but a newly written profile only loads when it starts.</summary>
             public bool Gui;
             public string EgressDetail = "";
             /// <summary>Why the rule sets are still missing: the core's error from the last retry, or "".</summary>
             public string RulesDetail = "";
-            public bool All { get { return Service && Tun && Port && Rules && Egress; } }
+            public bool All { get { return Service && Tun && Port && Loaded && Rules && Egress; } }
         }
 
         /// <summary>What deploy.ps1's preflight needs: the service, the TUN, port 7897, rule mode and a working egress.</summary>
@@ -105,6 +107,7 @@ namespace ClashGuard
                 r.Rules = RulesDownloaded();
             }
             catch { }
+            r.Loaded = ProfileLoaded();
             try
             {
                 Process[] gui = Process.GetProcessesByName("clash-verge");
@@ -135,6 +138,25 @@ namespace ClashGuard
             }
             return r;
         }
+
+        /// <summary>
+        /// The config Clash Verge last generated for the core (clash-verge.yaml, from its current profile) has
+        /// ClashGuard's Overseas group. False when Clash Verge could not read profiles.yaml and runs with no
+        /// profile, or has not restarted since the profile was written. True when the file is missing (an
+        /// unknown Clash Verge layout: the overseas test and the rule sets still tell).
+        /// </summary>
+        public static bool ProfileLoaded()
+        {
+            try
+            {
+                string f = Path.Combine(Paths.VergeDataDir, "clash-verge.yaml");
+                if (!File.Exists(f)) return true;
+                return File.ReadLines(f, Encoding.UTF8).Any(l => OverseasGroup.IsMatch(l));
+            }
+            catch { return true; }
+        }
+
+        static readonly Regex OverseasGroup = new Regex(@"^\s*-\s*name:\s*[""']?Overseas[""']?\s*$");
 
         /// <summary>Both Loyalsoldier rule sets are in Clash Verge's ruleset folder.</summary>
         public static bool RulesDownloaded()

@@ -1348,9 +1348,18 @@ namespace ClashGuard
             if (!File.Exists(py)) { error = L.T("没找到 Clash Verge 的配置列表（profiles.yaml）。先用部署向导装好配置。", "Clash Verge's profile list (profiles.yaml) was not found. Install the profile with the setup wizard first."); return null; }
             string current = null, uid = null, file = null, type = null, foundFile = null, foundType = null;
             bool found = false;
+            var keys = new HashSet<string>();
             foreach (string raw in File.ReadAllLines(py, Encoding.UTF8).Concat(new[] { "- uid: " }))
             {
                 Match m;
+                // Clash Verge cannot read a file with a top-level key twice (ClashGuard up to 0.8.0 wrote a
+                // second "items:" into a fresh install's file) and then runs with no profile at all.
+                if ((m = Regex.Match(raw, @"^([^\s#-][^:]*):")).Success && !keys.Add(m.Groups[1].Value))
+                {
+                    error = L.T("Clash Verge 的配置列表（profiles.yaml）已损坏：「", "Clash Verge's profile list (profiles.yaml) is broken: \"") + m.Groups[1].Value +
+                            L.T("」出现了两次，Clash Verge 读不出它，所以没有加载任何配置。请在部署向导中重新写入配置。", "\" appears twice, so Clash Verge cannot read it and runs with no profile. Write the profile again in the setup wizard.");
+                    return null;
+                }
                 if ((m = Regex.Match(raw, @"^current:\s*(.*)$")).Success) { current = Scalar(m.Groups[1].Value); continue; }
                 if ((m = Regex.Match(raw, @"^\s*-\s*uid:\s*(.*)$")).Success)
                 {
