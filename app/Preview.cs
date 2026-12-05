@@ -153,7 +153,7 @@ namespace ClashGuard
         }
 
         /// <summary>
-        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone]
+        /// ClashGuard.exe --preview-status &lt;png&gt; [good|off|bad|new|leak|udpleak|claudeleak|hosting|mixed|checking|failrun|norun|hideip|restricted|ipchange|risky|dnsleak|nopolicy|folder|folderok|directgone|others|othersdown]
         /// [WxH] [page] [arg]: the window at that client size in 96-DPI pixels (default 1140x800; narrower than 940
         /// shrinks the side bar to icons, and a narrow overview stacks in one column), showing page:
         /// overview (default), ipsuper|ippure|netcoffee (loads the real site; arg = milliseconds to wait,
@@ -237,6 +237,9 @@ namespace ClashGuard
                 case "folderok": l.Folder = new FolderAcl.Result { Dir = @"D:\ClashGuard" }; break;
                 // A direct program an update moved (its old path is gone): 重新选择.
                 case "directgone": l.DirectApps[1] = @"D:\Steam-old\steam.exe"; break;
+                // v2rayN and its core still run after setup (it starts at login): the network comes and goes.
+                case "others": l.OtherClients = new System.Collections.Generic.List<string> { "v2rayN", "xray" }; break;
+                case "othersdown": l.OtherClients = new System.Collections.Generic.List<string> { "v2rayN", "xray" }; x.Overseas = new ExitInfo { Ok = false, Error = "超时" }; streak = 2; break;
             }
             Verdict v = Probe.Evaluate(l, x, streak);
             var run = new LastRun { LogPath = "run-acceptance.log", Time = DateTime.Now.AddMinutes(-42), Finished = true, Tests = new System.Collections.Generic.List<TestResult>() };

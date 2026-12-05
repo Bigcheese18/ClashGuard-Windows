@@ -46,6 +46,8 @@ namespace ClashGuard
         public FolderAcl.Result Folder;   // who else can change the program folder; null for a dev build
         public DateTime? PauseUntil;      // local time a pause (暂停保护) ends; null when there is none
         public string VergeVersion = "";  // clash-verge.exe's file version; "" when not found
+        public List<string> OtherClients = new List<string>(); // other proxy clients running (v2rayN, sing-box, xray...)
+        public string ForeignProxy;       // the system proxy when it points somewhere other than Clash Verge; else null
 
         /// <summary>
         /// Paused (暂停保护): a pause is set and the filters are off. Once the time has come the
@@ -112,6 +114,7 @@ namespace ClashGuard
         public IpTrust Trust;   // ip.net.coffee's Claude trust score for the overseas exit; same schedule
         public RouteInfo Route; // the nodes in use, read with the exits; null when unknown
         public DnsState Dns;    // the DNS leak test (DnsLeak); null until the first one, then every 30 minutes
+        public bool Guarded;    // protection was on when these checks ran (a DNS test from the other state does not count)
     }
 
     /// <summary>The nodes overseas traffic goes through now, by name.</summary>
@@ -326,6 +329,8 @@ namespace ClashGuard
                 foreach (Process p in ps) p.Dispose();
             }
             catch { }
+            try { s.OtherClients = CoreCheck.OtherProxyClients(); } catch { }
+            try { s.ForeignProxy = CoreCheck.ForeignSystemProxy(); } catch { }
 
             ReadWatchdog(s);
 
@@ -532,10 +537,11 @@ namespace ClashGuard
         /// <param name="known">the last type lookup; reused while the overseas IP stays the same</param>
         /// <param name="knownPure">the last IPPure lookup; reused the same way</param>
         /// <param name="knownTrust">the last ip.net.coffee lookup; reused the same way</param>
-        /// <param name="knownDns">the last DNS leak test; run again with the slow checks when due (DnsLeak.Due)</param>
-        public static ExitState Exits(bool slow = true, IpType known = null, IpPure knownPure = null, IpTrust knownTrust = null, DnsState knownDns = null)
+        /// <param name="knownDns">the last DNS leak test; run again with the slow checks when due (DnsLeak.Due), and at once when protection went on or off</param>
+        /// <param name="force">立即检查: a DNS leak or failure is tested again at once</param>
+        public static ExitState Exits(bool slow = true, IpType known = null, IpPure knownPure = null, IpTrust knownTrust = null, DnsState knownDns = null, bool force = false)
         {
-            var st = new ExitState { Time = DateTime.Now };
+            var st = new ExitState { Time = DateTime.Now, Guarded = DnsLeak.GuardOnNow() };
             Task<UdpState> stun = slow ? Task.Run(() => Stun.Check()) : null;
             Task<ExitInfo> claude = slow ? Task.Run(() =>
             {
@@ -556,7 +562,9 @@ namespace ClashGuard
             if (st.Overseas.Ok && !IsLeak(st))
             {
                 string ip = st.Overseas.Ip;
-                Task<DnsState> dns = slow && DnsLeak.Due(knownDns, ip) ? Task.Run(() => DnsLeak.Check(ip)) : null;
+                bool guarded = st.Guarded;
+                bool flipped = knownDns != null && knownDns.Guarded != guarded;
+                Task<DnsState> dns = (slow || flipped) && DnsLeak.Due(knownDns, ip, guarded, force) ? Task.Run(() => DnsLeak.Check(ip, guarded)) : null;
                 bool pureDue = knownPure == null || Due(knownPure.ForIp, knownPure.Time, knownPure.Ok, ip);
                 Task<IpPure> pure = pureDue ? Task.Run(() => CheckIpPure(ip)) : null;
                 bool trustDue = knownTrust == null || Due(knownTrust.ForIp, knownTrust.Time, knownTrust.Ok, ip);
@@ -591,7 +599,7 @@ namespace ClashGuard
                     {
                         DnsState d = dns.Result;
                         // A failed test keeps the last good result for the same exit.
-                        st.Dns = d.Ok || knownDns == null || knownDns.ForIp != ip || !knownDns.Ok ? d : knownDns;
+                        st.Dns = d.Ok || knownDns == null || knownDns.ForIp != ip || knownDns.Guarded != guarded || !knownDns.Ok ? d : knownDns;
                         if (d.Ok && (d.Leak || d.FakeIp != true))
                             App.Log("dns leak test: leak=" + d.Leak + " fakeIp=" + d.FakeIp + " servers=" + string.Join(",", d.Servers.Select(v => v.Country)));
                     }
@@ -854,7 +862,7 @@ namespace ClashGuard
         public static DnsState CurrentDns(ExitState x)
         {
             if (x == null || x.Dns == null || x.Overseas == null || !x.Overseas.Ok) return null;
-            return x.Dns.ForIp == x.Overseas.Ip ? x.Dns : null;
+            return x.Dns.ForIp == x.Overseas.Ip && x.Dns.Guarded == x.Guarded ? x.Dns : null;
         }
 
         /// <summary>
@@ -970,21 +978,24 @@ namespace ClashGuard
                 v.State = Overall.TunDown; v.Severity = Severity.Warn;
                 v.Headline = l.ServiceRunning ? L.T("虚拟网卡（TUN）未连接", "The virtual adapter (TUN) is not connected") : L.T("Clash Verge 服务未运行", "The Clash Verge service is not running");
                 v.Advice = L.T("目前所有程序都无法联网，这是断网保护在起作用，不会泄漏 IP。\n", "No program can get online right now. That is protection at work, and the IP does not leak.\n") +
-                           L.T("请打开 Clash Verge → 设置 → 虚拟网卡模式，确认已开启；如提示安装服务，点击「安装服务」。", "Open Clash Verge → Settings → TUN mode and make sure it is on; if it asks to install the service, click Install service.");
+                           L.T("请打开 Clash Verge → 设置 → 虚拟网卡模式，确认已开启；如提示安装服务，点击「安装服务」。", "Open Clash Verge → Settings → TUN mode and make sure it is on; if it asks to install the service, click Install service.") +
+                           OthersAdvice(l, "\n");
                 return v;
             }
             if (x != null && x.Domestic != null && x.Overseas != null && !x.Domestic.Ok && !x.Overseas.Ok && overseasFailStreak >= 2)
             {
                 v.State = Overall.AllDown; v.Severity = Severity.Warn;
                 v.Headline = L.T("国内外网站均无法连接", "Neither domestic nor overseas sites can be reached");
-                v.Advice = L.T("Clash Verge 内核可能已停止响应：请在 Clash Verge 中重启内核，或退出后重新打开。\n断网保护仍在生效，不会泄漏 IP。", "The Clash Verge core may have stopped responding: restart the core in Clash Verge, or quit and open it again.\nProtection is still on, and the IP does not leak.");
+                v.Advice = OthersAdvice(l, "") ?? "";
+                v.Advice += (v.Advice.Length > 0 ? "\n" : "") + L.T("Clash Verge 内核可能已停止响应：请在 Clash Verge 中重启内核，或退出后重新打开。\n断网保护仍在生效，不会泄漏 IP。", "The Clash Verge core may have stopped responding: restart the core in Clash Verge, or quit and open it again.\nProtection is still on, and the IP does not leak.");
                 return v;
             }
             if (x != null && x.Overseas != null && !x.Overseas.Ok && overseasFailStreak >= 2)
             {
                 v.State = Overall.OverseasDown; v.Severity = Severity.Warn;
                 v.Headline = L.T("海外网站无法连接", "Overseas sites cannot be reached");
-                v.Advice = L.T("跳板节点或住宅代理可能不可用（或住宅已到期）。断网保护正常，不会泄漏真实 IP。\n请在「管理节点」中更换跳板或住宅，或检查住宅代理的状态。", "The jump node or the residential proxy may be down (or the residential has expired). Protection works, and the real IP does not leak.\nChange the jump or the residential in Nodes, or check the residential proxy's status.");
+                v.Advice = OthersAdvice(l, "") ?? "";
+                v.Advice += (v.Advice.Length > 0 ? "\n" : "") + L.T("跳板节点或住宅代理可能不可用（或住宅已到期）。断网保护正常，不会泄漏真实 IP。\n请在「管理节点」中更换跳板或住宅，或检查住宅代理的状态。", "The jump node or the residential proxy may be down (or the residential has expired). Protection works, and the real IP does not leak.\nChange the jump or the residential in Nodes, or check the residential proxy's status.");
                 return v;
             }
 
@@ -1021,6 +1032,12 @@ namespace ClashGuard
                 v.Severity = Severity.Info;
                 v.Advice += L.T("\n自愈任务已超过 ", "\nThe watchdog has not run for more than ") + WatchdogStaleMinutes + L.T(" 分钟未运行：请先运行普通验收；如需重新部署，关闭再重新开启「断网保护」即可。", " minutes: run the acceptance first. To set it up again, turn Protection off and on again.");
             }
+            string others = OthersAdvice(l, "");
+            if (others != null)
+            {
+                v.Severity = Severity.Info;
+                v.Advice += "\n" + others;
+            }
             List<string> missing = l.MissingDirectApps;
             if (missing.Count > 0)
             {
@@ -1033,6 +1050,25 @@ namespace ClashGuard
                 v.Advice += "\n" + FolderText(l.Folder);
             }
             return v;
+        }
+
+        /// <summary>
+        /// Another proxy client runs, or the system proxy points away from Clash Verge: with protection on,
+        /// that client's own traffic is blocked, and its TUN or system proxy takes other programs' traffic
+        /// with it, so they lose the network (or, before protection, it fights Clash Verge's TUN). Null when
+        /// neither; else the advice, after <paramref name="lead"/>.
+        /// </summary>
+        public static string OthersAdvice(LocalState l, string lead)
+        {
+            string what = l.OtherClients.Count > 0
+                ? string.Join(L.T("、", ", "), l.OtherClients) + L.T(" 正在运行", (l.OtherClients.Count > 1 ? " are" : " is") + " running")
+                : l.ForeignProxy != null ? L.T("系统代理指向 ", "The system proxy points to ") + l.ForeignProxy + L.T("（不是 Clash Verge 的 7897）", " (not Clash Verge's 7897)") : null;
+            if (what == null) return null;
+            return lead + what + L.T("：这类代理软件的虚拟网卡和系统代理会抢走其他程序的流量，开着断网保护时它们自己的流量又会被拦截，所以会出现时有时无的断网。",
+                                     ": such proxy software takes other programs' traffic with its virtual adapter and system proxy, and with protection on its own traffic is blocked, so the network comes and goes.") +
+                   (l.OtherClients.Count > 0
+                       ? L.T("请右键托盘图标退出这类软件，并在它的设置中关闭开机自启（v2rayN：设置 → 参数设置 → 开机启动）。", " Quit it from its tray icon, and turn off its start at login in its settings (v2rayN: Settings → Option settings → Start at login).")
+                       : L.T("请在 Windows 设置 → 网络和 Internet → 代理中关闭「使用代理服务器」。", " Turn off Use a proxy server in Windows Settings → Network & internet → Proxy."));
         }
 
         /// <summary>"断网保护已暂停，16:30 自动恢复", or that it is coming back once the time has passed.</summary>

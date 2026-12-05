@@ -32,6 +32,9 @@ $cases = [ordered]@{
         'residential=192.0.2.5:1080')
     'chain-vmess-ws-tls' = @('mode=chain', "jump=vmess://$vmess", 'residential=socks5://a:b@192.0.2.5:1080')
     'direct-domain' = @('mode=direct', 'residential=socks5://u%40x:pw@res.example.com:1080')
+    # v2rayN share links: Base64 user:pass with a remark, and the whole user:pass@host:port in Base64.
+    'direct-socks-share-link' = @('mode=direct', 'residential=socks://dXNlcjE6cEBzcw==@192.0.2.5:1080#Res%20A')
+    'direct-socks-share-link-b64' = @('mode=direct', 'residential=socks://dTI6cHdAMTkyLjAuMi42OjEwODE=#Res')
     # 只用跳板: no residential yet; Overseas holds the Jump group.
     'jump-only' = @(
         'mode=jump',
@@ -93,6 +96,12 @@ foreach ($k in $cases.Keys) {
         $text -notmatch '(?m)^  - name: "Overseas"\r?\n    type: select\r?\n    proxies:\r?\n      - "Jump"\r?\n(?!      - )' -or
         $text -match 'IP-CIDR,[^,]+/32,Jump' -or $text -notmatch '\(jump-only\)')) {
         Write-Host "FAIL $k : residential left, or Overseas is not just the Jump group"; $fail++; continue
+    }
+    if ($k -eq 'direct-socks-share-link' -and ($text -notmatch 'username: "user1"' -or $text -notmatch 'password: "p@ss"' -or $text -notmatch 'port: 1080')) {
+        Write-Host "FAIL $k : the Base64 user:pass or the port behind the remark was not read"; $fail++; continue
+    }
+    if ($k -eq 'direct-socks-share-link-b64' -and ($text -notmatch 'username: "u2"' -or $text -notmatch 'server: "192\.0\.2\.6"' -or $text -notmatch 'port: 1081')) {
+        Write-Host "FAIL $k : the Base64 link was not read"; $fail++; continue
     }
     if ($k -eq 'same-names-get-suffix' -and ($text -notmatch 'name: "Jump-2"' -or $text -notmatch 'name: "Jump-3"')) {
         Write-Host "FAIL $k : reserved/duplicate names not renamed"; $fail++; continue

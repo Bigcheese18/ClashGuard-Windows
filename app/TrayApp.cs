@@ -274,7 +274,7 @@ namespace ClashGuard
                     ExitState x = null;
                     try
                     {
-                        x = Probe.Exits(slow, known, knownPure, knownTrust, knownDns);
+                        x = Probe.Exits(slow, known, knownPure, knownTrust, knownDns, forceExits);
                         try { x.Route = Probe.Route(); }
                         catch (Exception e) { App.Log("route: " + e.Message); }
                     }

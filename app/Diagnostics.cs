@@ -205,7 +205,8 @@ namespace ClashGuard
                 if (x.Dns != null)
                 {
                     DnsState d = x.Dns;
-                    sb.AppendLine("DNS 泄漏测试 (bash.ws, " + d.Time.ToString("MM-dd HH:mm") + "): " +
+                    sb.AppendLine("DNS 泄漏测试 (bash.ws, " + d.Time.ToString("MM-dd HH:mm:ss") + "，测试时断网保护" + (d.Guarded ? "开着" : "没开") +
+                                  (d.Guarded != x.Guarded ? "，与现在不同，结果不计" : "") + "): " +
                                   (d.Ok ? "服务器 " + (d.Servers.Count == 0 ? "无" : string.Join("; ", d.Servers.Select(sv => sv.Ip + " " + sv.Country + " " + sv.Org))) +
                                           "   看到的出口 " + d.SeenIp
                                         : "没做成: " + d.Error) +

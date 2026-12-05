@@ -392,6 +392,12 @@ namespace ClashGuard
         {
             ScriptAction a = state == "off" ? ScriptAction.Off() : ScriptAction.Acceptance();
             var f = new RunnerForm(a) { _preview = true };
+            if (state == "blocked") // the administrator prompt was declined, or never showed
+            {
+                f._action.Elevated = true;
+                f.Done(null, L.T("已取消：没有在管理员确认窗口中选择「是」。", "Cancelled: Yes was not chosen in the administrator prompt.") + "\n" + ElevationBlockedHelp, false);
+                return f;
+            }
             string log = "> acceptance.ps1 -Mode auto\r\nTEST 1 PASS mode=rule tun=on autostart=on ipv6=off\r\nTEST 2 PASS mode=chain group=海外出口 inUse=住宅SOCKS5\r\n" +
                          "TEST 3 PASS myip=CN log=loyalsoldier-direct -> DIRECT\r\nTEST 4 " + (state == "fail" ? "FAIL ipify=timeout" : "PASS country=US") + "\r\n" +
                          "TEST 5 PASS fake-ip aaaa=none doh=海外出口\r\nTEST 6 PASS loc=US\r\nTEST 7 PASS\r\nTEST 8 PASS rules=12 watchdog=ok\r\n" +
@@ -432,6 +438,16 @@ namespace ClashGuard
         static string Quote(string s) { return ScriptAction.Quote(s); }
 
         /// <summary>Why <paramref name="a"/> cannot start (its script is missing), or null.</summary>
+        /// <summary>What to do when the administrator prompt never shows (security software stops it).</summary>
+        static string ElevationBlockedHelp
+        {
+            get
+            {
+                return L.T("如果根本没有弹出管理员确认窗口，通常是安全软件（如卡巴斯基）拦截了 ClashGuard 申请管理员权限，并且记住了这个选择。请在安全软件中把 ClashGuard 所在的文件夹加入信任（排除）后再试；也可以退出 ClashGuard，右键 ClashGuard.exe 选择「以管理员身份运行」后再操作。",
+                           "If no administrator prompt showed at all, security software (Kaspersky, say) usually stopped ClashGuard from asking for administrator rights, and remembers that choice. Add ClashGuard's folder to its trusted list (exclusions) and try again; or quit ClashGuard, right-click ClashGuard.exe, choose Run as administrator and try again.");
+            }
+        }
+
         public static string Missing(ScriptAction a)
         {
             if (!string.IsNullOrEmpty(a.Command) || (!string.IsNullOrEmpty(a.Script) && File.Exists(a.Script))) return null;
@@ -490,21 +506,30 @@ namespace ClashGuard
             string missing = Missing(_action);
             if (missing != null)
             {
+                if (!_preview) App.Log("run " + _action.Key + " not started: script missing: " + _action.Script);
                 Done(null, missing, false);
                 return;
             }
+            var started = Stopwatch.StartNew();
             try
             {
                 _proc = Launch(_action, out _logPath);
             }
             catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
             {
-                Done(null, L.T("已取消（没有在管理员确认窗口中选择「是」）。", "Cancelled (Yes was not chosen in the administrator prompt)."), false);
+                // Also what comes back, with no prompt shown, when security software stops the request
+                // (issue #3: after Kaspersky blocked it once, every later try ended here at once).
+                App.Log("run " + _action.Key + " not started: elevation cancelled (1223) after " + started.ElapsedMilliseconds + " ms");
+                Done(null, L.T("已取消：没有在管理员确认窗口中选择「是」。", "Cancelled: Yes was not chosen in the administrator prompt.") +
+                           (_action.Elevated ? "\n" + ElevationBlockedHelp : ""), false);
                 return;
             }
             catch (Exception ex)
             {
-                Done(null, L.T("启动失败：", "Could not start: ") + ex.Message, false);
+                var w = ex as Win32Exception;
+                App.Log("run " + _action.Key + " not started: " + ex.GetType().Name + (w != null ? " " + w.NativeErrorCode : "") + " " + ex.Message +
+                        " after " + started.ElapsedMilliseconds + " ms");
+                Done(null, L.T("启动失败：", "Could not start: ") + ex.Message + (_action.Elevated ? "\n" + ElevationBlockedHelp : ""), false);
                 return;
             }
             _running = true;

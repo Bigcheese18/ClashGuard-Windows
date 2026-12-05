@@ -357,6 +357,15 @@ namespace ClashGuard
             return n;
         }
 
+        /// <summary>user:pass when <paramref name="s"/> is that in Base64 (v2rayN's socks links), else null.</summary>
+        static string Base64UserInfo(string s)
+        {
+            string d;
+            try { d = Base64(Uri.UnescapeDataString(s)); }
+            catch (FormatException) { return null; }
+            return d.IndexOf(':') > 0 && d.All(c => c >= 0x20 && c < 0x7f) ? d : null;
+        }
+
         static string Base64(string s)
         {
             s = s.Trim().Replace('-', '+').Replace('_', '/');
@@ -371,7 +380,11 @@ namespace ClashGuard
 
         // ------------------------------------------------------------ residential
 
-        /// <summary>host:port:user:pass, socks5://user:pass@host:port, user:pass@host:port or host:port.</summary>
+        /// <summary>
+        /// host:port:user:pass, socks5://user:pass@host:port, user:pass@host:port or host:port; also
+        /// v2rayN's share links: socks://&lt;Base64 of user:pass&gt;@host:port#remark, or the whole
+        /// user:pass@host:port in Base64.
+        /// </summary>
         public static Residential ParseResidential(string text)
         {
             string s = (text ?? "").Trim();
@@ -383,11 +396,25 @@ namespace ClashGuard
                 string scheme = s.Substring(0, sep).ToLowerInvariant();
                 if (scheme != "socks5" && scheme != "socks" && scheme != "socks5h")
                     throw new FormatException(L.T("住宅要是 SOCKS5（", "the residential must be SOCKS5 (") + scheme + L.T(":// 不行）", ":// will not do)"));
-                s = s.Substring(sep + 3).TrimEnd('/');
+                s = s.Substring(sep + 3);
+                // A share link's remark and query say nothing the profile needs.
+                int hash = s.IndexOf('#');
+                if (hash >= 0) s = s.Substring(0, hash);
+                int query = s.IndexOf('?');
+                if (query >= 0) s = s.Substring(0, query);
+                s = s.TrimEnd('/');
+                if (s.IndexOf('@') < 0 && s.IndexOf(':') < 0) s = Base64(s).Trim();
             }
             string userinfo = null;
+            bool decoded = false; // Base64 user:pass is taken as it is, not percent-decoded
             int at = s.LastIndexOf('@');
-            if (at >= 0) { userinfo = s.Substring(0, at); s = s.Substring(at + 1); }
+            if (at >= 0)
+            {
+                userinfo = s.Substring(0, at);
+                s = s.Substring(at + 1);
+                string plain = sep >= 0 && userinfo.IndexOf(':') < 0 ? Base64UserInfo(userinfo) : null;
+                if (plain != null) { userinfo = plain; decoded = true; }
+            }
 
             string[] parts = s.Split(new[] { ':' }, 4);
             if (parts.Length < 2) throw new FormatException(L.T("格式应为 host:port:用户名:密码", "the format is host:port:username:password"));
@@ -399,8 +426,9 @@ namespace ClashGuard
             {
                 if (parts.Length > 2) throw new FormatException(L.T("格式不对：@ 后面只能是 host:port", "wrong format: only host:port may follow @"));
                 int c = userinfo.IndexOf(':');
-                r.Username = Unescape(c < 0 ? userinfo : userinfo.Substring(0, c));
-                r.Password = c < 0 ? "" : Unescape(userinfo.Substring(c + 1));
+                Func<string, string> un = x => decoded ? x : Unescape(x);
+                r.Username = un(c < 0 ? userinfo : userinfo.Substring(0, c));
+                r.Password = c < 0 ? "" : un(userinfo.Substring(c + 1));
             }
             else if (parts.Length == 3) throw new FormatException(L.T("有用户名没密码：格式应为 host:port:用户名:密码", "a username without a password: the format is host:port:username:password"));
             else if (parts.Length == 4)

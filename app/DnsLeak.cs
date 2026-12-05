@@ -23,6 +23,11 @@ namespace ClashGuard
     {
         public DateTime Time;
         public string ForIp = "";         // the overseas exit when it ran
+        /// <summary>
+        /// Protection (the WFP filters) was on when it ran. Without it Windows also asks the router's DNS,
+        /// so a test from before protection went on says nothing about now (issue #4).
+        /// </summary>
+        public bool Guarded;
         public bool? FakeIp;              // the system resolver answered from 198.18.0.0/15; null when it gave no answer
         public string FakeIpAnswer = "";  // what it answered (or why not)
         public bool Ok;                   // the leak test ran and returned its list
@@ -48,9 +53,9 @@ namespace ClashGuard
         const string IdUrl = "https://bash.ws/id";
         const string ResultUrl = "https://bash.ws/dnsleak/test/";
 
-        public static DnsState Check(string forIp)
+        public static DnsState Check(string forIp, bool guarded)
         {
-            var d = new DnsState { Time = DateTime.Now, ForIp = forIp ?? "" };
+            var d = new DnsState { Time = DateTime.Now, ForIp = forIp ?? "", Guarded = guarded };
             CheckFakeIp(d);
             try
             {
@@ -110,13 +115,23 @@ namespace ClashGuard
             }
         }
 
-        /// <summary>Run again: the exit changed, a leak or a failure is waiting to clear, or 30 minutes passed.</summary>
-        public static bool Due(DnsState known, string ip)
+        /// <summary>
+        /// Run again: the exit changed, protection went on or off, a leak or a failure is waiting to clear
+        /// (at once on 立即检查, else after 5 minutes), or 30 minutes passed.
+        /// </summary>
+        public static bool Due(DnsState known, string ip, bool guarded, bool force)
         {
-            if (known == null || known.ForIp != ip) return true;
+            if (known == null || known.ForIp != ip || known.Guarded != guarded) return true;
             double age = (DateTime.Now - known.Time).TotalMinutes;
-            if (!known.Ok || known.Leak || known.FakeIp != true) return age >= 5;
+            if (!known.Ok || known.Leak || known.FakeIp != true) return force || age >= 5;
             return age >= 30;
+        }
+
+        /// <summary>Protection is on now: the WFP filters are in place.</summary>
+        public static bool GuardOnNow()
+        {
+            try { return ClashGuardWfp.Guard.Read().On; }
+            catch { return false; }
         }
     }
 }
